@@ -36,7 +36,7 @@ class GlobRequest(BaseModel):
     patterns: tuple[str, ...] = ('.',)
     include_hidden: bool = False
     respect_gitignore: bool = True
-    include_node_modules: bool = False
+    exclude_directories: tuple[str, ...] = ('node_modules',)
     file_type: GlobFileType = 'any'
     order: GlobOrder = 'modified_desc'
     limit: int = Field(default=200, ge=1)

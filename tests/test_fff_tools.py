@@ -17,7 +17,7 @@ from ovid_native.fff import (
     FffGrepResult,
     FffMultiGrepRequest,
 )
-from ovid_native.fff.tools import FffSourceToolset
+from ovid_native.fff.tools import FffGrepTool, FffMultiGrepTool, FffSourceToolset
 from ovid_native.files.edit_modes import EditMode
 from ovid_native.workspace.service import NativeWorkspaceSession, workspace_binding
 
@@ -36,8 +36,7 @@ def test_source_toolset_captures_plain_context_and_rejects_approximate_hashline(
             provider=workspace.fff,
             state=workspace.edit_mode,
             observations=workspace.observations,
-            include_grep=True,
-            include_multi_grep=True,
+            tools={FffGrepTool: {}, FffMultiGrepTool: {}},
         )
         run_context = cast('RunContext[None]', None)
         grep, multi = await toolset.get_tools(run_context)
@@ -90,8 +89,7 @@ def test_exact_provider_match_requires_a_current_absolute_source_span(
             provider=provider,
             state=workspace.edit_mode,
             observations=workspace.observations,
-            include_grep=True,
-            include_multi_grep=False,
+            tools={FffGrepTool: {}},
         )
         grep = (await toolset.get_tools(cast('RunContext[None]', None)))[0]
 
@@ -143,8 +141,7 @@ def test_hashline_grep_content_reports_fallbacks_incomplete_indexes_and_paginati
             provider=provider,
             state=workspace.edit_mode,
             observations=workspace.observations,
-            include_grep=True,
-            include_multi_grep=False,
+            tools={FffGrepTool: {}},
         )
         grep = (await toolset.get_tools(cast('RunContext[None]', None)))[0]
 
@@ -188,7 +185,7 @@ def test_capability_omits_disabled_tools_and_instructions(tmp_path: Path) -> Non
         include_multi_grep=False,
     ).bind(services)
 
-    assert [tool.id for tool in capability.contributions.tools] == ['find_files']
+    assert [tool.id for tool in capability.contributions.tools] == ['ovid_native.fff.find_files']
     instructions = capability.contributions.instructions[0]
     assert 'next_file_offset' not in instructions
     assert 'multi_grep' not in instructions
@@ -197,16 +194,16 @@ def test_capability_omits_disabled_tools_and_instructions(tmp_path: Path) -> Non
         include_multi_grep=False,
     ).bind(services)
     assert grep_only.contributions.tools == ()
-    assert [toolset.id for toolset in grep_only.contributions.toolsets] == ['native_fff_source']
+    assert [toolset.id for toolset in grep_only.contributions.toolsets] == ['ovid_native.fff.source']
     run_context = cast('RunContext[None]', None)
     grep_tools = asyncio.run(grep_only.contributions.toolsets[0].get_tools(run_context))
-    assert [tool.id for tool in grep_tools] == ['grep']
+    assert [tool.id for tool in grep_tools] == ['ovid_native.fff.grep']
     multi_only: FffCapability[None] = FffCapability(
         include_find_files=False,
         include_grep=False,
     ).bind(services)
     multi_tools = asyncio.run(multi_only.contributions.toolsets[0].get_tools(run_context))
-    assert [tool.id for tool in multi_tools] == ['multi_grep']
+    assert [tool.id for tool in multi_tools] == ['ovid_native.fff.multi_grep']
     assert 'find_files' not in grep_only.contributions.instructions[0]
     asyncio.run(workspace.close())
 

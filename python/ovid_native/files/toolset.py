@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any, cast
 
 from ovid_core.runtime.context import RunContext
@@ -6,14 +6,14 @@ from ovid_core.tools.base import BaseTool, BaseToolset
 from ovid_core.tools.models import ToolApproval
 
 from ovid_native.files.edit_modes import EditMode, EditModeProvider, EditModeSelection, EditModeState
-from ovid_native.files.edit_tools import ApplyPatchEditTool, HashlineEditTool, PatchEditTool, ReplaceEditTool
+from ovid_native.files.edit_tools import EDIT_MODE_TOOLS
 from ovid_native.workspace.evidence import capture_source_presentation
 from ovid_native.workspace.models import WorkspaceFilesProvider, WorkspaceSession
-from ovid_native.workspace.toolsets import BoundWorkspaceToolset, WorkspaceStepToolset
+from ovid_native.workspace.toolsets import BoundWorkspaceToolset, ToolText, WorkspaceStepToolset
 
 
 class EditModeToolset[Deps](WorkspaceStepToolset[Deps]):
-    id = 'native_files_edit_mode'
+    id = 'ovid_native.files.edit_mode'
     approval = ToolApproval(required=True, reason='Modify workspace files')
 
     def __init__(
@@ -23,46 +23,29 @@ class EditModeToolset[Deps](WorkspaceStepToolset[Deps]):
         state: EditModeState,
         workspace: WorkspaceSession,
         mode_providers: Sequence[EditModeProvider],
+        tool_text: Mapping[EditMode, ToolText],
     ) -> None:
         self._provider = provider
         self._state = state
         self._workspace = workspace
         self._mode_providers = {provider.id: provider for provider in mode_providers}
+        self._tool_text = tool_text
 
     async def for_step(self, context: RunContext[Deps]) -> BaseToolset[Deps]:
         del context
         mutation = self._state.capture()
-        presentation = capture_source_presentation(mutation.mode, mutation.mode_generation)
-        edit_tools: dict[EditMode, BaseTool[Deps, Any, Any]] = {
-            EditMode.HASHLINE: HashlineEditTool(
-                provider=self._provider,
-                mutation=mutation,
-                presentation=presentation,
-            ),
-            EditMode.REPLACE: ReplaceEditTool(
-                provider=self._provider,
-                mutation=mutation,
-                presentation=presentation,
-            ),
-            EditMode.PATCH: PatchEditTool(
-                provider=self._provider,
-                mutation=mutation,
-                presentation=presentation,
-            ),
-            EditMode.APPLY_PATCH: ApplyPatchEditTool(
-                provider=self._provider,
-                mutation=mutation,
-                presentation=presentation,
-            ),
-        }
         selection = EditModeSelection(mode=mutation.mode, generation=mutation.mode_generation)
-        edit_tool = (
-            edit_tools[EditMode(mutation.mode)]
-            if mutation.mode in {mode.value for mode in EditMode}
-            else self._custom_tool(mutation.mode, selection)
-        )
-        tools: tuple[BaseTool[Deps, Any, Any], ...] = (edit_tool,)
-        return BoundWorkspaceToolset(owner=self, tools=tools)
+        if mutation.mode in {mode.value for mode in EditMode}:
+            mode = EditMode(mutation.mode)
+            edit_tool: BaseTool[Deps, Any, Any] = EDIT_MODE_TOOLS[mode](
+                provider=self._provider,
+                mutation=mutation,
+                presentation=capture_source_presentation(mutation.mode, mutation.mode_generation),
+                **self._tool_text[mode],
+            )
+        else:
+            edit_tool = self._custom_tool(mutation.mode, selection)
+        return BoundWorkspaceToolset(owner=self, tools=(edit_tool,))
 
     def _custom_tool(
         self,

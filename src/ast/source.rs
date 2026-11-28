@@ -67,7 +67,7 @@ fn discover_files(
             selections: options.paths.clone(),
             include_hidden: options.include_hidden,
             respect_gitignore: options.respect_gitignore,
-            include_node_modules: options.include_node_modules,
+            exclude_directories: options.exclude_directories.clone(),
             file_kind: ScanFileKind::Files,
             metadata: MetadataLevel::Size,
             order: ScanOrder::Path,

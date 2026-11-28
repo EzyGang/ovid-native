@@ -1,4 +1,4 @@
-use std::{fs, path::Path};
+use std::{collections::HashSet, fs, path::Path};
 
 use globset::{GlobBuilder, GlobMatcher};
 
@@ -77,12 +77,26 @@ pub(crate) fn explicitly_selected_file(relative: &str, selections: &[Selection])
         .any(|selection| matches!(selection, Selection::Exact(path) if path == relative))
 }
 
-pub(crate) fn explicitly_includes_node_modules(values: &[String]) -> bool {
-    values.iter().any(|value| {
-        normalize(value)
-            .split('/')
-            .any(|component| component == "node_modules")
-    })
+pub(crate) fn excluded_directories(
+    names: &[String],
+    values: &[String],
+) -> Result<HashSet<String>, WorkspaceError> {
+    let mut excluded = HashSet::with_capacity(names.len());
+    for name in names {
+        if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', '\0']) {
+            return Err(WorkspaceError::Configuration(format!(
+                "excluded directory must be one path component: {name}"
+            )));
+        }
+        excluded.insert(name.clone());
+    }
+    for value in values {
+        for component in normalize(value).split('/') {
+            excluded.remove(component);
+        }
+    }
+
+    Ok(excluded)
 }
 
 fn build_selection(root: &Path, value: &str) -> Result<Selection, WorkspaceError> {

@@ -161,6 +161,15 @@ def test_ast_grep_and_glob_share_workspace_selection_policy(tmp_path: Path) -> N
     glob_paths = {match.path for match in glob_result.matches}
     assert ast_paths == grep_paths == glob_paths == {'kept.py'}
 
+    unexcluded = asyncio.run(search.grep(GrepRequest(pattern='print', scan=SearchScanOptions(exclude_directories=()))))
+    selected = asyncio.run(
+        search.grep(GrepRequest(pattern='print', scan=SearchScanOptions(paths=('node_modules/dependency.py',))))
+    )
+    assert {file.path for file in unexcluded.files} == {'kept.py', 'node_modules/dependency.py'}
+    assert [file.path for file in selected.files] == ['node_modules/dependency.py']
+    with pytest.raises(SearchConfigurationError):
+        asyncio.run(search.grep(GrepRequest(pattern='print', scan=SearchScanOptions(exclude_directories=('a/b',)))))
+
 
 def test_search_engine_enforces_every_safety_ceiling(tmp_path: Path) -> None:
     engine = SearchEngine(

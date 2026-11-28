@@ -68,7 +68,7 @@ class WorkspaceScanOptions(BaseModel):
     paths: tuple[str, ...] = ('.',)
     include_hidden: bool = False
     respect_gitignore: bool = True
-    include_node_modules: bool = False
+    exclude_directories: tuple[str, ...] = ('node_modules',)
 
 
 class WorkspacePathChange(BaseModel):

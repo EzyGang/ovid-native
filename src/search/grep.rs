@@ -39,7 +39,7 @@ pub(crate) fn grep(
             selections: request.paths.clone(),
             include_hidden: request.include_hidden,
             respect_gitignore: request.respect_gitignore,
-            include_node_modules: request.include_node_modules,
+            exclude_directories: request.exclude_directories.clone(),
             file_kind: ScanFileKind::Files,
             metadata: MetadataLevel::Size,
             order: ScanOrder::Path,

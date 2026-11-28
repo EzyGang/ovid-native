@@ -67,16 +67,16 @@ def test_capability_binds_only_to_complete_workspace_and_requires_approval(tmp_p
     bound = capability.bind(AgentServices((workspace_binding(workspace),)))
 
     assert bound.contributions.instructions
-    assert [tool.id for tool in bound.contributions.tools] == ['read', 'write']
+    assert [tool.id for tool in bound.contributions.tools] == ['ovid_native.files.read', 'ovid_native.files.write']
     assert bound.contributions.tools[0].approval == ToolApproval()
     assert bound.contributions.tools[1].approval == ToolApproval(
         required=True,
         reason='Create or replace a workspace file',
     )
     assert len(bound.contributions.toolsets) == 1
-    descriptor = bound.contributions.toolsets[0].descriptor(source='native_files')
+    descriptor = bound.contributions.toolsets[0].descriptor(source='ovid_native.files')
     assert (descriptor.id, descriptor.approval) == (
-        'native_files_edit_mode',
+        'ovid_native.files.edit_mode',
         ToolApproval(required=True, reason='Modify workspace files'),
     )
     asyncio.run(workspace.close())
@@ -166,7 +166,7 @@ def test_real_agent_sees_mode_schema_change_without_rebuild(tmp_path: Path, mock
     async def run() -> str:
         agent = await factory.build(definition)
         result = await agent.run('Read the source.', deps=None)
-        assert agent.diagnostics.services[0].consumers == ('native_files',)
+        assert agent.diagnostics.services[0].consumers == ('ovid_native.files',)
         return result.output
 
     assert asyncio.run(run()) == 'observed dynamic files'
@@ -249,6 +249,7 @@ def test_custom_edit_mode_binds_captured_selection_and_requires_approval(
         state=workspace.edit_mode,
         workspace=workspace,
         mode_providers=(),
+        tool_text={},
     )
     with pytest.raises(ValueError, match='provider is unavailable'):
         asyncio.run(missing_provider.for_step(cast('Any', None)))

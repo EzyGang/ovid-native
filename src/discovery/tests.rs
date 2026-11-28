@@ -11,6 +11,7 @@ fn request(limit: usize) -> NamedFileRequest {
         filename: "AGENTS.md".to_owned(),
         max_depth: 4,
         limit,
+        exclude_directories: Vec::new(),
     }
 }
 
@@ -66,7 +67,7 @@ fn reads_optional_utf8_files_in_input_order() {
 }
 
 #[test]
-fn discovers_named_files_with_ignore_and_generated_directory_policy() {
+fn discovers_named_files_with_ignore_and_requested_directory_exclusions() {
     let root = tempfile::tempdir().expect("root");
     fs::create_dir(root.path().join(".git")).expect("repository marker");
     fs::write(root.path().join(".gitignore"), "AGENTS.md\nvendor/\n").expect("ignore rules");
@@ -84,15 +85,38 @@ fn discovers_named_files_with_ignore_and_generated_directory_policy() {
     }
     fs::write(root.path().join("AGENTS.md"), "root").expect("root context");
 
-    let result = discover_named_files(
-        root.path(),
-        &request(200),
-        &WorkControl::new(Cancellation::new(), None),
-    )
-    .expect("discovery");
+    let discover = |exclude_directories: &[&str]| {
+        let request = NamedFileRequest {
+            exclude_directories: exclude_directories
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect(),
+            ..request(200)
+        };
+        discover_named_files(
+            root.path(),
+            &request,
+            &WorkControl::new(Cancellation::new(), None),
+        )
+    };
 
-    assert_eq!(result.paths, ["src/AGENTS.md", "src/nested/AGENTS.md"]);
+    let result = discover(&[]).expect("default discovery");
+    assert_eq!(
+        result.paths,
+        [
+            "coverage/AGENTS.md",
+            "node_modules/package/AGENTS.md",
+            "src/AGENTS.md",
+            "src/nested/AGENTS.md"
+        ]
+    );
     assert_eq!(result.completion, WorkCompletion::Complete);
+    let excluded = discover(&["coverage", "node_modules"]).expect("excluded discovery");
+    assert_eq!(excluded.paths, ["src/AGENTS.md", "src/nested/AGENTS.md"]);
+    assert!(matches!(
+        discover(&["src/nested"]),
+        Err(DiscoveryError::Configuration(_))
+    ));
 }
 
 #[test]

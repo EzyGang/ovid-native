@@ -29,7 +29,7 @@ impl NativeGlobRequest {
     #[new]
     fn new(
         patterns: Vec<String>,
-        scan_flags: (bool, bool, bool),
+        scan_flags: (bool, bool, Vec<String>),
         options: (String, String, usize, usize, f64),
         cancellation: PyRef<'_, NativeSearchCancellation>,
     ) -> Self {
@@ -38,7 +38,7 @@ impl NativeGlobRequest {
                 patterns,
                 include_hidden: scan_flags.0,
                 respect_gitignore: scan_flags.1,
-                include_node_modules: scan_flags.2,
+                exclude_directories: scan_flags.2,
                 file_type: options.0,
                 order: options.1,
                 limit: options.2,
@@ -60,7 +60,7 @@ impl NativeGrepRequest {
     #[new]
     fn new(
         pattern: String,
-        scan: (Vec<String>, bool, bool, bool),
+        scan: (Vec<String>, bool, bool, Vec<String>),
         matching: (String, bool, bool),
         pagination: (usize, usize, usize),
         content: (usize, usize, usize, String, f64),
@@ -73,7 +73,7 @@ impl NativeGrepRequest {
                 paths: scan.0,
                 include_hidden: scan.1,
                 respect_gitignore: scan.2,
-                include_node_modules: scan.3,
+                exclude_directories: scan.3,
                 mode: matching.0,
                 case_sensitive: matching.1,
                 multiline: matching.2,

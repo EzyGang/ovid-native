@@ -12,12 +12,61 @@ fn scan_request(selections: &[&str]) -> ScanRequest {
         selections: selections.iter().map(|value| (*value).to_owned()).collect(),
         include_hidden: false,
         respect_gitignore: true,
-        include_node_modules: false,
+        exclude_directories: vec!["node_modules".to_owned()],
         file_kind: ScanFileKind::Files,
         metadata: MetadataLevel::Size,
         order: ScanOrder::Path,
         max_files: 100,
     }
+}
+
+#[test]
+fn workspace_scan_excludes_requested_directories_unless_selected() {
+    let root = tempfile::tempdir().expect("workspace");
+    for path in [
+        ".git/config",
+        "node_modules/pkg/index.js",
+        "vendor/lib.rs",
+        "src/a.rs",
+    ] {
+        let file = root.path().join(path);
+        fs::create_dir_all(file.parent().expect("parent")).expect("directory");
+        fs::write(file, "x").expect("file");
+    }
+    let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
+    let scan_paths = |selections: &[&str], excluded: &[&str]| {
+        let request = ScanRequest {
+            include_hidden: true,
+            exclude_directories: excluded.iter().map(|value| (*value).to_owned()).collect(),
+            ..scan_request(selections)
+        };
+        workspace
+            .scan(&request, &WorkControl::new(Cancellation::new(), None))
+            .map(|result| {
+                result
+                    .entries
+                    .into_iter()
+                    .map(|entry| entry.relative)
+                    .collect::<Vec<_>>()
+            })
+    };
+
+    assert_eq!(
+        scan_paths(&["."], &["node_modules"]).expect("default"),
+        ["src/a.rs", "vendor/lib.rs"]
+    );
+    assert_eq!(
+        scan_paths(&["."], &[]).expect("no exclusions"),
+        ["node_modules/pkg/index.js", "src/a.rs", "vendor/lib.rs"]
+    );
+    assert_eq!(
+        scan_paths(&["vendor", "src"], &["vendor"]).expect("explicit selection"),
+        ["src/a.rs", "vendor/lib.rs"]
+    );
+    assert!(matches!(
+        scan_paths(&["."], &["vendor/lib"]),
+        Err(WorkspaceError::Configuration(_))
+    ));
 }
 
 #[test]

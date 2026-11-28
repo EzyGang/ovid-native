@@ -18,7 +18,7 @@ from ovid_native.ast import (
     AstSearchRequest,
     AstSearchToolResult,
 )
-from ovid_native.ast.tools import AstSourceToolset
+from ovid_native.ast.tools import AstGrepTool, AstSourceToolset
 from ovid_native.files.edit_modes import EditMode
 from ovid_native.workspace.service import NativeWorkspaceSession
 
@@ -32,6 +32,7 @@ def source_grep(workspace: NativeWorkspaceSession) -> BaseTool[None, Any, Any]:
         provider=workspace.ast,
         state=workspace.edit_mode,
         observations=workspace.observations,
+        tools={AstGrepTool: {}},
     )
     return asyncio.run(toolset.get_tools(cast('RunContext[None]', None)))[0]
 

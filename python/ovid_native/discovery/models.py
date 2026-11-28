@@ -6,6 +6,24 @@ from pydantic import Field
 
 
 type FileDiscoveryCompletion = Literal['complete', 'file_limit_reached', 'deadline_reached']
+DEVELOPMENT_DIRECTORY_EXCLUSIONS = (
+    'node_modules',
+    '.git',
+    '.next',
+    'dist',
+    'build',
+    'target',
+    '.venv',
+    '.cache',
+    '.turbo',
+    '.parcel-cache',
+    'coverage',
+    '__pycache__',
+    '.mypy_cache',
+    '.pytest_cache',
+    '.ruff_cache',
+    '.tox',
+)
 
 
 class NamedFileDiscoveryRequest(BaseModel):
@@ -13,6 +31,7 @@ class NamedFileDiscoveryRequest(BaseModel):
     max_depth: int = Field(default=4, ge=1, le=64)
     limit: int = Field(default=200, ge=1, le=10_000)
     timeout_seconds: float = Field(default=5.0, gt=0, le=30.0)
+    exclude_directories: tuple[str, ...] = ()
 
 
 class NamedFileDiscoveryResult(BaseModel):

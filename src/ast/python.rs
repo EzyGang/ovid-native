@@ -64,14 +64,14 @@ impl NativeAstScanOptions {
         paths: Vec<String>,
         include_hidden: bool,
         respect_gitignore: bool,
-        include_node_modules: bool,
+        exclude_directories: Vec<String>,
     ) -> Self {
         Self {
             inner: ScanOptions {
                 paths,
                 include_hidden,
                 respect_gitignore,
-                include_node_modules,
+                exclude_directories,
             },
         }
     }

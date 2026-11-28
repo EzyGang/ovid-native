@@ -214,5 +214,5 @@ def _scan_options(options: AstScanOptions) -> _native.NativeAstScanOptions:
         list(options.paths),
         options.include_hidden,
         options.respect_gitignore,
-        options.include_node_modules,
+        list(options.exclude_directories),
     )

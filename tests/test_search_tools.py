@@ -38,6 +38,7 @@ def test_search_tools_execute_glob_and_auto_mode_grep(tmp_path: Path) -> None:
         provider=workspace.search,
         state=workspace.edit_mode,
         observations=workspace.observations,
+        tools={GrepTool: {}},
     )
     grep = asyncio.run(toolset.get_tools(cast('RunContext[None]', None)))[0]
 
@@ -68,9 +69,10 @@ def test_source_toolset_keeps_inflight_presentation_and_recaptures_next_step(tmp
             provider=workspace.search,
             state=workspace.edit_mode,
             observations=workspace.observations,
+            tools={GrepTool: {}},
         )
         run_context = cast('RunContext[None]', None)
-        assert [tool.id for tool in await toolset.get_tools(run_context)] == ['grep']
+        assert [tool.id for tool in await toolset.get_tools(run_context)] == ['ovid_native.search.grep']
         first_step = await toolset.for_step(run_context)
         first_tool = (await first_step.get_tools(run_context))[0]
         workspace.edit_mode.set(EditMode.APPLY_PATCH)
@@ -195,5 +197,6 @@ async def _hashline_grep(workspace: NativeWorkspaceSession, provider: WorkspaceS
         provider=provider,
         state=workspace.edit_mode,
         observations=workspace.observations,
+        tools={GrepTool: {}},
     )
     return cast('GrepTool[None]', (await toolset.get_tools(cast('RunContext[None]', None)))[0])

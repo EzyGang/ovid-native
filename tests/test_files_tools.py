@@ -88,9 +88,10 @@ def test_edit_mode_toolset_executes_patch_and_recaptures_each_step(tmp_path: Pat
         state=workspace.edit_mode,
         workspace=workspace,
         mode_providers=(),
+        tool_text={mode: {} for mode in EditMode},
     )
     tools = asyncio.run(toolset.get_tools(run_context()))
-    assert [tool.id for tool in tools] == ['native_files_patch']
+    assert [tool.id for tool in tools] == ['ovid_native.files.edit.patch']
 
     result = asyncio.run(
         tools[0].execute(
@@ -105,7 +106,7 @@ def test_edit_mode_toolset_executes_patch_and_recaptures_each_step(tmp_path: Pat
     bound = asyncio.run(toolset.for_step(run_context()))
     workspace.edit_mode.set(EditMode.REPLACE)
     rebound = asyncio.run(bound.for_step(run_context()))
-    assert [tool.id for tool in asyncio.run(rebound.get_tools(run_context()))] == ['native_files_replace']
+    assert [tool.id for tool in asyncio.run(rebound.get_tools(run_context()))] == ['ovid_native.files.edit.replace']
     asyncio.run(workspace.close())
 
 
@@ -144,6 +145,7 @@ def test_read_and_hashline_tools_render_captured_source_modes(tmp_path: Path) ->
             state=workspace.edit_mode,
             workspace=workspace,
             mode_providers=(),
+            tool_text={mode: {} for mode in EditMode},
         )
         hashline = (await toolset.get_tools(run_context()))[0]
         locator = first.split('|', maxsplit=1)[0]

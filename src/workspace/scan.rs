@@ -5,7 +5,7 @@ use ignore::{DirEntry, WalkBuilder};
 use crate::workspace::path::relative_path;
 use crate::workspace::scan_entry::ScanCandidate;
 use crate::workspace::selection::{
-    Selection, build_selections, explicitly_includes_node_modules, relevant_directory, selected,
+    Selection, build_selections, excluded_directories, relevant_directory, selected,
 };
 use crate::workspace::{
     ScanOrder, ScanRequest, ScanResult, WorkCompletion, WorkControl, WorkStopped, WorkspaceError,
@@ -17,8 +17,7 @@ pub(crate) fn scan(
     control: &WorkControl,
 ) -> Result<ScanResult, WorkspaceError> {
     let selections = Arc::new(build_selections(root, &request.selections)?);
-    let include_node_modules =
-        request.include_node_modules || explicitly_includes_node_modules(&request.selections);
+    let excluded = excluded_directories(&request.exclude_directories, &request.selections)?;
     let mut builder = WalkBuilder::new(root);
     builder
         .follow_links(false)
@@ -35,8 +34,7 @@ pub(crate) fn scan(
     let filter_root = root.to_path_buf();
     let filter_selections = Arc::clone(&selections);
     builder.filter_entry(move |entry| {
-        allowed_entry(entry, include_node_modules)
-            && relevant_entry(&filter_root, entry, &filter_selections)
+        allowed_entry(entry, &excluded) && relevant_entry(&filter_root, entry, &filter_selections)
     });
 
     let mut entries = Vec::new();
@@ -93,9 +91,9 @@ pub(crate) fn scan(
     })
 }
 
-fn allowed_entry(entry: &DirEntry, include_node_modules: bool) -> bool {
+fn allowed_entry(entry: &DirEntry, excluded: &HashSet<String>) -> bool {
     let name = entry.file_name().to_string_lossy();
-    name != ".git" && (include_node_modules || name != "node_modules")
+    name != ".git" && !excluded.contains(name.as_ref())
 }
 
 fn relevant_entry(root: &Path, entry: &DirEntry, selections: &[Selection]) -> bool {

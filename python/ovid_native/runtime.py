@@ -13,7 +13,7 @@ class NativeRuntimeInfo(BaseModel):
     api_version: int
 
 
-_EXPECTED_NATIVE_API_VERSION = 18
+_EXPECTED_NATIVE_API_VERSION = 19
 
 
 def runtime_info() -> NativeRuntimeInfo:

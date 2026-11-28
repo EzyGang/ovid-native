@@ -174,7 +174,8 @@ On Linux, `PR_SET_PDEATHSIG` stops the direct children of the host. macOS relies
 
 Import `find_ancestor_entry()`, `read_text_files()`, and `discover_named_files()` from `ovid_native.discovery.operations`.
 These functions do not require a workspace session or agent service binding.
-Named discovery respects repository ignore rules, excludes hidden and generated directories, and does not follow directory symlinks.
+Named discovery respects repository ignore rules, skips hidden directories, and does not follow directory symlinks.
+It skips the directory names in `NamedFileDiscoveryRequest.exclude_directories`. The default is no names. Pass `DEVELOPMENT_DIRECTORY_EXCLUSIONS` from `ovid_native.discovery.models` to skip common build and cache directories.
 It bounds depth, results, and run time.
 It checks the name directly in each traversed directory, so a file-level ignore rule cannot hide it.
 Ignored directories remain excluded.
@@ -230,16 +231,25 @@ definition = AgentDefinition[None, str](
 
 Pass the definition to an Ovid Core `AgentFactory`. Call `await workspace.close()` when the agent lifetime ends.
 
-| Capability | Agent tools |
-| --- | --- |
-| `WorkspaceFilesCapability` | Bounded read, guarded write, and one selected edit mode |
-| `SearchCapability` | `glob` and `grep` |
-| `FffCapability` | `find_files`, indexed `grep`, `multi_grep`, and optional `glob` |
-| `AstCapability` | AST search, rewrite preview, and rewrite apply |
+| Capability | ID | Agent tools |
+| --- | --- | --- |
+| `WorkspaceFilesCapability` | `ovid_native.files` | Bounded read, guarded write, and one selected edit mode |
+| `SearchCapability` | `ovid_native.search` | `glob` and `grep` |
+| `FffCapability` | `ovid_native.fff` | `find_files`, indexed `grep`, `multi_grep`, and optional `glob` |
+| `AstCapability` | `ovid_native.ast` | `ast_grep`, `ast_edit_preview`, and `ast_edit_apply` |
 
 Capabilities share the workspace root, native handle, observations, and lifecycle. Agent construction fails when a required service is missing.
 
-By default, `FffCapability` and `AstCapability` defer their tools, including the optional `glob` tool of `FffCapability`. The model cannot see or call these tools before it loads the capability. To load a capability, the model calls `load_capability` with the capability ID: `native_fff` or `native_ast`. Pass `defer_loading=False` to make the tools ready at the start of a run. `SearchCapability` and `WorkspaceFilesCapability` take the same field, with the default `False`.
+By default, `FffCapability` and `AstCapability` defer their tools, including the optional `glob` tool of `FffCapability`. The model cannot see or call these tools before it loads the capability. To load a capability, the model calls `load_capability` with the capability ID: `ovid_native.fff` or `ovid_native.ast`. Pass `defer_loading=False` to make the tools ready at the start of a run. `SearchCapability` and `WorkspaceFilesCapability` take the same field, with the default `False`.
+
+Each of these capabilities also takes `wire_names`, `descriptions`, and `instructions`. The `wire_names` and `descriptions` keys are the tool ID without the capability ID prefix, for example `read`, `edit.hashline`, or `grep`. The model sees the wire name. The default wire names are the names in the table. `SearchCapability` and `FffCapability` both have a `grep` tool, so rename one of them to use both in one agent:
+
+```python
+capabilities = (
+    SearchCapability(),
+    FffCapability(include_glob=True, wire_names={'grep': 'fff_grep', 'glob': 'fff_glob'}),
+)
+```
 
 ## Write your own capability
 
