@@ -1,6 +1,6 @@
 from abc import abstractmethod
-from collections.abc import Awaitable, Callable, Sequence
-from typing import TYPE_CHECKING, Any
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, TypedDict, Unpack
 
 from ovid_core.models import BaseModel
 from ovid_core.runtime.context import RunContext
@@ -20,8 +20,24 @@ if TYPE_CHECKING:
     from ovid_native.files.edit_modes import EditModeState
 
 
-class WorkspaceResultTool[Deps, Provider, Args: BaseModel, Result: ToolResult](BaseTool[Deps, Args, Result]):
-    def __init__(self, *, provider: Provider) -> None:
+class ToolText(TypedDict, total=False):
+    wire_name: str | None
+    description: str | None
+
+
+class WorkspaceTool[Deps, Args: BaseModel, Result: ToolResult](BaseTool[Deps, Args, Result]):
+    def __init__(self, **text: Unpack[ToolText]) -> None:
+        wire_name = text.get('wire_name')
+        description = text.get('description')
+        if wire_name is not None:
+            self.presentation = self.presentation.model_copy(update={'wire_name': wire_name})
+        if description is not None:
+            self.description = description
+
+
+class WorkspaceResultTool[Deps, Provider, Args: BaseModel, Result: ToolResult](WorkspaceTool[Deps, Args, Result]):
+    def __init__(self, *, provider: Provider, **text: Unpack[ToolText]) -> None:
+        super().__init__(**text)
         self._provider = provider
 
     async def execute(self, context: ToolExecutionContext[Deps], arguments: Args) -> Result:
@@ -33,10 +49,11 @@ class WorkspaceResultTool[Deps, Provider, Args: BaseModel, Result: ToolResult](B
     async def _content(self, arguments: Args) -> BaseModel: ...
 
 
-class WorkspaceSourceTool[Deps, Provider, Args: BaseModel, Result: ToolResult](BaseTool[Deps, Args, Result]):
+class WorkspaceSourceTool[Deps, Provider, Args: BaseModel, Result: ToolResult](WorkspaceTool[Deps, Args, Result]):
     effect = ToolEffect(kind='read', replay='safe')
 
-    def __init__(self, *, provider: Provider, presenter: WorkspaceSourcePresenter) -> None:
+    def __init__(self, *, provider: Provider, presenter: WorkspaceSourcePresenter, **text: Unpack[ToolText]) -> None:
+        super().__init__(**text)
         self._provider = provider
         self._presenter = presenter
 
@@ -79,10 +96,12 @@ class WorkspaceSourceToolset[Deps, Provider](WorkspaceStepToolset[Deps]):
         provider: Provider,
         state: EditModeState,
         observations: WorkspaceObservationService,
+        tools: Mapping[type[WorkspaceSourceTool[Any, Provider, Any, Any]], ToolText],
     ) -> None:
         self._provider = provider
         self._state = state
         self._observations = observations
+        self._tools = tools
 
     async def for_step(self, context: RunContext[Deps]) -> BaseToolset[Deps]:
         del context
@@ -91,10 +110,8 @@ class WorkspaceSourceToolset[Deps, Provider](WorkspaceStepToolset[Deps]):
             observations=self._observations,
             presentation=capture_source_presentation(selection.mode, selection.generation),
         )
-        return BoundWorkspaceToolset(owner=self, tools=self._source_tools(presenter))
-
-    @abstractmethod
-    def _source_tools(self, presenter: WorkspaceSourcePresenter) -> Sequence[BaseTool[Deps, Any, Any]]: ...
+        tools = [tool(provider=self._provider, presenter=presenter, **text) for tool, text in self._tools.items()]
+        return BoundWorkspaceToolset(owner=self, tools=tools)
 
 
 class BoundWorkspaceToolset[Deps](BaseToolset[Deps]):

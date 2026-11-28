@@ -28,7 +28,7 @@ def test_ast_capability_runs_through_real_agent_factory(tmp_path: Path, mocker: 
         names = {tool.name for tool in info.function_tools}
         if not any(isinstance(part, LoadCapabilityReturnPart) for part in parts):
             assert names == {'load_capability'}
-            return ModelResponse(parts=[LoadCapabilityCallPart(args={'id': 'native_ast'}, tool_call_id='load')])
+            return ModelResponse(parts=[LoadCapabilityCallPart(args={'id': 'ovid_native.ast'}, tool_call_id='load')])
 
         tool_returns = [
             part

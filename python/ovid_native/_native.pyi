@@ -362,7 +362,7 @@ class NativeGlobRequest:
     def __new__(
         cls,
         patterns: list[str],
-        scan_flags: tuple[bool, bool, bool],
+        scan_flags: tuple[bool, bool, list[str]],
         options: tuple[str, str, int, int, float],
         cancellation: NativeSearchCancellation,
     ) -> NativeGlobRequest: ...
@@ -372,7 +372,7 @@ class NativeGrepRequest:
     def __new__(
         cls,
         pattern: str,
-        scan: tuple[list[str], bool, bool, bool],
+        scan: tuple[list[str], bool, bool, list[str]],
         matching: tuple[str, bool, bool],
         pagination: tuple[int, int, int],
         content: tuple[int, int, int, str, float],
@@ -398,7 +398,7 @@ class NativeAstScanOptions:
         paths: list[str],
         include_hidden: bool,
         respect_gitignore: bool,
-        include_node_modules: bool,
+        exclude_directories: list[str],
     ) -> NativeAstScanOptions: ...
 
 
@@ -440,9 +440,8 @@ def discovery_read_text_files(
 def discovery_find_named_files(
     root: str,
     filename: str,
-    max_depth: int,
-    limit: int,
-    timeout_seconds: float,
+    exclude_directories: list[str],
+    limits: tuple[int, int, float],
     cancellation: NativeDiscoveryCancellation,
 ) -> NativeNamedFileDiscoveryResult: ...
 def workspace_create(root: str, state_dir: Path | None = None) -> NativeWorkspace: ...

@@ -67,6 +67,7 @@ def test_edit_content_reports_fuzzy_matches_and_unrendered_changes(tmp_path: Pat
         state=workspace.edit_mode,
         workspace=workspace,
         mode_providers=(),
+        tool_text={mode: {} for mode in EditMode},
     )
     replace = asyncio.run(toolset.get_tools(cast('RunContext[None]', None)))[0]
 

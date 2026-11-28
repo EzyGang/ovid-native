@@ -1,7 +1,4 @@
-from collections.abc import Sequence
-from typing import Any
-
-from ovid_core.tools.base import BaseTool, ToolExecutionContext
+from ovid_core.tools.base import ToolExecutionContext, ToolPresentation
 from ovid_core.tools.models import ToolEffect
 
 from ovid_native.search.models import (
@@ -47,8 +44,9 @@ SEARCH_TOOL_INSTRUCTIONS = (
 
 
 class GlobTool[Deps](WorkspaceResultTool[Deps, WorkspaceSearchProvider, GlobRequest, GlobToolResult]):
-    id = 'glob'
+    id = 'ovid_native.search.glob'
     description = GLOB_DESCRIPTION
+    presentation = ToolPresentation(wire_name='glob')
     args_type = GlobRequest
     result_type = GlobToolResult
     effect = ToolEffect(kind='read', replay='safe')
@@ -59,8 +57,9 @@ class GlobTool[Deps](WorkspaceResultTool[Deps, WorkspaceSearchProvider, GlobRequ
 
 
 class GrepTool[Deps](WorkspaceSourceTool[Deps, WorkspaceSearchProvider, GrepToolRequest, GrepToolResult]):
-    id = 'grep'
+    id = 'ovid_native.search.grep'
     description = GREP_DESCRIPTION
+    presentation = ToolPresentation(wire_name='grep')
     args_type = GrepToolRequest
     result_type = GrepToolResult
     timeout_seconds = 30.0
@@ -76,10 +75,7 @@ class GrepTool[Deps](WorkspaceSourceTool[Deps, WorkspaceSearchProvider, GrepTool
 
 
 class SearchSourceToolset[Deps](WorkspaceSourceToolset[Deps, WorkspaceSearchProvider]):
-    id = 'native_search_source'
-
-    def _source_tools(self, presenter: WorkspaceSourcePresenter) -> Sequence[BaseTool[Deps, Any, Any]]:
-        return (GrepTool(provider=self._provider, presenter=presenter),)
+    id = 'ovid_native.search.source'
 
 
 def _grep_request(arguments: GrepToolRequest) -> GrepRequest:

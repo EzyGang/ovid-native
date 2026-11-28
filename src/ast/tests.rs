@@ -21,7 +21,7 @@ fn scope(paths: &[&str], language: Option<&str>) -> SourceScope {
             paths: paths.iter().map(|path| (*path).to_owned()).collect(),
             include_hidden: false,
             respect_gitignore: true,
-            include_node_modules: false,
+            exclude_directories: vec!["node_modules".to_owned()],
         },
         language: language.map(str::to_owned),
         strictness: "smart".to_owned(),

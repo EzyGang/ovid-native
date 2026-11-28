@@ -18,6 +18,7 @@ pub(crate) struct NamedFileRequest {
     pub filename: String,
     pub max_depth: usize,
     pub limit: usize,
+    pub exclude_directories: Vec<String>,
 }
 
 #[derive(Clone, Debug)]

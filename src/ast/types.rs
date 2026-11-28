@@ -44,7 +44,7 @@ pub struct ScanOptions {
     pub paths: Vec<String>,
     pub include_hidden: bool,
     pub respect_gitignore: bool,
-    pub include_node_modules: bool,
+    pub exclude_directories: Vec<String>,
 }
 
 #[derive(Clone)]

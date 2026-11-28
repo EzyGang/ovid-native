@@ -78,11 +78,11 @@ fn discovery_find_named_files(
     py: Python<'_>,
     root: String,
     filename: String,
-    max_depth: usize,
-    limit: usize,
-    timeout_seconds: f64,
+    exclude_directories: Vec<String>,
+    limits: (usize, usize, f64),
     cancellation: PyRef<'_, NativeDiscoveryCancellation>,
 ) -> PyResult<(Vec<String>, String)> {
+    let (max_depth, limit, timeout_seconds) = limits;
     if !timeout_seconds.is_finite() || timeout_seconds <= 0.0 || timeout_seconds > 30.0 {
         return Err(NativeDiscoveryConfigurationError::new_err(
             "named file discovery timeout must be greater than zero and at most 30 seconds",
@@ -92,6 +92,7 @@ fn discovery_find_named_files(
         filename,
         max_depth,
         limit,
+        exclude_directories,
     };
     let control = WorkControl::new(
         cancellation.inner.clone(),

@@ -56,9 +56,8 @@ async def discover_named_files(
         lambda: _native.discovery_find_named_files(
             str(root),
             request.filename,
-            request.max_depth,
-            request.limit,
-            request.timeout_seconds,
+            list(request.exclude_directories),
+            (request.max_depth, request.limit, request.timeout_seconds),
             cancellation,
         ),
         cancellation=cancellation,

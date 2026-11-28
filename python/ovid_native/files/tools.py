@@ -1,5 +1,7 @@
+from typing import Unpack
+
 from ovid_core.models import BaseModel
-from ovid_core.tools.base import BaseTool, ToolExecutionContext
+from ovid_core.tools.base import ToolExecutionContext, ToolPresentation
 from ovid_core.tools.models import ToolApproval, ToolEffect
 
 from ovid_native.files.edit_modes import EditModeState
@@ -30,6 +32,7 @@ from ovid_native.files.tool_metadata import WorkspaceFilesToolMetadata
 from ovid_native.workspace.errors import WorkspaceError, WorkspacePathError
 from ovid_native.workspace.evidence import WorkspaceSourcePresentation, capture_source_presentation
 from ovid_native.workspace.models import WorkspaceFilesProvider
+from ovid_native.workspace.toolsets import ToolText, WorkspaceTool
 
 
 FILES_TOOL_INSTRUCTIONS = (
@@ -39,22 +42,23 @@ FILES_TOOL_INSTRUCTIONS = (
     'the current definitions. In Hashline mode, exact source rendered by a tool as `[path#4hex]` followed by '
     '`LINE:2hex|text` may be edited directly. Path-only search results do not authorize edits.'
 )
-_READ_DESCRIPTION = (
+READ_DESCRIPTION = (
     'Read bounded UTF-8 workspace files or hierarchical directory trees. Append :N, :N-M, :N+K, :N-, or '
     'comma-separated ranges. Separate multiple targets with semicolons. Reads return at most 300 lines per open range '
     'and 3000 lines per call, with exact continuation selectors. Nested directories show at most 12 children. Read a '
     'subdirectory path to expand an abbreviated node.'
 )
-_WRITE_DESCRIPTION = (
+WRITE_DESCRIPTION = (
     'Create a workspace text file, or replace a complete existing file guarded by the four-hex observation from read.'
 )
 
 
-class _FilePresentationTool[Deps, Args: BaseModel](BaseTool[Deps, Args, WorkspaceFilesToolResult]):
+class _FilePresentationTool[Deps, Args: BaseModel](WorkspaceTool[Deps, Args, WorkspaceFilesToolResult]):
     result_type = WorkspaceFilesToolResult
     timeout_seconds = 30.0
 
-    def __init__(self, *, provider: WorkspaceFilesProvider, state: EditModeState) -> None:
+    def __init__(self, *, provider: WorkspaceFilesProvider, state: EditModeState, **text: Unpack[ToolText]) -> None:
+        super().__init__(**text)
         self._provider = provider
         self._state = state
 
@@ -64,8 +68,9 @@ class _FilePresentationTool[Deps, Args: BaseModel](BaseTool[Deps, Args, Workspac
 
 
 class ReadTool[Deps](_FilePresentationTool[Deps, WorkspaceReadRequest]):
-    id = 'read'
-    description = _READ_DESCRIPTION
+    id = 'ovid_native.files.read'
+    description = READ_DESCRIPTION
+    presentation = ToolPresentation(wire_name='read')
     args_type = WorkspaceReadRequest
     effect = ToolEffect(kind='read', replay='safe')
 
@@ -122,8 +127,9 @@ class ReadTool[Deps](_FilePresentationTool[Deps, WorkspaceReadRequest]):
 
 
 class WriteTool[Deps](_FilePresentationTool[Deps, WorkspaceWriteRequest]):
-    id = 'write'
-    description = _WRITE_DESCRIPTION
+    id = 'ovid_native.files.write'
+    description = WRITE_DESCRIPTION
+    presentation = ToolPresentation(wire_name='write')
     args_type = WorkspaceWriteRequest
     approval = ToolApproval(required=True, reason='Create or replace a workspace file')
     effect = ToolEffect(kind='workspace_write', replay='unsafe')

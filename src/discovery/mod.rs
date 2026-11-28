@@ -7,7 +7,6 @@ mod types;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
 
 use ignore::{DirEntry, WalkBuilder};
 
@@ -23,34 +22,17 @@ pub(crate) fn register_module(module: &Bound<'_, PyModule>) -> PyResult<()> {
     python::register(module)
 }
 
-const EXCLUDED_DIRECTORIES: &[&str] = &[
-    "node_modules",
-    ".git",
-    ".next",
-    "dist",
-    "build",
-    "target",
-    ".venv",
-    ".cache",
-    ".turbo",
-    ".parcel-cache",
-    "coverage",
-    "__pycache__",
-    ".mypy_cache",
-    ".pytest_cache",
-    ".ruff_cache",
-    ".tox",
-];
-
-static EXCLUDED_DIRECTORY_SET: LazyLock<HashSet<&'static str>> =
-    LazyLock::new(|| EXCLUDED_DIRECTORIES.iter().copied().collect());
-
 pub(crate) fn discover_named_files(
     root: &Path,
     request: &NamedFileRequest,
     control: &WorkControl,
 ) -> Result<NamedFileResult, DiscoveryError> {
     validate_request(request)?;
+    let excluded = request
+        .exclude_directories
+        .iter()
+        .cloned()
+        .collect::<HashSet<_>>();
     let root = canonical_directory(root, "discovery root")?;
     let mut builder = WalkBuilder::new(&root);
     builder
@@ -64,7 +46,7 @@ pub(crate) fn discover_named_files(
         .parents(true)
         .max_depth(Some(request.max_depth))
         .sort_by_file_path(|left, right| left.cmp(right))
-        .filter_entry(allowed_entry);
+        .filter_entry(move |entry| allowed_entry(entry, &excluded));
 
     let mut paths = Vec::new();
     let mut completion = checkpoint_start(control)?;
@@ -137,6 +119,9 @@ fn canonical_directory(path: &Path, label: &str) -> Result<PathBuf, DiscoveryErr
 
 fn validate_request(request: &NamedFileRequest) -> Result<(), DiscoveryError> {
     validate_entry_name(&request.filename)?;
+    for name in &request.exclude_directories {
+        validate_entry_name(name)?;
+    }
     if !(1..=MAX_DEPTH).contains(&request.max_depth) {
         return Err(DiscoveryError::Configuration(format!(
             "named file discovery depth must be between one and {MAX_DEPTH}"
@@ -162,10 +147,10 @@ fn relative_path(root: &Path, path: &Path) -> Result<String, DiscoveryError> {
         .join("/"))
 }
 
-fn allowed_entry(entry: &DirEntry) -> bool {
+fn allowed_entry(entry: &DirEntry, excluded: &HashSet<String>) -> bool {
     if entry.depth() == 0 || !entry.file_type().is_some_and(|kind| kind.is_dir()) {
         return true;
     }
 
-    !EXCLUDED_DIRECTORY_SET.contains(entry.file_name().to_string_lossy().as_ref())
+    !excluded.contains(entry.file_name().to_string_lossy().as_ref())
 }

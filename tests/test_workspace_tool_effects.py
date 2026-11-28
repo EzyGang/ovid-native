@@ -7,12 +7,13 @@ from typing import Any, cast
 
 from ovid_core.adapters.pydantic_ai import resolve_effect
 from ovid_core.agents import AgentDefinition, AgentFactory
+from ovid_core.capabilities.base import BaseCapability
 from ovid_core.config.models import ModelConfig, OvidConfig
 from ovid_core.routing.factory import ModelFactory
 from ovid_core.routing.models import ModelCapabilities, ModelHandle, ModelRef
 from ovid_core.services import AgentServices
 from ovid_core.tools import ToolEffect
-from ovid_core.tools.base import BaseTool
+from ovid_core.tools.base import BaseTool, BaseToolset
 from pydantic_ai import ModelMessage, ModelResponse, TextPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pytest_mock import MockerFixture
@@ -26,36 +27,48 @@ READ_SAFE = ToolEffect(kind='read', replay='safe')
 WRITE_UNSAFE = ToolEffect(kind='workspace_write', replay='unsafe')
 
 
-def concrete_native_tools(tool_type: type[BaseTool[Any, Any, Any]]) -> set[tuple[str, str, ToolEffect]]:
-    found: set[tuple[str, str, ToolEffect]] = set()
-    for subclass in tool_type.__subclasses__():
-        found |= concrete_native_tools(subclass)
+def native_subclasses[T](base: type[T]) -> set[type[T]]:
+    found: set[type[T]] = set()
+    for subclass in base.__subclasses__():
+        found |= native_subclasses(subclass)
         if subclass.__module__.startswith('ovid_native.') and not inspect.isabstract(subclass):
-            found.add((subclass.id, subclass.__name__, subclass.effect))
+            found.add(subclass)
 
     return found
 
 
-def test_every_concrete_native_tool_declares_its_effect() -> None:
+def test_every_concrete_native_tool_declares_its_effect_and_namespaced_ids() -> None:
     for module in pkgutil.walk_packages(ovid_native.__path__, 'ovid_native.'):
         importlib.import_module(module.name)
 
-    assert concrete_native_tools(BaseTool) == {
-        ('read', 'ReadTool', READ_SAFE),
-        ('glob', 'GlobTool', READ_SAFE),
-        ('grep', 'GrepTool', READ_SAFE),
-        ('find_files', 'FffFindTool', READ_SAFE),
-        ('grep', 'FffGrepTool', READ_SAFE),
-        ('multi_grep', 'FffMultiGrepTool', READ_SAFE),
-        ('ast_grep', 'AstGrepTool', READ_SAFE),
-        ('ast_edit_preview', 'AstEditPreviewTool', READ_SAFE),
-        ('write', 'WriteTool', WRITE_UNSAFE),
-        ('native_files_replace', 'ReplaceEditTool', WRITE_UNSAFE),
-        ('native_files_patch', 'PatchEditTool', WRITE_UNSAFE),
-        ('native_files_apply_patch', 'ApplyPatchEditTool', WRITE_UNSAFE),
-        ('native_files_hashline', 'HashlineEditTool', WRITE_UNSAFE),
-        ('ast_edit_apply', 'AstEditApplyTool', WRITE_UNSAFE),
+    tools = {(tool.id, tool.__name__, tool.effect) for tool in native_subclasses(BaseTool)}
+    toolsets = {toolset.id for toolset in native_subclasses(BaseToolset) if 'id' in vars(toolset)}
+    capabilities = {cast('Any', capability)().id for capability in native_subclasses(BaseCapability)}
+
+    assert tools == {
+        ('ovid_native.files.read', 'ReadTool', READ_SAFE),
+        ('ovid_native.search.glob', 'GlobTool', READ_SAFE),
+        ('ovid_native.search.grep', 'GrepTool', READ_SAFE),
+        ('ovid_native.fff.glob', 'FffGlobTool', READ_SAFE),
+        ('ovid_native.fff.find_files', 'FffFindTool', READ_SAFE),
+        ('ovid_native.fff.grep', 'FffGrepTool', READ_SAFE),
+        ('ovid_native.fff.multi_grep', 'FffMultiGrepTool', READ_SAFE),
+        ('ovid_native.ast.grep', 'AstGrepTool', READ_SAFE),
+        ('ovid_native.ast.edit_preview', 'AstEditPreviewTool', READ_SAFE),
+        ('ovid_native.files.write', 'WriteTool', WRITE_UNSAFE),
+        ('ovid_native.files.edit.replace', 'ReplaceEditTool', WRITE_UNSAFE),
+        ('ovid_native.files.edit.patch', 'PatchEditTool', WRITE_UNSAFE),
+        ('ovid_native.files.edit.apply_patch', 'ApplyPatchEditTool', WRITE_UNSAFE),
+        ('ovid_native.files.edit.hashline', 'HashlineEditTool', WRITE_UNSAFE),
+        ('ovid_native.ast.edit_apply', 'AstEditApplyTool', WRITE_UNSAFE),
     }
+    assert toolsets == {
+        'ovid_native.files.edit_mode',
+        'ovid_native.search.source',
+        'ovid_native.fff.source',
+        'ovid_native.ast.source',
+    }
+    assert capabilities == {'ovid_native.files', 'ovid_native.search', 'ovid_native.fff', 'ovid_native.ast'}
 
 
 def test_real_agent_tool_definitions_resolve_native_effects(tmp_path: Path, mocker: MockerFixture) -> None:

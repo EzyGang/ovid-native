@@ -39,7 +39,7 @@ pub(crate) fn glob(
             selections: request.patterns,
             include_hidden: request.include_hidden,
             respect_gitignore: request.respect_gitignore,
-            include_node_modules: request.include_node_modules,
+            exclude_directories: request.exclude_directories,
             file_kind,
             metadata,
             order: scan_order,

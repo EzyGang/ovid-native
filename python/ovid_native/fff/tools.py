@@ -1,8 +1,6 @@
 import asyncio
-from collections.abc import Sequence
-from typing import Any
 
-from ovid_core.tools.base import BaseTool, ToolExecutionContext
+from ovid_core.tools.base import ToolExecutionContext, ToolPresentation
 from ovid_core.tools.models import ToolEffect
 
 from ovid_native.fff.models import (
@@ -16,7 +14,7 @@ from ovid_native.fff.models import (
     FffMultiGrepRequest,
     FffMultiGrepToolResult,
 )
-from ovid_native.files.edit_modes import EditModeState
+from ovid_native.search.tools import GlobTool
 from ovid_native.workspace.evidence import (
     EditableSourceGroup,
     WorkspaceSourcePresenter,
@@ -24,7 +22,7 @@ from ovid_native.workspace.evidence import (
     source_line_ranges,
 )
 from ovid_native.workspace.models import WorkspaceFffProvider
-from ovid_native.workspace.observations import WorkspaceObservationService, WorkspaceRenderedLine
+from ovid_native.workspace.observations import WorkspaceRenderedLine
 from ovid_native.workspace.toolsets import (
     WorkspaceResultTool,
     WorkspaceSourceTool,
@@ -47,8 +45,13 @@ MULTI_GREP_DESCRIPTION = (
 )
 
 
+class FffGlobTool[Deps](GlobTool[Deps]):
+    id = 'ovid_native.fff.glob'
+
+
 class FffFindTool[Deps](WorkspaceResultTool[Deps, WorkspaceFffProvider, FffFindRequest, FffFindToolResult]):
-    id = 'find_files'
+    id = 'ovid_native.fff.find_files'
+    presentation = ToolPresentation(wire_name='find_files')
     description = FIND_DESCRIPTION
     args_type = FffFindRequest
     result_type = FffFindToolResult
@@ -60,7 +63,8 @@ class FffFindTool[Deps](WorkspaceResultTool[Deps, WorkspaceFffProvider, FffFindR
 
 
 class FffGrepTool[Deps](WorkspaceSourceTool[Deps, WorkspaceFffProvider, FffGrepRequest, FffGrepToolResult]):
-    id = 'grep'
+    id = 'ovid_native.fff.grep'
+    presentation = ToolPresentation(wire_name='grep')
     description = GREP_DESCRIPTION
     args_type = FffGrepRequest
     result_type = FffGrepToolResult
@@ -75,7 +79,8 @@ class FffGrepTool[Deps](WorkspaceSourceTool[Deps, WorkspaceFffProvider, FffGrepR
 class FffMultiGrepTool[Deps](
     WorkspaceSourceTool[Deps, WorkspaceFffProvider, FffMultiGrepRequest, FffMultiGrepToolResult]
 ):
-    id = 'multi_grep'
+    id = 'ovid_native.fff.multi_grep'
+    presentation = ToolPresentation(wire_name='multi_grep')
     description = MULTI_GREP_DESCRIPTION
     args_type = FffMultiGrepRequest
     result_type = FffMultiGrepToolResult
@@ -92,28 +97,7 @@ class FffMultiGrepTool[Deps](
 
 
 class FffSourceToolset[Deps](WorkspaceSourceToolset[Deps, WorkspaceFffProvider]):
-    id = 'native_fff_source'
-
-    def __init__(
-        self,
-        *,
-        provider: WorkspaceFffProvider,
-        state: EditModeState,
-        observations: WorkspaceObservationService,
-        include_grep: bool,
-        include_multi_grep: bool,
-    ) -> None:
-        super().__init__(provider=provider, state=state, observations=observations)
-        self._include_grep = include_grep
-        self._include_multi_grep = include_multi_grep
-
-    def _source_tools(self, presenter: WorkspaceSourcePresenter) -> Sequence[BaseTool[Deps, Any, Any]]:
-        tools: list[BaseTool[Deps, Any, Any]] = []
-        if self._include_grep:
-            tools.append(FffGrepTool(provider=self._provider, presenter=presenter))
-        if self._include_multi_grep:
-            tools.append(FffMultiGrepTool(provider=self._provider, presenter=presenter))
-        return tools
+    id = 'ovid_native.fff.source'
 
 
 def _fff_notices(result: FffGrepResult) -> list[str]:

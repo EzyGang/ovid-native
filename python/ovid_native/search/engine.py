@@ -54,7 +54,7 @@ class SearchEngine:
         cancellation = _native.NativeSearchCancellation()
         native_request = _native.NativeGlobRequest(
             list(request.patterns),
-            (request.include_hidden, request.respect_gitignore, request.include_node_modules),
+            (request.include_hidden, request.respect_gitignore, list(request.exclude_directories)),
             (
                 request.file_type,
                 request.order,
@@ -81,7 +81,7 @@ class SearchEngine:
                 list(request.scan.paths),
                 request.scan.include_hidden,
                 request.scan.respect_gitignore,
-                request.scan.include_node_modules,
+                list(request.scan.exclude_directories),
             ),
             (request.mode, request.case_sensitive, request.multiline),
             (request.file_offset, request.file_limit, request.matches_per_file),

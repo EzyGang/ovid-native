@@ -1,12 +1,14 @@
 from abc import abstractmethod
 from collections.abc import Awaitable
+from typing import Any, Unpack
 
 from ovid_core.models import BaseModel
-from ovid_core.tools.base import BaseTool, ToolExecutionContext, ToolGrammar, ToolPresentation
+from ovid_core.tools.base import ToolExecutionContext, ToolGrammar, ToolPresentation
 from ovid_core.tools.models import ToolApproval, ToolEffect
 from pydantic import TypeAdapter
 
 from ovid_native import _native
+from ovid_native.files.edit_modes import EditMode
 from ovid_native.files.hashline import HASHLINE_EXAMPLES, HASHLINE_GRAMMAR
 from ovid_native.files.models import (
     ApplyPatchEditRequest,
@@ -20,25 +22,26 @@ from ovid_native.files.models import (
 from ovid_native.files.tool_metadata import WorkspaceEditToolMetadata
 from ovid_native.workspace.evidence import WorkspaceSourcePresentation, observation_metadata
 from ovid_native.workspace.models import WorkspaceFilesProvider
+from ovid_native.workspace.toolsets import ToolText, WorkspaceTool
 
 
-_REPLACE_DESCRIPTION = (
+REPLACE_DESCRIPTION = (
     'Replace the smallest unique old string in an existing workspace file. Add surrounding context when the old string '
     'is ambiguous. Every changed source line must have been rendered and remain unchanged.'
 )
-_PATCH_DESCRIPTION = (
+PATCH_DESCRIPTION = (
     'Apply structured patch hunks to one workspace path. Hunk rows use @@ headers and space, -, or + prefixes. '
     'Existing source lines must have been rendered. The complete request is preflighted before commit. Example: '
     '{"path": "src/app.py", "edits": [{"operation": "update", "diff": "@@\\n def run():\\n-    return 1\\n+    '
     'return 2"}]}'
 )
-_APPLY_PATCH_DESCRIPTION = (
+APPLY_PATCH_DESCRIPTION = (
     'Apply a multi-file patch envelope beginning with *** Begin Patch and ending with *** End Patch. Use Add File, '
     'Update File, optional Move to, and Delete File headers. Existing source lines must have been rendered. Example:\n'
     '*** Begin Patch\n*** Update File: src/app.py\n@@\n def run():\n-    return 1\n+    return 2\n'
     '*** Add File: src/new.py\n+value = 1\n*** Delete File: src/old.py\n*** End Patch'
 )
-_HASHLINE_DESCRIPTION = (
+HASHLINE_DESCRIPTION = (
     'Edit workspace files with a Hashline patch:\n'
     '*** Begin Patch\n[path#TAG]\nstatements\n*** End Patch\n'
     'Write one [path#TAG] header per file. TAG is the 4-hex tag from the latest render of that file. In the path, '
@@ -63,7 +66,7 @@ _HASHLINE_DESCRIPTION = (
 )
 
 
-class _WorkspaceEditTool[Deps, Args: BaseModel](BaseTool[Deps, Args, WorkspaceFilesToolResult]):
+class _WorkspaceEditTool[Deps, Args: BaseModel](WorkspaceTool[Deps, Args, WorkspaceFilesToolResult]):
     result_type = WorkspaceFilesToolResult
     presentation = ToolPresentation(wire_name='edit')
     approval = ToolApproval(required=True, reason='Modify workspace files')
@@ -76,7 +79,9 @@ class _WorkspaceEditTool[Deps, Args: BaseModel](BaseTool[Deps, Args, WorkspaceFi
         provider: WorkspaceFilesProvider,
         mutation: _native.NativeWorkspaceMutation,
         presentation: WorkspaceSourcePresentation,
+        **text: Unpack[ToolText],
     ) -> None:
+        super().__init__(**text)
         self._provider = provider
         self._mutation = mutation
         self._presentation = presentation
@@ -95,8 +100,8 @@ class _WorkspaceEditTool[Deps, Args: BaseModel](BaseTool[Deps, Args, WorkspaceFi
 
 
 class ReplaceEditTool[Deps](_WorkspaceEditTool[Deps, ReplaceEditRequest]):
-    id = 'native_files_replace'
-    description = _REPLACE_DESCRIPTION
+    id = 'ovid_native.files.edit.replace'
+    description = REPLACE_DESCRIPTION
     args_type = ReplaceEditRequest
 
     def _apply(self, arguments: ReplaceEditRequest) -> Awaitable[WorkspaceEditResult]:
@@ -104,8 +109,8 @@ class ReplaceEditTool[Deps](_WorkspaceEditTool[Deps, ReplaceEditRequest]):
 
 
 class PatchEditTool[Deps](_WorkspaceEditTool[Deps, PatchEditRequest]):
-    id = 'native_files_patch'
-    description = _PATCH_DESCRIPTION
+    id = 'ovid_native.files.edit.patch'
+    description = PATCH_DESCRIPTION
     args_type = PatchEditRequest
 
     def _apply(self, arguments: PatchEditRequest) -> Awaitable[WorkspaceEditResult]:
@@ -113,8 +118,8 @@ class PatchEditTool[Deps](_WorkspaceEditTool[Deps, PatchEditRequest]):
 
 
 class ApplyPatchEditTool[Deps](_WorkspaceEditTool[Deps, ApplyPatchEditRequest]):
-    id = 'native_files_apply_patch'
-    description = _APPLY_PATCH_DESCRIPTION
+    id = 'ovid_native.files.edit.apply_patch'
+    description = APPLY_PATCH_DESCRIPTION
     args_type = ApplyPatchEditRequest
     presentation = ToolPresentation(wire_name='edit', input_format='text')
 
@@ -123,8 +128,8 @@ class ApplyPatchEditTool[Deps](_WorkspaceEditTool[Deps, ApplyPatchEditRequest]):
 
 
 class HashlineEditTool[Deps](_WorkspaceEditTool[Deps, HashlineEditRequest]):
-    id = 'native_files_hashline'
-    description = _HASHLINE_DESCRIPTION
+    id = 'ovid_native.files.edit.hashline'
+    description = HASHLINE_DESCRIPTION
     args_type = HashlineEditRequest
     presentation = ToolPresentation(
         wire_name='edit',
@@ -136,6 +141,12 @@ class HashlineEditTool[Deps](_WorkspaceEditTool[Deps, HashlineEditRequest]):
         return self._provider.hashline(arguments, mutation=self._mutation)
 
 
+EDIT_MODE_TOOLS: dict[EditMode, type[_WorkspaceEditTool[Any, Any]]] = {
+    EditMode.HASHLINE: HashlineEditTool,
+    EditMode.REPLACE: ReplaceEditTool,
+    EditMode.PATCH: PatchEditTool,
+    EditMode.APPLY_PATCH: ApplyPatchEditTool,
+}
 _EDIT_TOOL_METADATA_ADAPTER = TypeAdapter(WorkspaceEditToolMetadata)
 
 

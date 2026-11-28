@@ -1,8 +1,6 @@
 import asyncio
-from collections.abc import Sequence
-from typing import Any
 
-from ovid_core.tools.base import BaseTool, ToolExecutionContext
+from ovid_core.tools.base import ToolExecutionContext, ToolPresentation
 from ovid_core.tools.models import ToolApproval, ToolEffect
 
 from ovid_native.ast.models import (
@@ -50,8 +48,9 @@ AST_TOOL_INSTRUCTIONS = (
 
 
 class AstGrepTool[Deps](WorkspaceSourceTool[Deps, WorkspaceAstProvider, AstSearchRequest, AstSearchToolResult]):
-    id = 'ast_grep'
+    id = 'ovid_native.ast.grep'
     description = AST_GREP_DESCRIPTION
+    presentation = ToolPresentation(wire_name='ast_grep')
     args_type = AstSearchRequest
     result_type = AstSearchToolResult
     timeout_seconds = 30.0
@@ -67,17 +66,15 @@ class AstGrepTool[Deps](WorkspaceSourceTool[Deps, WorkspaceAstProvider, AstSearc
 
 
 class AstSourceToolset[Deps](WorkspaceSourceToolset[Deps, WorkspaceAstProvider]):
-    id = 'native_ast_source'
-
-    def _source_tools(self, presenter: WorkspaceSourcePresenter) -> Sequence[BaseTool[Deps, Any, Any]]:
-        return (AstGrepTool(provider=self._provider, presenter=presenter),)
+    id = 'ovid_native.ast.source'
 
 
 class AstEditPreviewTool[Deps](
     WorkspaceResultTool[Deps, WorkspaceAstProvider, AstRewritePreviewRequest, AstRewritePreviewToolResult]
 ):
-    id = 'ast_edit_preview'
+    id = 'ovid_native.ast.edit_preview'
     description = AST_EDIT_PREVIEW_DESCRIPTION
+    presentation = ToolPresentation(wire_name='ast_edit_preview')
     args_type = AstRewritePreviewRequest
     result_type = AstRewritePreviewToolResult
     effect = ToolEffect(kind='read', replay='safe')
@@ -90,8 +87,9 @@ class AstEditPreviewTool[Deps](
 class AstEditApplyTool[Deps](
     WorkspaceResultTool[Deps, WorkspaceAstProvider, AstRewriteApplyRequest, AstRewriteApplyToolResult]
 ):
-    id = 'ast_edit_apply'
+    id = 'ovid_native.ast.edit_apply'
     description = AST_EDIT_APPLY_DESCRIPTION
+    presentation = ToolPresentation(wire_name='ast_edit_apply')
     args_type = AstRewriteApplyRequest
     result_type = AstRewriteApplyToolResult
     approval = ToolApproval(required=True, reason='Apply a staged structural rewrite to workspace files')

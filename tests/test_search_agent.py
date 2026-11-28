@@ -53,8 +53,8 @@ def test_search_capability_runs_through_real_agent_factory(tmp_path: Path, mocke
             assert tool_names == {'load_capability', 'glob', 'grep'}
             return ModelResponse(
                 parts=[
-                    LoadCapabilityCallPart(args={'id': 'native_ast'}, tool_call_id='load-ast'),
-                    LoadCapabilityCallPart(args={'id': 'native_fff'}, tool_call_id='load-fff'),
+                    LoadCapabilityCallPart(args={'id': 'ovid_native.ast'}, tool_call_id='load-ast'),
+                    LoadCapabilityCallPart(args={'id': 'ovid_native.fff'}, tool_call_id='load-fff'),
                 ]
             )
 
@@ -152,7 +152,7 @@ def test_search_capability_runs_through_real_agent_factory(tmp_path: Path, mocke
         agent = await factory.build(definition)
         result = await agent.run('Discover files and search for needle.', deps=None)
         assert agent.diagnostics.services[0].identity == workspace.id.root
-        assert agent.diagnostics.services[0].consumers == ('native_search', 'native_ast', 'native_fff')
+        assert agent.diagnostics.services[0].consumers == ('ovid_native.search', 'ovid_native.ast', 'ovid_native.fff')
         await workspace.close()
         return result.output
 
@@ -220,3 +220,53 @@ def test_omitting_search_capability_contributes_no_search_tools(tmp_path: Path, 
         return result.output
 
     assert asyncio.run(run()) == 'bare'
+
+
+def test_search_and_renamed_fff_tools_share_one_agent(tmp_path: Path, mocker: MockerFixture) -> None:
+    (tmp_path / 'notes.txt').write_text('needle\n')
+    workspace = NativeWorkspaceSession(root=tmp_path)
+    seen: list[set[str]] = []
+
+    def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        seen.append({tool.name for tool in info.function_tools})
+        parts = [part for message in messages for part in message.parts]
+        if not any(isinstance(part, LoadCapabilityReturnPart) for part in parts):
+            return ModelResponse(parts=[LoadCapabilityCallPart(args={'id': 'ovid_native.fff'}, tool_call_id='load')])
+        returns = {part.tool_name: part.content for part in parts if isinstance(part, ToolReturnPart)}
+        if 'fff_grep' not in returns:
+            return ModelResponse(
+                parts=[
+                    ToolCallPart('fff_grep', {'query': 'needle', 'mode': 'plain'}, tool_call_id='fff'),
+                    ToolCallPart('grep', {'pattern': 'needle'}, tool_call_id='search'),
+                ]
+            )
+        assert returns['fff_grep']['result']['matches'][0]['path'] == 'notes.txt'
+        assert returns['grep']['result']['files'][0]['path'] == 'notes.txt'
+        return ModelResponse(parts=[TextPart('searched')])
+
+    model_factory = mocker.Mock()
+    model_factory.build = mocker.AsyncMock(return_value=handle(FunctionModel(model)))
+    factory = AgentFactory(
+        config=OvidConfig(models={'test': ModelConfig(provider='test', model='function')}),
+        model_factory=cast('ModelFactory', model_factory),
+    )
+    fff = FffCapability[None](include_glob=True, wire_names={'grep': 'fff_grep', 'glob': 'fff_glob'})
+    definition = AgentDefinition[None, str](
+        model=ModelRef(name='test'),
+        deps_type=type(None),
+        output_type=str,
+        capabilities=(SearchCapability[None](), fff),
+        services=AgentServices((workspace_binding(workspace),)),
+    )
+
+    async def run() -> str:
+        await workspace.fff.start()
+        await workspace.fff.wait_ready(timeout_seconds=10.0)
+        agent = await factory.build(definition)
+        result = await agent.run('Search for needle.', deps=None)
+        await workspace.close()
+        return result.output
+
+    assert asyncio.run(run()) == 'searched'
+    assert seen[0] == {'load_capability', 'glob', 'grep'}
+    assert seen[1] >= {'glob', 'grep', 'fff_glob', 'fff_grep', 'find_files', 'multi_grep'}

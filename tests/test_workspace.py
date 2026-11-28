@@ -255,7 +255,7 @@ def test_glob_only_fff_capability_requires_search_only(mocker: MockerFixture) ->
         include_multi_grep=False,
     ).bind(services)
 
-    assert [tool.id for tool in capability.contributions.tools] == ['glob']
+    assert [tool.id for tool in capability.contributions.tools] == ['ovid_native.fff.glob']
 
 
 def test_ast_proposals_are_scoped_to_one_session(tmp_path: Path) -> None:

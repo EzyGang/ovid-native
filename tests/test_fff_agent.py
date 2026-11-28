@@ -28,7 +28,7 @@ def test_hashline_fff_grep_model_input_omits_the_metadata_result(tmp_path: Path,
         del info
         parts = [part for message in messages for part in message.parts]
         if not any(isinstance(part, LoadCapabilityReturnPart) for part in parts):
-            return ModelResponse(parts=[LoadCapabilityCallPart(args={'id': 'native_fff'}, tool_call_id='load')])
+            return ModelResponse(parts=[LoadCapabilityCallPart(args={'id': 'ovid_native.fff'}, tool_call_id='load')])
         returns = [part for part in parts if isinstance(part, ToolReturnPart) and part.tool_name == 'grep']
         if not returns:
             return ModelResponse(parts=[ToolCallPart('grep', {'query': 'needle', 'mode': 'plain', 'limit': 1})])
