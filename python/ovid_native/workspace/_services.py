@@ -1,4 +1,6 @@
+import asyncio
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
@@ -8,10 +10,11 @@ from ovid_native.ast.engine import AstEngine
 from ovid_native.ast.models import AstLimits
 from ovid_native.command.engine import CommandEngine
 from ovid_native.fff.engine import FffEngine
-from ovid_native.files.edit_modes import EditModeId, EditModeProvider, EditModeState
+from ovid_native.files.edit_modes import EditMode, EditModeId, EditModeProvider, EditModeState
 from ovid_native.files.engine import WorkspaceFilesEngine
 from ovid_native.search.engine import SearchEngine
-from ovid_native.workspace.errors import WorkspaceConfigurationError
+from ovid_native.workspace.errors import WorkspaceConfigurationError, WorkspaceOperationUnavailableError
+from ovid_native.workspace.extensions import WorkspaceExtension, WorkspaceExtensionFactory
 from ovid_native.workspace.models import (
     WorkspaceAstProvider,
     WorkspaceCommandJobsProvider,
@@ -19,6 +22,7 @@ from ovid_native.workspace.models import (
     WorkspaceFffProvider,
     WorkspaceFilesProvider,
     WorkspaceSearchProvider,
+    WorkspaceSession,
     WorkspaceSessionId,
     WorkspaceViewProvider,
 )
@@ -29,6 +33,7 @@ from ovid_native.workspace.observations import (
     WorkspaceObservationStore,
 )
 from ovid_native.workspace.operations import WorkspaceOperation
+from ovid_native.workspace.policy import WorkspacePolicy, WorkspacePolicyState
 from ovid_native.workspace.stores import NativeObservationStore
 from ovid_native.workspace.views import NativeViewAstProvider
 
@@ -138,10 +143,64 @@ class NativeWorkspaceServices:
         return NativeWorkspaceObservationService(identity.workspace, session_id=identity.session_id)
 
 
-def validate_edit_mode_providers(
-    providers: Sequence[EditModeProvider],
-    operations: frozenset[WorkspaceOperation],
-) -> tuple[EditModeProvider, ...]:
+class NativeWorkspaceExtensions:
+    def __init__(self, operations: frozenset[WorkspaceOperation]) -> None:
+        self._operations = frozenset(operation.value for operation in operations)
+        self._extensions: dict[str, WorkspaceExtension] = {}
+        self._created: list[WorkspaceExtension] = []
+
+    @property
+    def features(self) -> frozenset[str]:
+        return self._operations.union(self._extensions)
+
+    def register(
+        self,
+        session: WorkspaceSession,
+        factories: Sequence[WorkspaceExtensionFactory],
+        edit_mode_providers: Sequence[EditModeProvider],
+    ) -> None:
+        try:
+            for factory in factories:
+                extension = factory(session)
+                self._created.append(extension)
+                if extension.id in self._extensions:
+                    raise WorkspaceConfigurationError(f'Duplicate workspace extension: {extension.id}')
+                try:
+                    EditModeId(extension.id)
+                except ValueError as error:
+                    raise WorkspaceConfigurationError(
+                        f'Workspace extension IDs must be globally namespaced: {extension.id}'
+                    ) from error
+                self._extensions[extension.id] = extension
+            require_edit_mode_features(edit_mode_providers, self.features)
+        except Exception as error:
+            # The constructor is synchronous and can run inside an event loop. A worker thread runs the async close.
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                failure = executor.submit(asyncio.run, session.close()).exception()
+            if failure is not None:
+                error.add_note(f'Workspace cleanup failed: {failure}')
+            raise
+
+    def get[Extension](self, extension_id: str, type_: type[Extension]) -> Extension:
+        extension = self._extensions.get(extension_id)
+        if extension is None:
+            raise WorkspaceOperationUnavailableError(f'Workspace extension is not registered: {extension_id}')
+        if not isinstance(extension, type_):
+            raise WorkspaceConfigurationError(f'Workspace extension {extension_id} is not a {type_.__qualname__}')
+        return extension
+
+    async def close(self) -> None:
+        failure: Exception | None = None
+        for extension in reversed(self._created):
+            try:
+                await extension.close()
+            except Exception as error:
+                failure = failure or error
+        if failure is not None:
+            raise failure
+
+
+def validate_edit_mode_providers(providers: Sequence[EditModeProvider]) -> tuple[EditModeProvider, ...]:
     provider_by_id: dict[str, EditModeProvider] = {}
     for provider in providers:
         if provider.id in provider_by_id:
@@ -151,15 +210,38 @@ def validate_edit_mode_providers(
         except ValueError as error:
             raise WorkspaceConfigurationError(str(error)) from error
         required = provider.required_operations
-        if not isinstance(required, frozenset) or any(not isinstance(item, WorkspaceOperation) for item in required):
+        if not isinstance(required, frozenset) or any(not isinstance(item, str) for item in required):
             raise WorkspaceConfigurationError(
                 f'Workspace edit mode provider has invalid required operations: {provider.id}'
             )
-        missing = required - operations
+        provider_by_id[provider.id] = provider
+    return tuple(provider_by_id.values())
+
+
+def require_edit_mode_features(providers: Sequence[EditModeProvider], features: frozenset[str]) -> None:
+    for provider in providers:
+        missing = provider.required_operations - features
         if missing:
-            names = ', '.join(sorted(operation.value for operation in missing))
+            names = ', '.join(sorted(missing))
             raise WorkspaceConfigurationError(
                 f'Workspace edit mode provider requires unavailable operations: {provider.id}: {names}'
             )
-        provider_by_id[provider.id] = provider
-    return tuple(provider_by_id.values())
+
+
+def initialize_workspace_state(
+    workspace: _native.NativeWorkspace,
+    *,
+    providers: Sequence[EditModeProvider],
+    edit_mode: EditMode | EditModeId | str,
+    policy: WorkspacePolicy | None,
+) -> tuple[WorkspacePolicyState, EditModeState]:
+    policy_state = WorkspacePolicyState(workspace)
+    if policy is not None:
+        policy_state.set(policy)
+
+    edit_mode_state = EditModeState(workspace)
+    for provider in providers:
+        edit_mode_state.register(provider.id)
+
+    edit_mode_state.set(edit_mode)
+    return policy_state, edit_mode_state

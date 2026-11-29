@@ -118,12 +118,12 @@ def test_rootless_builder_session_has_no_root(mocker: MockerFixture) -> None:
 
 def test_capability_rejects_binding_with_older_service_version(tmp_path: Path) -> None:
     workspace = NativeWorkspaceSession(root=tmp_path)
-    assert WORKSPACE_SERVICE_KEY.api_version == 6
+    assert WORKSPACE_SERVICE_KEY.api_version == 7
     old_binding = AgentServiceBinding[WorkspaceSession](
-        ref=AgentServiceRef(key=AgentServiceKey(id=WORKSPACE_SERVICE_KEY.id, api_version=5)),
+        ref=AgentServiceRef(key=AgentServiceKey(id=WORKSPACE_SERVICE_KEY.id, api_version=6)),
         value=workspace,
         provider='OldSession',
-        features=frozenset(operation.value for operation in workspace.operations),
+        features=workspace.features,
         identity=workspace.id.root,
     )
     with pytest.raises(AgentServiceMissingError, match='is not bound'):

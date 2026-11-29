@@ -118,8 +118,7 @@ class WorkspaceFilesProvider(Protocol):
 
     async def list_directory(self, request: WorkspaceDirectoryReadRequest) -> WorkspaceReadDirectoryResult: ...
     async def read_directory_tree(
-        self,
-        request: WorkspaceDirectoryTreeReadRequest,
+        self, request: WorkspaceDirectoryTreeReadRequest
     ) -> WorkspaceReadDirectoryTreeResult: ...
 
     async def create_file(self, request: WorkspaceCreateRequest) -> WorkspaceWriteResult: ...
@@ -133,31 +132,19 @@ class WorkspaceFilesProvider(Protocol):
     async def read(self, request: WorkspaceReadRequest) -> WorkspaceReadResult: ...
 
     async def replace(
-        self,
-        request: ReplaceEditRequest,
-        *,
-        mutation: WorkspaceMutation | None = None,
+        self, request: ReplaceEditRequest, *, mutation: WorkspaceMutation | None = None
     ) -> WorkspaceEditResult: ...
 
     async def patch(
-        self,
-        request: PatchEditRequest,
-        *,
-        mutation: WorkspaceMutation | None = None,
+        self, request: PatchEditRequest, *, mutation: WorkspaceMutation | None = None
     ) -> WorkspaceEditResult: ...
 
     async def apply_patch(
-        self,
-        request: ApplyPatchEditRequest,
-        *,
-        mutation: WorkspaceMutation | None = None,
+        self, request: ApplyPatchEditRequest, *, mutation: WorkspaceMutation | None = None
     ) -> WorkspaceEditResult: ...
 
     async def hashline(
-        self,
-        request: HashlineEditRequest,
-        *,
-        mutation: WorkspaceMutation | None = None,
+        self, request: HashlineEditRequest, *, mutation: WorkspaceMutation | None = None
     ) -> WorkspaceEditResult: ...
 
 
@@ -201,10 +188,7 @@ class WorkspaceView(BaseModel):
 
 
 class WorkspaceViewProvider(Protocol):
-    def acquire_view(
-        self,
-        purpose: WorkspaceViewPurpose,
-    ) -> AbstractAsyncContextManager[WorkspaceView]:
+    def acquire_view(self, purpose: WorkspaceViewPurpose) -> AbstractAsyncContextManager[WorkspaceView]:
         """Acquires a stable view that coordinates operations for its lifetime."""
 
     async def current_revision(self, purpose: WorkspaceViewPurpose) -> str:
@@ -217,6 +201,9 @@ class WorkspaceSession(Protocol):
 
     @property
     def operations(self) -> frozenset[WorkspaceOperation]: ...
+
+    @property
+    def features(self) -> frozenset[str]: ...
 
     @property
     def root(self) -> Path | None: ...
@@ -256,5 +243,7 @@ class WorkspaceSession(Protocol):
 
     @property
     def fff(self) -> WorkspaceFffProvider: ...
+
+    def extension[Extension](self, extension_id: str, type_: type[Extension]) -> Extension: ...
 
     async def close(self) -> None: ...

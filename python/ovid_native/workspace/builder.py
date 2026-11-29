@@ -6,6 +6,7 @@ from typing import Self
 from ovid_native.ast.models import AstLimits
 from ovid_native.files.edit_modes import EditMode, EditModeId, EditModeProvider
 from ovid_native.workspace.errors import WorkspaceConfigurationError
+from ovid_native.workspace.extensions import WorkspaceExtensionFactory
 from ovid_native.workspace.models import (
     WorkspaceAstProvider,
     WorkspaceCommandJobsProvider,
@@ -45,6 +46,7 @@ class WorkspaceSessionBuilder:
         self._native_selected: set[str] = set()
         self._selected: set[str] = set()
         self._edit_mode_providers: dict[str, EditModeProvider] = {}
+        self._extensions: list[WorkspaceExtensionFactory] = []
         self._built = False
 
     @classmethod
@@ -147,6 +149,10 @@ class WorkspaceSessionBuilder:
         self._edit_mode_providers[provider.id] = provider
         return self
 
+    def with_extension(self, factory: WorkspaceExtensionFactory) -> Self:
+        self._extensions.append(factory)
+        return self
+
     def build(self) -> NativeWorkspaceSession:
         if self._built:
             raise WorkspaceConfigurationError('Workspace builder has already built a session')
@@ -171,6 +177,7 @@ class WorkspaceSessionBuilder:
             cleanup=cleanup,
             enabled_operations=self._rootless_operations() if rootless else None,
             rootless=rootless,
+            extensions=tuple(self._extensions),
         )
 
     def _control_root(self) -> tuple[Path, Callable[[], None] | None]:
