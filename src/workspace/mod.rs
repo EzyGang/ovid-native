@@ -16,7 +16,7 @@ mod hashline_plan;
 mod hashline_stage;
 #[cfg(test)]
 mod hashline_tests;
-mod hashline_types;
+pub(crate) mod hashline_types;
 mod journal;
 #[cfg(test)]
 mod journal_tests;
@@ -48,7 +48,7 @@ mod workflow_tests;
 mod workflows;
 mod write;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -63,11 +63,10 @@ pub(crate) use content::{
 pub(crate) use control::{Cancellation, WorkControl, WorkStopped};
 pub(crate) use directory_tree::{WorkspaceDirectoryTreeLine, WorkspaceDirectoryTreeRead};
 pub(crate) use error::WorkspaceError;
-pub(crate) use hashline_types::{HashlineOperation, HashlineRegister, HashlineSection};
 pub(crate) use observation_types::{LineRange, ObservationReceipt, RenderedLine};
 pub(crate) use observations::{ObservationLedger, RehydrationStatus};
 pub(crate) use patch::{parse_apply_patch, parse_structured_patch};
-pub(crate) use policy::{EditModeSelection, PolicyGeneration, WorkspacePolicy};
+pub(crate) use policy::{EditPolicy, PolicyGeneration, WorkspacePolicy};
 pub(crate) use python::NativeWorkspace;
 pub(crate) use types::{
     MetadataLevel, ScanFileKind, ScanOrder, ScanRequest, ScanResult, WorkCompletion,
@@ -92,11 +91,8 @@ struct WorkspaceState {
     revision: AtomicU64,
     write_coordinator: Mutex<()>,
     observations: Mutex<ObservationLedger>,
-    named_registers: Mutex<HashMap<String, HashlineRegister>>,
     file_generations: Mutex<HashMap<String, u64>>,
-    policy: Mutex<PolicyGeneration>,
-    edit_mode: Mutex<EditModeSelection>,
-    registered_edit_modes: Mutex<HashSet<String>>,
+    policy: Mutex<PolicyGeneration<WorkspacePolicy>>,
 }
 
 #[derive(Debug)]
@@ -123,17 +119,11 @@ impl Workspace {
                 revision: AtomicU64::new(1),
                 write_coordinator: Mutex::new(()),
                 observations: Mutex::new(ObservationLedger::default()),
-                named_registers: Mutex::new(HashMap::new()),
                 file_generations: Mutex::new(HashMap::new()),
                 policy: Mutex::new(PolicyGeneration {
                     policy: WorkspacePolicy::default(),
                     generation: 1,
                 }),
-                edit_mode: Mutex::new(EditModeSelection {
-                    mode: "apply_patch".to_owned(),
-                    generation: 1,
-                }),
-                registered_edit_modes: Mutex::new(registered_edit_modes()),
             }),
         }
     }
@@ -156,9 +146,6 @@ impl Workspace {
 
     pub(crate) fn close(&self) {
         self.state.closed.store(true, Ordering::Release);
-        if let Ok(mut registers) = self.state.named_registers.lock() {
-            registers.clear();
-        }
     }
 
     pub(crate) fn is_closed(&self) -> bool {
@@ -203,20 +190,6 @@ impl Workspace {
         self.lock(&self.state.observations)
     }
 
-    pub(crate) fn named_registers(
-        &self,
-    ) -> Result<HashMap<String, HashlineRegister>, WorkspaceError> {
-        Ok(self.lock(&self.state.named_registers)?.clone())
-    }
-
-    pub(crate) fn replace_named_registers(
-        &self,
-        registers: HashMap<String, HashlineRegister>,
-    ) -> Result<(), WorkspaceError> {
-        *self.lock(&self.state.named_registers)? = registers;
-        Ok(())
-    }
-
     pub(crate) fn file_generation(&self, path: &str) -> Result<u64, WorkspaceError> {
         let mut generations = self.lock(&self.state.file_generations)?;
         Ok(*generations.entry(path.to_owned()).or_insert(1))
@@ -243,11 +216,4 @@ impl Workspace {
         self.ensure_open()?;
         scan::scan(&self.state.canonical_root, request, control)
     }
-}
-
-fn registered_edit_modes() -> HashSet<String> {
-    ["hashline", "replace", "patch", "apply_patch"]
-        .into_iter()
-        .map(str::to_owned)
-        .collect()
 }

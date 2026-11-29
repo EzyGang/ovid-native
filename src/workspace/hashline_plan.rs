@@ -1,9 +1,9 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::workspace::hashline_apply::apply_operations;
 use crate::workspace::hashline_locator::resolve_operations;
 use crate::workspace::hashline_types::{
-    HashlineFilePlan, HashlinePlan, HashlineSection, PreparedHashlineSection,
+    HashlineFilePlan, HashlinePlan, HashlineRegister, HashlineSection, PreparedHashlineSection,
 };
 use crate::workspace::path::{normalize_relative, resolve_new_file};
 use crate::workspace::workflows::load_current;
@@ -13,6 +13,7 @@ pub(crate) fn build_plan(
     workspace: &Workspace,
     sections: &[HashlineSection],
     context: &MutationContext,
+    registers: &HashMap<String, HashlineRegister>,
 ) -> Result<HashlinePlan, WorkspaceError> {
     if sections.is_empty() {
         return Err(WorkspaceError::Patch(
@@ -50,7 +51,7 @@ pub(crate) fn build_plan(
         resolve_new_file(workspace.root(), destination, false)?;
     }
 
-    let mut named = workspace.named_registers()?;
+    let mut named = registers.clone();
     let mut anonymous = None;
     for section in &mut prepared {
         apply_operations(section, &mut named, &mut anonymous)?;

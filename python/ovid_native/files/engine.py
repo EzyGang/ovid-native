@@ -31,11 +31,12 @@ class WorkspaceFilesEngine(WorkspaceFilesWorkflows):
     def __init__(
         self,
         workspace: _native.NativeWorkspace,
+        files: _native.NativeFilesState,
         *,
         session_id: WorkspaceSessionId,
         change_events: NativeWorkspaceChangeEvents,
     ) -> None:
-        super().__init__(workspace, session_id=session_id, change_events=change_events)
+        super().__init__(workspace, files, session_id=session_id, change_events=change_events)
         self._session_id = session_id
 
     async def read(self, request: WorkspaceReadRequest) -> WorkspaceReadResult:

@@ -6,7 +6,7 @@ use crate::workspace::path::normalize_relative;
 use crate::workspace::text_similarity::similarity;
 use crate::workspace::workflows::{edit_result, load_current};
 use crate::workspace::{
-    EditResult, LineRange, MutationContext, Workspace, WorkspaceError, WorkspacePolicy,
+    EditPolicy, EditResult, LineRange, MutationContext, Workspace, WorkspaceError,
     atomic_replace_path, sha256,
 };
 
@@ -39,7 +39,7 @@ impl Workspace {
             .map(|(start, _)| start..start + old.len())
             .collect::<Vec<_>>();
         let (matches, strategy, confidence) = if exact.is_empty() {
-            fuzzy_matches(&current, &old, &context.policy)?
+            fuzzy_matches(&current, &old, &context.edit_policy)?
         } else {
             (exact, "exact".to_owned(), 1.0)
         };
@@ -154,7 +154,7 @@ fn changed_line_range(
 fn fuzzy_matches(
     current: &NormalizedText,
     old: &str,
-    policy: &WorkspacePolicy,
+    policy: &EditPolicy,
 ) -> Result<(Vec<Range<usize>>, String, f64), WorkspaceError> {
     if !policy.allow_fuzzy_replace {
         return Ok((Vec::new(), "exact".to_owned(), 0.0));

@@ -2,13 +2,14 @@ mod ast;
 mod command;
 mod discovery;
 mod fff;
+mod files;
 mod python_boundary;
 mod search;
 mod workspace;
 
 use pyo3::prelude::*;
 
-const API_VERSION: u16 = 20;
+const API_VERSION: u16 = 21;
 
 #[pyfunction]
 #[must_use]
@@ -22,6 +23,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     command::register(module)?;
     discovery::register_module(module)?;
     workspace::python::register(module)?;
+    files::python::register(module)?;
     ast::register_module(module)?;
     fff::register_module(module)?;
     search::register_module(module)?;

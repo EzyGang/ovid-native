@@ -45,6 +45,9 @@ from ovid_native.files.models import WorkspaceReplaceRequest as WorkspaceReplace
 from ovid_native.files.models import WorkspaceTextSerialization as WorkspaceTextSerialization
 from ovid_native.files.models import WorkspaceWriteRequest as WorkspaceWriteRequest
 from ovid_native.files.models import WorkspaceWriteResult as WorkspaceWriteResult
+from ovid_native.files.policy import EditPolicy as EditPolicy
+from ovid_native.files.policy import EditPolicyGeneration as EditPolicyGeneration
+from ovid_native.files.policy import EditPolicyState as EditPolicyState
 from ovid_native.files.tools import ReadTool as ReadTool
 from ovid_native.files.tools import WriteTool as WriteTool
 from ovid_native.files.toolset import EditModeToolset as EditModeToolset

@@ -5,6 +5,7 @@ import pytest
 
 from ovid_native.files import (
     ApplyPatchEditRequest,
+    EditPolicy,
     PatchEditEntry,
     PatchEditRequest,
     ReadLineRange,
@@ -15,7 +16,6 @@ from ovid_native.files import (
     WorkspaceUnseenLineError,
 )
 from ovid_native.workspace.errors import WorkspacePathError
-from ovid_native.workspace.policy import WorkspacePolicy
 from ovid_native.workspace.service import NativeWorkspaceSession
 
 
@@ -69,7 +69,7 @@ def test_replace_fuzzy_is_policy_controlled_and_unique(tmp_path: Path) -> None:
     source.write_text('load user record\nreturn result\n')
     workspace = NativeWorkspaceSession(
         root=tmp_path,
-        policy=WorkspacePolicy(allow_fuzzy_replace=True, fuzzy_replace_threshold=0.8),
+        edit_policy=EditPolicy(allow_fuzzy_replace=True, fuzzy_replace_threshold=0.8),
     )
     observe(workspace, 'source.txt')
 

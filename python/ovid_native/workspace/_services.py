@@ -10,8 +10,10 @@ from ovid_native.ast.engine import AstEngine
 from ovid_native.ast.models import AstLimits
 from ovid_native.command.engine import CommandEngine
 from ovid_native.fff.engine import FffEngine
-from ovid_native.files.edit_modes import EditMode, EditModeId, EditModeProvider, EditModeState
+from ovid_native.files.edit_modes import EditMode, EditModeId, EditModeProvider
 from ovid_native.files.engine import WorkspaceFilesEngine
+from ovid_native.files.policy import EditPolicy
+from ovid_native.files.state import FilesState
 from ovid_native.search.engine import SearchEngine
 from ovid_native.workspace.errors import WorkspaceConfigurationError, WorkspaceOperationUnavailableError
 from ovid_native.workspace.extensions import WorkspaceExtension, WorkspaceExtensionFactory
@@ -64,15 +66,18 @@ class NativeWorkspaceServices:
         operations: frozenset[WorkspaceOperation],
         overrides: WorkspaceProviderOverrides,
         ast_limits: AstLimits | None,
-        edit_mode: EditModeState,
+        files_state: FilesState | None,
         observation_store: WorkspaceObservationStore | None,
     ) -> None:
         self._bind_commands(identity, operations=operations, overrides=overrides)
 
         self.files = overrides.files
-        if self.files is None and WorkspaceOperation.FILES in operations:
+        if self.files is None and files_state is not None:
             self.files = WorkspaceFilesEngine(
-                identity.workspace, session_id=identity.session_id, change_events=identity.change_events
+                identity.workspace,
+                files_state.native,
+                session_id=identity.session_id,
+                change_events=identity.change_events,
             )
 
         self.search = overrides.search
@@ -84,8 +89,8 @@ class NativeWorkspaceServices:
             self.ast = AstEngine._from_workspace(
                 identity.workspace, session_id=identity.session_id.root, limits=ast_limits
             )
-        if isinstance(self.ast, NativeViewAstProvider):
-            self.ast.bind_edit_mode(edit_mode)
+        if isinstance(self.ast, NativeViewAstProvider) and files_state is not None:
+            self.ast.bind_edit_mode(files_state.edit_mode)
 
         self.fff = overrides.fff
         if self.fff is None and WorkspaceOperation.FFF in operations:
@@ -230,18 +235,16 @@ def require_edit_mode_features(providers: Sequence[EditModeProvider], features: 
 
 def initialize_workspace_state(
     workspace: _native.NativeWorkspace,
-    *,
+    operations: frozenset[WorkspaceOperation],
     providers: Sequence[EditModeProvider],
+    *,
     edit_mode: EditMode | EditModeId | str,
     policy: WorkspacePolicy | None,
-) -> tuple[WorkspacePolicyState, EditModeState]:
+    edit_policy: EditPolicy | None,
+) -> tuple[WorkspacePolicyState, FilesState | None]:
     policy_state = WorkspacePolicyState(workspace)
     if policy is not None:
         policy_state.set(policy)
-
-    edit_mode_state = EditModeState(workspace)
-    for provider in providers:
-        edit_mode_state.register(provider.id)
-
-    edit_mode_state.set(edit_mode)
-    return policy_state, edit_mode_state
+    if WorkspaceOperation.FILES not in operations:
+        return policy_state, None
+    return policy_state, FilesState(workspace, providers=providers, edit_mode=edit_mode, edit_policy=edit_policy)

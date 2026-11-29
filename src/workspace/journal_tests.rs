@@ -5,8 +5,9 @@ use std::path::Path;
 
 use tempfile::TempDir;
 
+use crate::files::FilesState;
 use crate::workspace::hashline_types::{HashlineOperation, HashlineSection};
-use crate::workspace::{Cancellation, MutationContext, Workspace};
+use crate::workspace::{MutationContext, Workspace};
 
 mod rollback;
 
@@ -52,15 +53,9 @@ fn open(root: &TempDir, state: &TempDir) -> Workspace {
 }
 
 fn context(workspace: &Workspace, mode: &str) -> MutationContext {
-    let mode = workspace.set_edit_mode(mode).expect("edit mode");
-    let policy = workspace.policy().expect("policy");
-    MutationContext {
-        mode: mode.mode,
-        mode_generation: mode.generation,
-        policy_generation: policy.generation,
-        policy: policy.policy,
-        cancellation: Cancellation::new(),
-    }
+    FilesState::new(workspace.clone())
+        .capture_mutation(Some(mode.to_owned()))
+        .expect("mutation")
 }
 
 fn section(workspace: &Workspace, path: &str, kind: &str, argument: &str) -> HashlineSection {
@@ -88,8 +83,10 @@ fn section(workspace: &Workspace, path: &str, kind: &str, argument: &str) -> Has
 }
 
 fn hashline(workspace: &Workspace, sections: &[HashlineSection]) {
-    workspace
-        .apply_hashline(sections, &context(workspace, "hashline"))
+    let files = FilesState::new(workspace.clone());
+    let context = files.capture_mutation(Some("hashline".to_owned()));
+    files
+        .apply_hashline(sections, &context.expect("mutation"))
         .expect("hashline");
 }
 

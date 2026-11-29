@@ -44,7 +44,7 @@ create_exception!(_native, NativeWorkspaceWriteError, PyException);
 create_exception!(_native, NativeWorkspacePathError, PyException);
 create_exception!(_native, NativeWorkspaceClosedError, PyException);
 
-pub(super) fn to_python_error(error: WorkspaceError) -> PyErr {
+pub(crate) fn to_python_error(error: WorkspaceError) -> PyErr {
     match error {
         WorkspaceError::Configuration(message) => PyValueError::new_err(message),
         WorkspaceError::Path(message) => NativeWorkspacePathError::new_err(message),

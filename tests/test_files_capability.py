@@ -99,7 +99,7 @@ def test_bound_edit_call_keeps_captured_mode_and_policy_generation(tmp_path: Pat
     assert first_definitions['edit'].tool_def.kind == 'unapproved'
     assert first_definitions['edit'].tool_def.metadata['ovid_input_format'] == 'text'
     workspace.edit_mode.set(EditMode.REPLACE)
-    workspace.policy.update(allow_fuzzy_replace=True)
+    workspace.policy.update(max_read_bytes=1024)
     patch = '*** Begin Patch\n*** Update File: source.txt\n@@\n-one\n+two\n*** End Patch'
     first_result = asyncio.run(
         first_step.call_tool(

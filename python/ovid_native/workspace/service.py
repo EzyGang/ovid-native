@@ -11,6 +11,7 @@ from ovid_native.command.engine import reap_orphans
 from ovid_native.command.models import WorkspaceReapReport
 from ovid_native.execution import run_native_translated
 from ovid_native.files.edit_modes import EditMode, EditModeId, EditModeProvider, EditModeState
+from ovid_native.files.policy import EditPolicy, EditPolicyState
 from ovid_native.workspace._native_workspace import create_native_workspace
 from ovid_native.workspace._services import (
     NativeWorkspaceExtensions,
@@ -80,6 +81,7 @@ class NativeWorkspaceSession:
         edit_mode: EditMode | EditModeId | str = EditMode.APPLY_PATCH,
         edit_mode_providers: Sequence[EditModeProvider] = (),
         policy: WorkspacePolicy | None = None,
+        edit_policy: EditPolicy | None = None,
         cleanup: Callable[[], None] | None = None,
         enabled_operations: frozenset[WorkspaceOperation] | None = None,
         state_dir: Path | None = None,
@@ -99,10 +101,9 @@ class NativeWorkspaceSession:
 
         self._id = WorkspaceSessionId(secrets.token_urlsafe(24))
         self._change_events = NativeWorkspaceChangeEvents(session_id=self._id)
-        self._policy, self._edit_mode = initialize_workspace_state(
-            self._native, providers=providers, edit_mode=edit_mode, policy=policy
+        self._policy, self._files = initialize_workspace_state(
+            self._native, self._operations, providers, edit_mode=edit_mode, policy=policy, edit_policy=edit_policy
         )
-        self._edit_mode_providers = providers
         overrides = WorkspaceProviderOverrides(
             files=files_provider,
             command=command_provider,
@@ -122,7 +123,7 @@ class NativeWorkspaceSession:
             operations=self._operations,
             overrides=overrides,
             ast_limits=ast_limits,
-            edit_mode=self._edit_mode,
+            files_state=self._files,
             observation_store=observation_store,
         )
 
@@ -150,18 +151,19 @@ class NativeWorkspaceSession:
 
     @property
     def edit_mode(self) -> EditModeState:
-        self._require(WorkspaceOperation.FILES)
-        return self._edit_mode
+        return self._require_service(WorkspaceOperation.FILES, self._files).edit_mode
 
     @property
     def edit_mode_providers(self) -> tuple[EditModeProvider, ...]:
-        self._require(WorkspaceOperation.FILES)
-        return self._edit_mode_providers
+        return self._require_service(WorkspaceOperation.FILES, self._files).providers
+
+    @property
+    def edit_policy(self) -> EditPolicyState:
+        return self._require_service(WorkspaceOperation.FILES, self._files).edit_policy
 
     @property
     def policy(self) -> WorkspacePolicyState:
-        self._require(WorkspaceOperation.FILES)
-        return self._policy
+        return self._require_service(WorkspaceOperation.FILES, self._policy)
 
     @property
     def command(self) -> WorkspaceCommandProvider:
@@ -226,6 +228,8 @@ class NativeWorkspaceSession:
                 finally:
                     await self._services.close()
             finally:
+                if self._files is not None:
+                    self._files.close()
                 _native.workspace_close(self._native)
                 if self._cleanup is not None:
                     self._cleanup()

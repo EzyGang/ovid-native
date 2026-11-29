@@ -33,7 +33,7 @@ if TYPE_CHECKING:
         FffIndexStatus,
         FffMultiGrepRequest,
     )
-    from ovid_native.files.edit_modes import EditModeProvider, EditModeState
+    from ovid_native.files.edit_modes import EditModeProvider, EditModeState, WorkspaceMutation
     from ovid_native.files.models import (
         ApplyPatchEditRequest,
         HashlineEditRequest,
@@ -54,6 +54,7 @@ if TYPE_CHECKING:
         WorkspaceReplaceRequest,
         WorkspaceWriteResult,
     )
+    from ovid_native.files.policy import EditPolicyState
     from ovid_native.search.models import GlobRequest, GlobResult, GrepRequest, GrepResult
     from ovid_native.workspace.observations import WorkspaceChangeEvents, WorkspaceObservationService
     from ovid_native.workspace.policy import WorkspacePolicyState
@@ -84,17 +85,6 @@ class WorkspaceRecoveryReport(BaseModel):
     mutation_id: str
     restored: tuple[str, ...]
     conflicts: tuple[str, ...]
-
-
-class WorkspaceMutation(Protocol):
-    @property
-    def mode(self) -> str: ...
-
-    @property
-    def mode_generation(self) -> int: ...
-
-    @property
-    def policy_generation(self) -> int: ...
 
 
 class WorkspaceCommandProvider(Protocol):
@@ -213,6 +203,9 @@ class WorkspaceSession(Protocol):
 
     @property
     def edit_mode_providers(self) -> tuple[EditModeProvider, ...]: ...
+
+    @property
+    def edit_policy(self) -> EditPolicyState: ...
 
     @property
     def policy(self) -> WorkspacePolicyState: ...

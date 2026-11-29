@@ -131,7 +131,7 @@ impl PatchOperation {
             WorkspaceError::Patch(format!("create patch has no content: {}", self.path))
         })?;
         let text = NormalizedText::from_replacement(body);
-        let create_parents = context.policy.create_parent_directories;
+        let create_parents = context.edit_policy.create_parent_directories;
         resolve_new_file(workspace.root(), &self.path, create_parents).map(drop)?;
         Ok(PreparedOperation::Create {
             path: self.path.clone(),
@@ -157,8 +157,8 @@ impl PatchOperation {
         let (source, required, changed) = apply_unified_diff(
             &current,
             body,
-            context.policy.allow_fuzzy_replace,
-            context.policy.fuzzy_replace_threshold,
+            context.edit_policy.allow_fuzzy_replace,
+            context.edit_policy.fuzzy_replace_threshold,
         )?;
         authorization.require_lines(&self.path, &current, &required)?;
         let text = NormalizedText::from_replacement(&source);

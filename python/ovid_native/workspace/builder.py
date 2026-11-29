@@ -5,6 +5,7 @@ from typing import Self
 
 from ovid_native.ast.models import AstLimits
 from ovid_native.files.edit_modes import EditMode, EditModeId, EditModeProvider
+from ovid_native.files.policy import EditPolicy
 from ovid_native.workspace.errors import WorkspaceConfigurationError
 from ovid_native.workspace.extensions import WorkspaceExtensionFactory
 from ovid_native.workspace.models import (
@@ -30,10 +31,12 @@ class WorkspaceSessionBuilder:
         root: Path | None = None,
         edit_mode: EditMode | EditModeId | str = EditMode.HASHLINE,
         policy: WorkspacePolicy | None = None,
+        edit_policy: EditPolicy | None = None,
     ) -> None:
         self._root = root
         self._edit_mode = edit_mode
         self._policy = policy
+        self._edit_policy = edit_policy
         self._ast_limits = AstLimits()
         self._files_provider: WorkspaceFilesProvider | None = None
         self._command_provider: WorkspaceCommandProvider | None = None
@@ -56,9 +59,10 @@ class WorkspaceSessionBuilder:
         root: Path,
         edit_mode: EditMode | EditModeId | str = EditMode.APPLY_PATCH,
         policy: WorkspacePolicy | None = None,
+        edit_policy: EditPolicy | None = None,
         ast_limits: AstLimits | None = None,
     ) -> Self:
-        builder = cls(root=root, edit_mode=edit_mode, policy=policy)
+        builder = cls(root=root, edit_mode=edit_mode, policy=policy, edit_policy=edit_policy)
         builder._ast_limits = ast_limits if ast_limits is not None else AstLimits()
         return builder
 
@@ -174,6 +178,7 @@ class WorkspaceSessionBuilder:
             edit_mode=self._edit_mode,
             edit_mode_providers=tuple(self._edit_mode_providers.values()),
             policy=self._policy,
+            edit_policy=self._edit_policy,
             cleanup=cleanup,
             enabled_operations=self._rootless_operations() if rootless else None,
             rootless=rootless,

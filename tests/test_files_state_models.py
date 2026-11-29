@@ -10,6 +10,8 @@ from ovid_native import _native
 from ovid_native.files import (
     ApplyPatchEditRequest,
     EditMode,
+    EditPolicy,
+    EditPolicyGeneration,
     ReadLineRange,
     WorkspaceDirectoryTreeLine,
     WorkspaceDirectoryTreeReadRequest,
@@ -23,8 +25,10 @@ from ovid_native.files import (
     WorkspaceWriteRequest,
 )
 from ovid_native.files.models import PatchEditEntry, WorkspaceReadDirectoryResult
-from ovid_native.workspace.errors import WorkspaceClosedError, WorkspacePathError
+from ovid_native.workspace.builder import WorkspaceSessionBuilder
+from ovid_native.workspace.errors import WorkspaceClosedError, WorkspaceOperationUnavailableError, WorkspacePathError
 from ovid_native.workspace.observations import WorkspaceChangeEvent, WorkspaceLineRange, WorkspaceObservationRequest
+from ovid_native.workspace.operations import WorkspaceOperation
 from ovid_native.workspace.service import NativeWorkspaceSession
 
 
@@ -99,15 +103,45 @@ def test_edit_mode_state_notifies_once_and_translates_failures(tmp_path: Path, m
         workspace.edit_mode.register('example.semantic_patch')
 
     register_error = _native.NativeWorkspaceEditModeError('native registration failure')
-    mocker.patch.object(_native, 'workspace_register_edit_mode', side_effect=register_error)
+    mocker.patch.object(_native, 'files_register_edit_mode', side_effect=register_error)
     with pytest.raises(WorkspaceEditModeError, match='native registration failure'):
         workspace.edit_mode.register('example.native_failure')
 
     native_error = _native.NativeWorkspaceEditModeError('native mode failure')
-    mocker.patch.object(_native, 'workspace_set_edit_mode', side_effect=native_error)
+    mocker.patch.object(_native, 'files_set_edit_mode', side_effect=native_error)
     with pytest.raises(WorkspaceEditModeError, match='native mode failure'):
         workspace.edit_mode.set(EditMode.PATCH)
     asyncio.run(workspace.close())
+
+
+def test_edit_policy_state_versions_changes_and_mutations_capture_both_generations(tmp_path: Path) -> None:
+    workspace = WorkspaceSessionBuilder.native(root=tmp_path, edit_policy=EditPolicy(allow_fuzzy_replace=True)).build()
+    initial = workspace.edit_policy.current
+    captured = workspace.edit_mode.capture()
+    updated = workspace.edit_policy.update(create_parent_directories=True)
+    unchanged = workspace.edit_policy.set(updated.policy)
+    workspace.policy.update(max_read_bytes=1024)
+    current = workspace.edit_mode.capture()
+
+    assert initial == EditPolicyGeneration(policy=EditPolicy(allow_fuzzy_replace=True), generation=2)
+    assert updated.policy == EditPolicy(allow_fuzzy_replace=True, create_parent_directories=True)
+    assert (updated.generation, unchanged.generation) == (3, 3)
+    assert (captured.policy_generation, captured.edit_policy_generation) == (1, 2)
+    assert (current.policy_generation, current.edit_policy_generation) == (2, 3)
+    asyncio.run(workspace.close())
+
+
+def test_session_allocates_files_state_only_when_files_are_enabled(tmp_path: Path, mocker: MockerFixture) -> None:
+    files_create = mocker.spy(_native, 'files_create')
+    without_files = NativeWorkspaceSession(root=tmp_path, enabled_operations=frozenset({WorkspaceOperation.SEARCH}))
+    files_create.assert_not_called()
+    with pytest.raises(WorkspaceOperationUnavailableError, match='files'):
+        _ = without_files.edit_policy
+    with_files = NativeWorkspaceSession(root=tmp_path)
+    files_create.assert_called_once()
+
+    asyncio.run(without_files.close())
+    asyncio.run(with_files.close())
 
 
 def test_observation_service_revision_resolution_and_closed_state(tmp_path: Path) -> None:
@@ -137,6 +171,7 @@ def test_observation_service_revision_resolution_and_closed_state(tmp_path: Path
     assert without_revision.observation is not None
     edit_mode = workspace.edit_mode
     policy = workspace.policy
+    edit_policy = workspace.edit_policy
     files = workspace.files
     asyncio.run(workspace.close())
     with pytest.raises(WorkspaceClosedError):
@@ -145,6 +180,8 @@ def test_observation_service_revision_resolution_and_closed_state(tmp_path: Path
         edit_mode.capture()
     with pytest.raises(WorkspaceClosedError):
         _ = policy.current
+    with pytest.raises(WorkspaceClosedError):
+        _ = edit_policy.current
     with pytest.raises(WorkspaceClosedError):
         asyncio.run(files.read(WorkspaceReadRequest(path='source.txt')))
 
@@ -183,7 +220,7 @@ def test_partial_commit_publishes_landed_changes(tmp_path: Path, mocker: MockerF
         ['pending.txt'],
         [native_change],
     )
-    mocker.patch.object(_native, 'workspace_apply_patch', side_effect=native_error)
+    mocker.patch.object(_native, 'files_apply_patch', side_effect=native_error)
 
     with pytest.raises(WorkspacePartialCommitError) as raised:
         asyncio.run(workspace.files.apply_patch(ApplyPatchEditRequest(input='invalid')))

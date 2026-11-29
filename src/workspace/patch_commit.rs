@@ -83,7 +83,7 @@ impl Workspace {
 
         match operation {
             PreparedOperation::Create { path, text } => {
-                let create_parents = context.policy.create_parent_directories;
+                let create_parents = context.edit_policy.create_parent_directories;
                 context.ensure_active()?;
                 create_file(self.root(), &path, &text.serialize(), create_parents)?;
                 let after = sha256(text.source.as_bytes());
