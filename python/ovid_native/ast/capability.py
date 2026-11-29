@@ -25,6 +25,10 @@ class AstCapability[Deps](WorkspaceToolCapability[Deps]):
     )
     defer_loading: bool = True
 
+    @classmethod
+    def serialization_name(cls) -> str:
+        return 'ovid_native.ast'
+
     def _required_operations(self) -> frozenset[WorkspaceOperation]:
         return frozenset((WorkspaceOperation.AST, WorkspaceOperation.FILES, WorkspaceOperation.OBSERVATIONS))
 
