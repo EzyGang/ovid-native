@@ -25,14 +25,13 @@ from ovid_native.fff.models import (
     FffIndexStatus,
     FffMultiGrepRequest,
 )
-from ovid_native.files.edit_modes import EditMode, EditModeState
+from ovid_native.files.edit_modes import EditMode, EditModeState, WorkspaceMutation
 from ovid_native.files.models import ApplyPatchEditRequest, WorkspaceFileReadRequest
 from ovid_native.search.engine import SearchEngine
 from ovid_native.search.models import GlobRequest, GlobResult, GrepRequest, GrepResult
 from ovid_native.workspace.errors import WorkspaceStaleError
 from ovid_native.workspace.models import (
     WorkspaceFilesProvider,
-    WorkspaceMutation,
     WorkspaceView,
     WorkspaceViewProvider,
     WorkspaceViewPurpose,

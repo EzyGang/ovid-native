@@ -197,7 +197,7 @@ def test_create_replace_generations_events_and_parent_policy(tmp_path: Path) -> 
             )
         )
 
-    workspace.policy.update(create_parent_directories=True)
+    workspace.edit_policy.update(create_parent_directories=True)
     nested = asyncio.run(
         workspace.files.create_file(
             WorkspaceCreateRequest(path='nested/file.txt', content='nested', create_parents=True)

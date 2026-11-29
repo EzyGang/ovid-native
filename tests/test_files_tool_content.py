@@ -9,6 +9,7 @@ from ovid_native.files import (
     ApplyPatchEditRequest,
     EditMode,
     EditModeToolset,
+    EditPolicy,
     ReadTool,
     ReplaceEditRequest,
     WorkspaceFileReadRequest,
@@ -57,7 +58,7 @@ def test_edit_content_reports_fuzzy_matches_and_unrendered_changes(tmp_path: Pat
     (tmp_path / 'old.txt').write_text('old\n')
     workspace = NativeWorkspaceSession(
         root=tmp_path,
-        policy=WorkspacePolicy(allow_fuzzy_replace=True, fuzzy_replace_threshold=0.8),
+        edit_policy=EditPolicy(allow_fuzzy_replace=True, fuzzy_replace_threshold=0.8),
         edit_mode=EditMode.REPLACE,
     )
     for path in ('source.txt', 'old.txt'):

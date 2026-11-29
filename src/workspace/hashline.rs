@@ -1,9 +1,10 @@
+use std::collections::HashMap;
 use std::path::Path;
 
 use crate::workspace::content::NormalizedText;
 use crate::workspace::hashline_plan::build_plan;
 use crate::workspace::hashline_stage::stage_hashline_file;
-use crate::workspace::hashline_types::{HashlineFilePlan, HashlineSection};
+use crate::workspace::hashline_types::{HashlineFilePlan, HashlineRegister, HashlineSection};
 use crate::workspace::journal::{JournalEntry, MutationJournal, finish_mutation, mark_landed};
 use crate::workspace::path::resolve_new_file;
 use crate::workspace::workflows::edit_result;
@@ -17,15 +18,16 @@ impl Workspace {
         &self,
         sections: &[HashlineSection],
         context: &MutationContext,
+        registers: &mut HashMap<String, HashlineRegister>,
     ) -> Result<EditResult, WorkspaceError> {
         self.validate_mutation(context, "hashline")?;
         let _coordinator = self.write_guard()?;
         context.ensure_active()?;
-        let mut plan = build_plan(self, sections, context)?;
+        let mut plan = build_plan(self, sections, context, registers)?;
         let journal = self.begin_mutation(plan.files.iter().map(journal_entry))?;
         let committed = self.commit_hashline_files(&mut plan.files, context, journal.as_ref());
         let (changes, posts) = finish_mutation(journal, committed)?;
-        self.replace_named_registers(plan.named_registers)?;
+        *registers = plan.named_registers;
 
         Ok(edit_result(context, changes, posts, None, None))
     }

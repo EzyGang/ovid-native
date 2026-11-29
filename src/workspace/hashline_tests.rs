@@ -1,22 +1,19 @@
 use std::fs;
 
+use crate::files::FilesState;
 use crate::workspace::hashline_types::{HashlineOperation, HashlineSection};
 use crate::workspace::line_hash::short_line_hash;
 use crate::workspace::{
-    Cancellation, LineRange, MutationContext, Workspace, WorkspaceError, ensure_current_file,
-    file_identity, sha256,
+    EditResult, LineRange, Workspace, WorkspaceError, ensure_current_file, file_identity, sha256,
 };
 
-fn context(workspace: &Workspace) -> MutationContext {
-    let mode = workspace.set_edit_mode("hashline").expect("edit mode");
-    let policy = workspace.policy().expect("policy");
-    MutationContext {
-        mode: mode.mode,
-        mode_generation: mode.generation,
-        policy_generation: policy.generation,
-        policy: policy.policy,
-        cancellation: Cancellation::new(),
-    }
+fn hashline(
+    workspace: &Workspace,
+    sections: &[HashlineSection],
+) -> Result<EditResult, WorkspaceError> {
+    let files = FilesState::new(workspace.clone());
+    let context = files.capture_mutation(Some("hashline".to_owned()))?;
+    files.apply_hashline(sections, &context)
 }
 
 fn put_range(
@@ -85,16 +82,15 @@ fn hashline_replaces_exact_observed_lines_and_returns_fresh_source() {
         &["changed"],
     );
 
-    let result = workspace
-        .apply_hashline(
-            &[HashlineSection {
-                path: "source.txt".to_owned(),
-                tag: receipt.tag.clone(),
-                operations: vec![operation],
-            }],
-            &context(&workspace),
-        )
-        .expect("hashline");
+    let result = hashline(
+        &workspace,
+        &[HashlineSection {
+            path: "source.txt".to_owned(),
+            tag: receipt.tag.clone(),
+            operations: vec![operation],
+        }],
+    )
+    .expect("hashline");
 
     assert_eq!(
         fs::read_to_string(root.path().join("source.txt")).expect("source"),
@@ -123,7 +119,7 @@ fn hashline_rejects_unseen_and_changed_anchors_without_writing() {
         operations: vec![put_range(2, &unseen_hash, 2, &unseen_hash, &["changed"])],
     };
     assert!(matches!(
-        workspace.apply_hashline(&[unseen], &context(&workspace)),
+        hashline(&workspace, &[unseen]),
         Err(WorkspaceError::UnseenLine(_))
     ));
 
@@ -142,7 +138,7 @@ fn hashline_rejects_unseen_and_changed_anchors_without_writing() {
         )],
     };
     assert!(matches!(
-        workspace.apply_hashline(&[stale], &context(&workspace)),
+        hashline(&workspace, &[stale]),
         Err(WorkspaceError::ObservedLineChanged(_))
     ));
     assert_eq!(
@@ -164,29 +160,28 @@ fn hashline_resolves_cross_file_registers_in_authored_order() {
         .read_file("target.txt", &[])
         .expect("target observation");
 
-    workspace
-        .apply_hashline(
-            &[
-                HashlineSection {
-                    path: "source.txt".to_owned(),
-                    tag: source.observation.expect("source receipt").tag,
-                    operations: vec![cut_range(
-                        2,
-                        &source.lines[1].short_hash,
-                        2,
-                        &source.lines[1].short_hash,
-                        "moved",
-                    )],
-                },
-                HashlineSection {
-                    path: "target.txt".to_owned(),
-                    tag: target.observation.expect("target receipt").tag,
-                    operations: vec![put_end(&target.lines[0].short_hash, "moved")],
-                },
-            ],
-            &context(&workspace),
-        )
-        .expect("hashline");
+    hashline(
+        &workspace,
+        &[
+            HashlineSection {
+                path: "source.txt".to_owned(),
+                tag: source.observation.expect("source receipt").tag,
+                operations: vec![cut_range(
+                    2,
+                    &source.lines[1].short_hash,
+                    2,
+                    &source.lines[1].short_hash,
+                    "moved",
+                )],
+            },
+            HashlineSection {
+                path: "target.txt".to_owned(),
+                tag: target.observation.expect("target receipt").tag,
+                operations: vec![put_end(&target.lines[0].short_hash, "moved")],
+            },
+        ],
+    )
+    .expect("hashline");
 
     assert_eq!(
         fs::read_to_string(root.path().join("source.txt")).expect("source"),
@@ -214,23 +209,22 @@ fn hashline_rejects_duplicate_normalized_paths_before_committing() {
         &["changed"],
     );
 
-    let error = workspace
-        .apply_hashline(
-            &[
-                HashlineSection {
-                    path: "source.txt".to_owned(),
-                    tag: receipt.tag.clone(),
-                    operations: vec![operation.clone()],
-                },
-                HashlineSection {
-                    path: "./source.txt".to_owned(),
-                    tag: receipt.tag,
-                    operations: vec![operation],
-                },
-            ],
-            &context(&workspace),
-        )
-        .expect_err("duplicate normalized paths must fail");
+    let error = hashline(
+        &workspace,
+        &[
+            HashlineSection {
+                path: "source.txt".to_owned(),
+                tag: receipt.tag.clone(),
+                operations: vec![operation.clone()],
+            },
+            HashlineSection {
+                path: "./source.txt".to_owned(),
+                tag: receipt.tag,
+                operations: vec![operation],
+            },
+        ],
+    )
+    .expect_err("duplicate normalized paths must fail");
 
     assert!(matches!(error, WorkspaceError::Patch(message) if message.contains("duplicate")));
     assert_eq!(fs::read_to_string(path).expect("source"), "one\n");
@@ -261,29 +255,28 @@ fn hashline_rejects_normalized_destination_conflicts_before_committing() {
         destination: Some("./target.txt".to_owned()),
     };
 
-    let error = workspace
-        .apply_hashline(
-            &[
-                HashlineSection {
-                    path: "./source.txt".to_owned(),
-                    tag: source.observation.expect("receipt").tag,
-                    operations: vec![move_operation],
-                },
-                HashlineSection {
-                    path: "target.txt".to_owned(),
-                    tag: target.observation.expect("receipt").tag,
-                    operations: vec![put_range(
-                        1,
-                        &target.lines[0].short_hash,
-                        1,
-                        &target.lines[0].short_hash,
-                        &["changed"],
-                    )],
-                },
-            ],
-            &context(&workspace),
-        )
-        .expect_err("normalized destination conflict");
+    let error = hashline(
+        &workspace,
+        &[
+            HashlineSection {
+                path: "./source.txt".to_owned(),
+                tag: source.observation.expect("receipt").tag,
+                operations: vec![move_operation],
+            },
+            HashlineSection {
+                path: "target.txt".to_owned(),
+                tag: target.observation.expect("receipt").tag,
+                operations: vec![put_range(
+                    1,
+                    &target.lines[0].short_hash,
+                    1,
+                    &target.lines[0].short_hash,
+                    &["changed"],
+                )],
+            },
+        ],
+    )
+    .expect_err("normalized destination conflict");
 
     assert!(matches!(error, WorkspaceError::Patch(message) if message.contains("conflicting")));
     assert_eq!(fs::read_to_string(source_path).expect("source"), "source\n");
@@ -327,16 +320,15 @@ fn hashline_uses_normalized_observation_paths() {
         &["changed"],
     );
 
-    workspace
-        .apply_hashline(
-            &[HashlineSection {
-                path: "./source.txt".to_owned(),
-                tag: receipt.tag,
-                operations: vec![operation],
-            }],
-            &context(&workspace),
-        )
-        .expect("hashline");
+    hashline(
+        &workspace,
+        &[HashlineSection {
+            path: "./source.txt".to_owned(),
+            tag: receipt.tag,
+            operations: vec![operation],
+        }],
+    )
+    .expect("hashline");
 
     assert_eq!(fs::read_to_string(path).expect("source"), "changed\n");
 }
@@ -368,7 +360,7 @@ fn hashline_requires_complete_evidence_for_remove_and_commits_move_after_edit() 
         operations: vec![remove.clone()],
     };
     assert!(matches!(
-        workspace.apply_hashline(&[incomplete], &context(&workspace)),
+        hashline(&workspace, &[incomplete]),
         Err(WorkspaceError::UnseenLine(_))
     ));
     assert!(remove_path.exists());
@@ -376,16 +368,15 @@ fn hashline_requires_complete_evidence_for_remove_and_commits_move_after_edit() 
     let complete = workspace
         .read_file("remove.txt", &[])
         .expect("complete observation");
-    let removed = workspace
-        .apply_hashline(
-            &[HashlineSection {
-                path: "remove.txt".to_owned(),
-                tag: complete.observation.expect("receipt").tag,
-                operations: vec![remove],
-            }],
-            &context(&workspace),
-        )
-        .expect("remove");
+    let removed = hashline(
+        &workspace,
+        &[HashlineSection {
+            path: "remove.txt".to_owned(),
+            tag: complete.observation.expect("receipt").tag,
+            operations: vec![remove],
+        }],
+    )
+    .expect("remove");
     assert!(!remove_path.exists());
     assert_eq!(removed.changes[0].operation, "delete");
 
@@ -402,25 +393,24 @@ fn hashline_requires_complete_evidence_for_remove_and_commits_move_after_edit() 
         register: None,
         destination: Some("./moved.txt".to_owned()),
     };
-    let moved = workspace
-        .apply_hashline(
-            &[HashlineSection {
-                path: "./move.txt".to_owned(),
-                tag: observed.observation.expect("receipt").tag,
-                operations: vec![
-                    put_range(
-                        1,
-                        &observed.lines[0].short_hash,
-                        1,
-                        &observed.lines[0].short_hash,
-                        &["after"],
-                    ),
-                    move_operation,
-                ],
-            }],
-            &context(&workspace),
-        )
-        .expect("edit and move");
+    let moved = hashline(
+        &workspace,
+        &[HashlineSection {
+            path: "./move.txt".to_owned(),
+            tag: observed.observation.expect("receipt").tag,
+            operations: vec![
+                put_range(
+                    1,
+                    &observed.lines[0].short_hash,
+                    1,
+                    &observed.lines[0].short_hash,
+                    &["after"],
+                ),
+                move_operation,
+            ],
+        }],
+    )
+    .expect("edit and move");
     assert!(!move_path.exists());
     assert_eq!(
         fs::read_to_string(root.path().join("moved.txt")).expect("destination"),

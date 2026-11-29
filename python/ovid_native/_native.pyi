@@ -9,7 +9,8 @@ type NativeCommandJobSnapshot = tuple[
 type NativeWorkspaceObservationReceipt = tuple[str, str, str, int, list[tuple[int, int]], bool]
 type NativeWorkspaceRenderedLine = tuple[int, str, str]
 type NativeWorkspaceTextSerialization = tuple[bool, Literal['lf', 'crlf', 'cr'], bool]
-type NativeWorkspacePolicy = tuple[bool, float, int, int, int, int, bool, int]
+type NativeWorkspacePolicy = tuple[int, int, int, int, int]
+type NativeEditPolicy = tuple[bool, float, bool, int]
 type NativeWorkspaceFileRead = tuple[
     str,
     NativeWorkspaceObservationReceipt | None,
@@ -274,6 +275,7 @@ class NativeAstCancellation:
     def __new__(cls) -> NativeAstCancellation: ...
     def cancel(self) -> None: ...
 class NativeWorkspace: ...
+class NativeFilesState: ...
 
 class NativeWorkspaceMutation:
     @property
@@ -282,6 +284,8 @@ class NativeWorkspaceMutation:
     def mode_generation(self) -> int: ...
     @property
     def policy_generation(self) -> int: ...
+    @property
+    def edit_policy_generation(self) -> int: ...
 
 class NativeWorkspaceCancellation:
     def __new__(cls) -> NativeWorkspaceCancellation: ...
@@ -452,12 +456,17 @@ def workspace_revision(workspace: NativeWorkspace) -> int: ...
 def workspace_policy(workspace: NativeWorkspace) -> NativeWorkspacePolicy: ...
 def workspace_set_policy(
     workspace: NativeWorkspace,
-    policy: tuple[bool, float, int, int, int, int, bool],
+    policy: tuple[int, int, int, int],
 ) -> NativeWorkspacePolicy: ...
-def workspace_edit_mode(workspace: NativeWorkspace) -> tuple[str, int]: ...
-def workspace_set_edit_mode(workspace: NativeWorkspace, mode: str) -> tuple[str, int]: ...
-def workspace_capture_mutation(workspace: NativeWorkspace, mode: str | None = None) -> NativeWorkspaceMutation: ...
-def workspace_register_edit_mode(workspace: NativeWorkspace, mode: str) -> None: ...
+def files_create(workspace: NativeWorkspace) -> NativeFilesState: ...
+def files_close(files: NativeFilesState) -> None: ...
+def files_is_closed(files: NativeFilesState) -> bool: ...
+def files_edit_mode(files: NativeFilesState) -> tuple[str, int]: ...
+def files_set_edit_mode(files: NativeFilesState, mode: str) -> tuple[str, int]: ...
+def files_register_edit_mode(files: NativeFilesState, mode: str) -> None: ...
+def files_capture_mutation(files: NativeFilesState, mode: str | None = None) -> NativeWorkspaceMutation: ...
+def files_edit_policy(files: NativeFilesState) -> NativeEditPolicy: ...
+def files_set_edit_policy(files: NativeFilesState, policy: tuple[bool, float, bool]) -> NativeEditPolicy: ...
 def workspace_read_file(
     workspace: NativeWorkspace,
     path: str,
@@ -499,53 +508,53 @@ def workspace_rehydrate_observation(
     line_numbers: list[int],
     complete_presentation: bool,
 ) -> Literal['restored', 'stale', 'skipped']: ...
-def workspace_create_file(
-    workspace: NativeWorkspace,
+def files_create_file(
+    files: NativeFilesState,
     path: str,
     content: str,
     create_parents: bool,
     cancellation: NativeWorkspaceCancellation,
 ) -> NativeWorkspaceEditResult: ...
-def workspace_replace_file(
-    workspace: NativeWorkspace,
+def files_replace_file(
+    files: NativeFilesState,
     path: str,
     content: str,
     expected_observation: str,
     cancellation: NativeWorkspaceCancellation,
 ) -> NativeWorkspaceEditResult: ...
-def workspace_replace_text(
-    workspace: NativeWorkspace,
+def files_replace_text(
+    files: NativeFilesState,
     mutation: NativeWorkspaceMutation,
     path: str,
     replacement: tuple[str, str, bool],
     cancellation: NativeWorkspaceCancellation,
 ) -> NativeWorkspaceEditResult: ...
-def workspace_patch(
-    workspace: NativeWorkspace,
+def files_patch(
+    files: NativeFilesState,
     mutation: NativeWorkspaceMutation,
     path: str,
     edits: list[tuple[str, str | None, str | None]],
     cancellation: NativeWorkspaceCancellation,
 ) -> NativeWorkspaceEditResult: ...
-def workspace_apply_patch(
-    workspace: NativeWorkspace,
+def files_apply_patch(
+    files: NativeFilesState,
     mutation: NativeWorkspaceMutation,
     input: str,
     cancellation: NativeWorkspaceCancellation,
 ) -> NativeWorkspaceEditResult: ...
-def workspace_hashline(
-    workspace: NativeWorkspace,
+def files_hashline(
+    files: NativeFilesState,
     mutation: NativeWorkspaceMutation,
     sections: list[NativeHashlineSection],
     cancellation: NativeWorkspaceCancellation,
 ) -> NativeWorkspaceEditResult: ...
-def workspace_delete_file(
-    workspace: NativeWorkspace,
+def files_delete_file(
+    files: NativeFilesState,
     path: str,
     cancellation: NativeWorkspaceCancellation,
 ) -> NativeWorkspaceEditResult: ...
-def workspace_move_file(
-    workspace: NativeWorkspace,
+def files_move_file(
+    files: NativeFilesState,
     path: str,
     destination: str,
     cancellation: NativeWorkspaceCancellation,

@@ -45,7 +45,7 @@ pub(super) type NativePostEditSource = (
     Vec<NativeRenderedLine>,
     bool,
 );
-pub(super) type NativeEditResult = (
+pub(crate) type NativeEditResult = (
     String,
     u64,
     u64,

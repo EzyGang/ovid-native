@@ -3,8 +3,8 @@ use std::fs;
 use crate::workspace::content::NormalizedText;
 use crate::workspace::path::{normalize_relative, resolve_contained_file};
 use crate::workspace::{
-    EditResult, FileChange, LineRange, ObservationReceipt, PolicyGeneration, PostEditSource,
-    Workspace, WorkspaceError, WorkspacePolicy, sha256,
+    EditPolicy, EditResult, FileChange, LineRange, ObservationReceipt, PolicyGeneration,
+    PostEditSource, Workspace, WorkspaceError, WorkspacePolicy, sha256,
 };
 
 #[derive(Clone, Debug)]
@@ -13,6 +13,8 @@ pub(crate) struct MutationContext {
     pub mode_generation: u64,
     pub policy_generation: u64,
     pub policy: WorkspacePolicy,
+    pub edit_policy_generation: u64,
+    pub edit_policy: EditPolicy,
     pub cancellation: crate::workspace::Cancellation,
 }
 
@@ -24,7 +26,8 @@ pub(crate) struct RecordedEdit {
 
 impl MutationContext {
     pub(crate) fn write(
-        policy: PolicyGeneration,
+        policy: PolicyGeneration<WorkspacePolicy>,
+        edit_policy: PolicyGeneration<EditPolicy>,
         cancellation: crate::workspace::Cancellation,
     ) -> Self {
         Self {
@@ -32,6 +35,8 @@ impl MutationContext {
             mode_generation: 1,
             policy_generation: policy.generation,
             policy: policy.policy,
+            edit_policy_generation: edit_policy.generation,
+            edit_policy: edit_policy.policy,
             cancellation,
         }
     }

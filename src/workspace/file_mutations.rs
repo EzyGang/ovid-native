@@ -21,7 +21,7 @@ impl Workspace {
         let path = normalize_relative(path)?;
         let _coordinator = self.write_guard()?;
         let text = NormalizedText::from_replacement(content);
-        let parents_allowed = create_parents && context.policy.create_parent_directories;
+        let parents_allowed = create_parents && context.edit_policy.create_parent_directories;
         if create_parents && !parents_allowed {
             return Err(WorkspaceError::Write(format!(
                 "workspace policy does not allow parent creation: {path}"

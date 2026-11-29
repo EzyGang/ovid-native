@@ -9,13 +9,13 @@ b8HiW
 # Different FFF request types use the shared grep_operation implementation.
 CnxFm
 # Create/replace/move map different native arguments; write lifecycle and result handling are shared.
-aBRjQ
+9pjy3
 # AstChange and FffIndexStatus are unrelated public model contracts.
 E1aLi
 # Replace/delete/move PyO3 exports preserve distinct argument schemas; workspace.write owns the shared lifecycle.
-7k1qU
+zzjXX
 # Domain modules register different public exports through the shared register_exports macro.
-p0_4C
+Snj3b
 # File/directory entrypoints select different predicates; resolve_contained_type owns containment behavior.
 m3QGh
 # FFF and basic search limits describe different engine ceilings and defaults.
