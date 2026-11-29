@@ -19,6 +19,10 @@ class SearchCapability[Deps](WorkspaceToolCapability[Deps]):
     )
     defer_loading: bool = False
 
+    @classmethod
+    def serialization_name(cls) -> str:
+        return 'ovid_native.search'
+
     def _required_operations(self) -> frozenset[WorkspaceOperation]:
         return frozenset((WorkspaceOperation.FILES, WorkspaceOperation.OBSERVATIONS, WorkspaceOperation.SEARCH))
 

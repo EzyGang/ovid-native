@@ -259,6 +259,19 @@ capabilities = (
 )
 ```
 
+Configuration can also add these capabilities. The serialization name of each capability is its ID. Give the types to `AgentFactory(capability_types=...)` and put specs in `OvidConfig.capabilities`. The spec `args` are the constructor arguments. The agent definition must still bind the workspace service:
+
+```python
+config = OvidConfig(
+    models=models,
+    capabilities=({'type': 'ovid_native.fff', 'args': {'wire_names': {'grep': 'fff_grep'}}},),
+)
+factory = AgentFactory(
+    config=config,
+    capability_types=(WorkspaceFilesCapability, SearchCapability, FffCapability, AstCapability),
+)
+```
+
 ## Write your own capability
 
 Subclass `WorkspaceCapability` from `ovid_native.workspace.capability` to add your own workspace tools. `WorkspaceCapability` is a `ServiceCapability` from `ovid_core.plugins` for the workspace service key: `bind` resolves the session that the `workspace` field names and gives it to `_contribute`. Base your tools on the classes in `ovid_native.workspace.toolsets`. Use `run_native` and `run_native_translated` from `ovid_native.execution` to run blocking work off the event loop. `session.root` gives the canonical workspace root, or `None` for a rootless session.

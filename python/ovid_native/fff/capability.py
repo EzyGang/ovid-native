@@ -22,6 +22,10 @@ class FffCapability[Deps](WorkspaceToolCapability[Deps]):
     description: str = field(default='Warm typo-resistant path and content search', init=False)
     defer_loading: bool = True
 
+    @classmethod
+    def serialization_name(cls) -> str:
+        return 'ovid_native.fff'
+
     def _required_operations(self) -> frozenset[WorkspaceOperation]:
         if not any((self.include_glob, self.include_find_files, self.include_grep, self.include_multi_grep)):
             raise FffConfigurationError('at least one FFF tool must be enabled')
