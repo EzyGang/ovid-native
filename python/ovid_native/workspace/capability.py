@@ -1,55 +1,31 @@
 import re
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, replace
-from typing import Any, Self
+from dataclasses import dataclass, field
+from typing import Any
 
-from ovid_core.capabilities.base import BaseCapability, CapabilityContributions
-from ovid_core.services import AgentServiceRequirement, AgentServices
+from ovid_core.plugins import ServiceCapability
+from ovid_core.services import AgentServiceRef
 from ovid_core.tools.base import BaseTool
 
 from ovid_native.workspace.errors import WorkspaceConfigurationError
 from ovid_native.workspace.models import WorkspaceSession
-from ovid_native.workspace.operations import WORKSPACE_SERVICE_KEY, WorkspaceOperation, workspace_ref
+from ovid_native.workspace.operations import WorkspaceOperation, workspace_ref
 from ovid_native.workspace.toolsets import ToolText, WorkspaceSourceTool, WorkspaceSourceToolset
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class WorkspaceCapability[Deps](BaseCapability[Deps], ABC):
+class WorkspaceCapability[Deps](ServiceCapability[Deps, WorkspaceSession], ABC):
     workspace: str = 'default'
-    contributions: CapabilityContributions[Deps] = field(init=False, repr=False)
-    requirements: tuple[AgentServiceRequirement, ...] = field(init=False)
 
-    def __post_init__(self) -> None:
-        object.__setattr__(self, 'contributions', CapabilityContributions())
-        object.__setattr__(
-            self,
-            'requirements',
-            (
-                AgentServiceRequirement(
-                    service_id=WORKSPACE_SERVICE_KEY.id,
-                    api_version=WORKSPACE_SERVICE_KEY.api_version,
-                    name=self.workspace,
-                    required_features=self._required_features(),
-                ),
-            ),
-        )
-
-    def bind(self, services: AgentServices) -> Self:
-        super().bind(services)
-        session = services.resolve(workspace_ref(self.workspace))
-        bound = replace(self)
-        object.__setattr__(bound, 'contributions', self._contribute(session))
-        return bound
+    def _service_ref(self) -> AgentServiceRef[WorkspaceSession]:
+        return workspace_ref(self.workspace)
 
     def _required_features(self) -> frozenset[str]:
         return frozenset(operation.value for operation in self._required_operations())
 
     @abstractmethod
     def _required_operations(self) -> frozenset[WorkspaceOperation]: ...
-
-    @abstractmethod
-    def _contribute(self, session: WorkspaceSession) -> CapabilityContributions[Deps]: ...
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
