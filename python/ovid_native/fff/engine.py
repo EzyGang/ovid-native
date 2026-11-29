@@ -1,23 +1,15 @@
+import asyncio
+import time
 from collections.abc import Callable
 from pathlib import Path
 from types import TracebackType
 from typing import Self
 
 from ovid_native import _native
-from ovid_native.execution import NativeErrorTranslator, run_native
+from ovid_native.execution import run_native
 from ovid_native.fff import _mapping
-from ovid_native.fff.errors import (
-    FffCancelledError,
-    FffClosedError,
-    FffConfigurationError,
-    FffIndexNotReadyError,
-    FffLimitError,
-    FffPathError,
-    FffPatternError,
-    FffQueryError,
-    FffRuntimeError,
-    FffStartupError,
-)
+from ovid_native.fff._changes import FffChangeQueue
+from ovid_native.fff.errors import _ERROR_TRANSLATOR, FffConfigurationError
 from ovid_native.fff.models import (
     FffConfig,
     FffConstraints,
@@ -31,22 +23,7 @@ from ovid_native.fff.models import (
 )
 from ovid_native.workspace._native_workspace import create_native_workspace
 from ovid_native.workspace.errors import WorkspaceClosedError
-
-
-_ERROR_TRANSLATOR = NativeErrorTranslator(
-    {
-        _native.NativeFffConfigurationError: FffConfigurationError,
-        _native.NativeFffPathError: FffPathError,
-        _native.NativeFffQueryError: FffQueryError,
-        _native.NativeFffPatternError: FffPatternError,
-        _native.NativeFffLimitError: FffLimitError,
-        _native.NativeFffIndexNotReadyError: FffIndexNotReadyError,
-        _native.NativeFffClosedError: FffClosedError,
-        _native.NativeFffCancelledError: FffCancelledError,
-        _native.NativeFffRuntimeError: FffRuntimeError,
-        _native.NativeFffStartupError: FffStartupError,
-    }
-)
+from ovid_native.workspace.events import WorkspaceChangeEvents
 
 
 class FffEngine:
@@ -59,7 +36,7 @@ class FffEngine:
     ) -> None:
         workspace = create_native_workspace(root, error=FffConfigurationError)
 
-        self._initialize(workspace, config=config, limits=limits)
+        self._initialize(workspace, config=config, limits=limits, change_events=None)
 
     @classmethod
     def _from_workspace(
@@ -68,9 +45,10 @@ class FffEngine:
         *,
         config: FffConfig = FffConfig(),
         limits: FffLimits = FffLimits(),
+        change_events: WorkspaceChangeEvents | None = None,
     ) -> Self:
         engine = cls.__new__(cls)
-        engine._initialize(workspace, config=config, limits=limits)
+        engine._initialize(workspace, config=config, limits=limits, change_events=change_events)
         return engine
 
     def _initialize(
@@ -79,10 +57,11 @@ class FffEngine:
         *,
         config: FffConfig,
         limits: FffLimits,
+        change_events: WorkspaceChangeEvents | None,
     ) -> None:
         self._workspace = workspace
         self._config = config
-        self._limits = limits
+        self._refresh = config.refresh if config.watch else 'rescan'
         self._indexed_revision: int | None = None
         self._native = self._call(
             lambda: _native.fff_create(
@@ -105,6 +84,12 @@ class FffEngine:
                     limits.max_search_timeout_seconds,
                 ),
             )
+        )
+        self._changes = FffChangeQueue()
+        self._subscription = (
+            change_events.subscribe(self._changes.record)
+            if change_events is not None and self._refresh == 'watch'
+            else None
         )
 
     async def start(self) -> FffIndexStatus:
@@ -130,6 +115,8 @@ class FffEngine:
         return _mapping.index_status(value)
 
     async def close(self) -> None:
+        if self._subscription is not None:
+            self._subscription.close()
         await run_native(lambda: self._call(lambda: _native.fff_close(self._native)))
 
     async def find(self, request: FffFindRequest) -> FffFindResult:
@@ -151,14 +138,7 @@ class FffEngine:
             request.query,
             self._constraints(request.constraints),
             (request.mode, request.smart_case),
-            (request.file_offset, request.limit, request.matches_per_file),
-            (
-                request.context_before,
-                request.context_after,
-                request.max_file_bytes,
-                request.timeout_seconds,
-                request.classify_definitions,
-            ),
+            *self._grep_options(request),
         )
         return await self._search(
             lambda: _native.fff_grep(self._native, native_request, cancellation),
@@ -173,14 +153,7 @@ class FffEngine:
             list(request.patterns),
             self._constraints(request.constraints),
             request.smart_case,
-            (request.file_offset, request.limit, request.matches_per_file),
-            (
-                request.context_before,
-                request.context_after,
-                request.max_file_bytes,
-                request.timeout_seconds,
-                request.classify_definitions,
-            ),
+            *self._grep_options(request),
         )
         return await self._search(
             lambda: _native.fff_multi_grep(self._native, native_request, cancellation),
@@ -204,6 +177,21 @@ class FffEngine:
     def _constraints(value: FffConstraints) -> tuple[list[str], list[str], str | None]:
         return list(value.include), list(value.exclude), value.git_status
 
+    @staticmethod
+    def _grep_options(
+        request: FffGrepRequest | FffMultiGrepRequest,
+    ) -> tuple[tuple[int, int, int], tuple[int, int, int, float, bool]]:
+        return (
+            (request.file_offset, request.limit, request.matches_per_file),
+            (
+                request.context_before,
+                request.context_after,
+                request.max_file_bytes,
+                request.timeout_seconds,
+                request.classify_definitions,
+            ),
+        )
+
     async def _search[Native, Result](
         self,
         operation: Callable[[], Native],
@@ -219,11 +207,33 @@ class FffEngine:
     async def _refresh_if_stale(self) -> None:
         self._ensure_open()
         revision = _native.workspace_revision(self._workspace)
-        if self._indexed_revision is None or self._indexed_revision == revision:
+        pending = self._changes.take()
+        if self._indexed_revision is None:
+            return
+        if self._refresh == 'rescan':
+            if self._indexed_revision != revision:
+                await self._rescan_and_wait()
             return
 
+        settle_from = pending.settle_from
+        if revision > max(self._indexed_revision, pending.reported_revision):
+            settle_from = time.monotonic()
+        if pending.paths and not await run_native(
+            lambda: self._call(lambda: _native.fff_update_paths(self._native, pending.paths))
+        ):
+            await self._rescan_and_wait()
+        if settle_from is not None:
+            await self._settle(settle_from)
+
+    async def _rescan_and_wait(self) -> None:
         await run_native(lambda: self._call(lambda: _native.fff_rescan(self._native)))
         await self.wait_ready()
+
+    async def _settle(self, settle_from: float) -> None:
+        budget = self._config.search_timeout_seconds
+        delay = min(max(settle_from + self._config.command_settle_seconds - time.monotonic(), 0.0), budget)
+        await asyncio.sleep(delay)
+        await self.wait_ready(timeout_seconds=budget - delay)
 
     def _ensure_open(self) -> None:
         if _native.workspace_is_closed(self._workspace):

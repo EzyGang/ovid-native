@@ -10,7 +10,7 @@ use crate::fff::types::{
 };
 use crate::workspace::Workspace;
 
-fn engine(root: &str) -> NativeFffEngine {
+pub(super) fn engine(root: &str) -> NativeFffEngine {
     NativeFffEngine::new(
         Workspace::new(root, None).unwrap(),
         FffConfig {
@@ -34,7 +34,7 @@ fn engine(root: &str) -> NativeFffEngine {
     .unwrap()
 }
 
-fn constraints() -> FffConstraints {
+pub(super) fn constraints() -> FffConstraints {
     FffConstraints {
         include: vec![],
         exclude: vec![],

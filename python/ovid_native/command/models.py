@@ -27,6 +27,7 @@ class WorkspaceCommandResult(BaseModel):
     exit_code: int | None
     timed_out: bool
     wall_time_ms: int = Field(ge=0)
+    workspace_revision: int = Field(ge=1)
 
 
 type CommandJobStatus = Literal['running', 'exited', 'failed', 'timed_out', 'killed']

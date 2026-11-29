@@ -58,9 +58,11 @@ pub(crate) fn execute(
     let execution = runtime.spawn(execute_async(
         request, cwd, state_dir, reader, writer, stderr,
     ));
-    let (outcome, output) = runtime
-        .block_on(execution)
-        .map_err(|error| CommandError::Execution(error.to_string()))??;
+    let joined = runtime.block_on(execution);
+    // The command can write files on every path out of the run, so each end marks the workspace.
+    let workspace_revision = workspace.mark_changed();
+    let (outcome, output) =
+        joined.map_err(|error| CommandError::Execution(error.to_string()))??;
 
     Ok(CommandResult {
         head: output.head,
@@ -69,6 +71,7 @@ pub(crate) fn execute(
         exit_code: outcome.result.as_ref().map(exit_code),
         timed_out: outcome.timed_out,
         wall_time_ms: started.elapsed().as_millis().try_into().unwrap_or(u64::MAX),
+        workspace_revision,
     })
 }
 

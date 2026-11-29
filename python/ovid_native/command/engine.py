@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import Callable
+from pathlib import Path
 
 from ovid_native import _native
 from ovid_native.command.errors import (
@@ -21,6 +22,7 @@ from ovid_native.command.models import (
     WorkspaceReapReport,
 )
 from ovid_native.execution import NativeErrorTranslator, run_native, run_native_translated
+from ovid_native.workspace.events import NativeWorkspaceChangeEvents
 
 
 _ERROR_TRANSLATOR = NativeErrorTranslator(
@@ -37,9 +39,18 @@ _ERROR_TRANSLATOR = NativeErrorTranslator(
 
 
 class CommandEngine:
-    def __init__(self, workspace: _native.NativeWorkspace) -> None:
+    def __init__(
+        self,
+        workspace: _native.NativeWorkspace,
+        *,
+        root: Path,
+        change_events: NativeWorkspaceChangeEvents,
+    ) -> None:
         self._workspace = workspace
+        self._root = root
+        self._change_events = change_events
         self._jobs = _native.NativeCommandJobs(workspace)
+        self._job_paths: dict[int, str] = {}
         self._condition = asyncio.Condition()
         self._active: dict[int, _native.NativeCommandCancellation] = {}
         self._next_execution = 0
@@ -54,33 +65,20 @@ class CommandEngine:
             self._next_execution += 1
             self._active[execution] = cancellation
         try:
-            native_request = _native.NativeCommandRequest(
-                request.command,
-                request.cwd,
-                list(request.env.items()),
-                request.timeout_seconds,
-                request.max_output_bytes,
-                request.max_head_bytes,
-                cancellation,
-                request.owner_tag,
-            )
-            result = await run_native_translated(
-                lambda: _native.command_execute(self._workspace, native_request),
-                cancellation=cancellation,
-                translator=_ERROR_TRANSLATOR,
-            )
-            return WorkspaceCommandResult(
-                head=result[0],
-                tail=result[1],
-                omitted_bytes=result[2],
-                exit_code=result[3],
-                timed_out=result[4],
-                wall_time_ms=result[5],
-            )
+            result = await self._run(request, cancellation)
         finally:
             async with self._condition:
                 del self._active[execution]
                 self._condition.notify_all()
+        return WorkspaceCommandResult(
+            head=result[0],
+            tail=result[1],
+            omitted_bytes=result[2],
+            exit_code=result[3],
+            timed_out=result[4],
+            wall_time_ms=result[5],
+            workspace_revision=result[6],
+        )
 
     async def start(self, request: WorkspaceCommandJobRequest) -> WorkspaceCommandJobSnapshot:
         native_request = _native.NativeCommandJobRequest(
@@ -92,11 +90,13 @@ class CommandEngine:
             request.max_buffer_bytes,
             request.owner_tag,
         )
-        return _snapshot(await self._job_operation(lambda: self._jobs.start(native_request)))
+        values = await self._job_operation(lambda: self._jobs.start(native_request))
+        self._job_paths[values[0]] = self._command_path(request.cwd)
+        return self._snapshot(values)
 
     async def poll(self, job_id: int, *, offset: int = 0, strip_ansi: bool = False) -> WorkspaceCommandJobSnapshot:
         _require_range('offset', offset, 0, _MAX_OFFSET)
-        return _snapshot(await self._job_operation(lambda: self._jobs.poll(job_id, offset, strip_ansi)))
+        return self._snapshot(await self._job_operation(lambda: self._jobs.poll(job_id, offset, strip_ansi)))
 
     async def write(self, job_id: int, data: str) -> None:
         await self._job_operation(lambda: self._jobs.write(job_id, data))
@@ -125,10 +125,10 @@ class CommandEngine:
             cancellation=cancellation,
             translator=_ERROR_TRANSLATOR,
         )
-        return _snapshot(values)
+        return self._snapshot(values)
 
     async def list(self) -> tuple[WorkspaceCommandJobSnapshot, ...]:
-        return tuple(_snapshot(values) for values in await self._job_operation(self._jobs.list_jobs))
+        return tuple(self._snapshot(values) for values in await self._job_operation(self._jobs.list_jobs))
 
     async def close(self) -> None:
         async with self._condition:
@@ -143,6 +143,60 @@ class CommandEngine:
 
     async def _job_operation[Result](self, operation: Callable[[], Result]) -> Result:
         return await run_native_translated(operation, translator=_ERROR_TRANSLATOR)
+
+    async def _run(
+        self,
+        request: WorkspaceCommandRequest,
+        cancellation: _native.NativeCommandCancellation,
+    ) -> _native.NativeCommandResult:
+        native_request = _native.NativeCommandRequest(
+            request.command,
+            request.cwd,
+            list(request.env.items()),
+            request.timeout_seconds,
+            request.max_output_bytes,
+            request.max_head_bytes,
+            cancellation,
+            request.owner_tag,
+        )
+        try:
+            result = await run_native_translated(
+                lambda: _native.command_execute(self._workspace, native_request),
+                cancellation=cancellation,
+                translator=_ERROR_TRANSLATOR,
+            )
+        except CommandCancelledError, asyncio.CancelledError:
+            self._invalidate(self._command_path(request.cwd), _native.workspace_revision(self._workspace))
+            raise
+        self._invalidate(self._command_path(request.cwd), result[6])
+        return result
+
+    def _snapshot(self, values: _native.NativeCommandJobSnapshot) -> WorkspaceCommandJobSnapshot:
+        if values[1] != 'running' and (path := self._job_paths.pop(values[0], None)) is not None:
+            self._invalidate(path, _native.workspace_revision(self._workspace))
+        return WorkspaceCommandJobSnapshot(
+            job_id=values[0],
+            status=values[1],
+            exit_code=values[2],
+            head=values[3],
+            tail=values[4],
+            omitted_bytes=values[5],
+            next_offset=values[6],
+            truncated_before=values[7],
+            wall_time_ms=values[8],
+        )
+
+    def _command_path(self, cwd: str | None) -> str:
+        return (self._root / (cwd or '.')).resolve().relative_to(self._root).as_posix()
+
+    def _invalidate(self, path: str, revision: int) -> None:
+        self._change_events.publish(
+            path=path,
+            operation='invalidate',
+            destination=None,
+            generation=1,
+            revision=revision,
+        )
 
 
 _MAX_OFFSET = 2**64 - 1
@@ -169,17 +223,3 @@ async def reap_orphans(workspace: _native.NativeWorkspace) -> WorkspaceReapRepor
 def _require_range(name: str, value: float, low: float, high: float) -> None:
     if not low <= value <= high:
         raise CommandConfigurationError(f'{name} must be between {low} and {high}')
-
-
-def _snapshot(values: _native.NativeCommandJobSnapshot) -> WorkspaceCommandJobSnapshot:
-    return WorkspaceCommandJobSnapshot(
-        job_id=values[0],
-        status=values[1],
-        exit_code=values[2],
-        head=values[3],
-        tail=values[4],
-        omitted_bytes=values[5],
-        next_offset=values[6],
-        truncated_before=values[7],
-        wall_time_ms=values[8],
-    )

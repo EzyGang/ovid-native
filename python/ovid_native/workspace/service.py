@@ -13,6 +13,7 @@ from ovid_native.execution import run_native_translated
 from ovid_native.files.edit_modes import EditMode, EditModeId, EditModeProvider, EditModeState
 from ovid_native.workspace._native_workspace import create_native_workspace
 from ovid_native.workspace._services import (
+    NativeWorkspaceIdentity,
     NativeWorkspaceServices,
     WorkspaceProviderOverrides,
     validate_edit_mode_providers,
@@ -89,7 +90,8 @@ class NativeWorkspaceSession:
         providers = validate_edit_mode_providers(edit_mode_providers, self._operations)
 
         self._native = create_native_workspace(root, error=WorkspaceConfigurationError, state_dir=state_dir)
-        self._root = None if rootless else root.resolve(strict=True)
+        resolved_root = root.resolve(strict=True)
+        self._root = None if rootless else resolved_root
 
         self._id = WorkspaceSessionId(secrets.token_urlsafe(24))
         self._change_events = NativeWorkspaceChangeEvents(session_id=self._id)
@@ -104,9 +106,12 @@ class NativeWorkspaceSession:
             view=view_provider,
         )
         self._services = NativeWorkspaceServices(
-            workspace=self._native,
-            session_id=self._id,
-            change_events=self._change_events,
+            identity=NativeWorkspaceIdentity(
+                workspace=self._native,
+                root=resolved_root,
+                session_id=self._id,
+                change_events=self._change_events,
+            ),
             operations=self._operations,
             overrides=overrides,
             ast_limits=ast_limits,

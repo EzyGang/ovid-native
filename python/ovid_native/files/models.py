@@ -177,6 +177,7 @@ class WorkspaceWriteRequest(BaseModel):
 
 
 class WorkspaceFileChange(WorkspacePathChange):
+    operation: Literal['create', 'update', 'delete', 'move']
     before_sha256: str | None = None
     after_sha256: str | None = None
     observation: WorkspaceObservationReceipt | None = None

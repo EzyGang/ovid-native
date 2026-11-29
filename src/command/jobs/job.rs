@@ -6,15 +6,15 @@ use ovid_command_process::{ProcessScope, Terminal, TerminalSize};
 
 use crate::command::jobs::launch::JobEnd;
 use crate::command::jobs::ring::{OutputRing, render};
+use crate::command::jobs::types::JobContext;
 use crate::command::jobs::{CommandJobSignal, CommandJobSnapshot, CommandJobStatus};
 use crate::command::{CommandCancellation, CommandError, records};
 
 /// One background command and every process that it starts.
 pub(super) struct CommandJob {
-    pub id: u64,
+    pub context: JobContext,
     pub scope: Arc<ProcessScope>,
     pub cancellation: CommandCancellation,
-    pub deadline: Option<Instant>,
     state: Mutex<JobState>,
     changed: Condvar,
     stdin: Mutex<Option<Box<dyn Write + Send>>>,
@@ -31,12 +31,11 @@ struct JobState {
 }
 
 impl CommandJob {
-    pub(super) fn new(id: u64, output: OutputRing, deadline: Option<Instant>) -> Self {
+    pub(super) fn new(context: JobContext, output: OutputRing) -> Self {
         Self {
-            id,
+            context,
             scope: Arc::new(ProcessScope::default()),
             cancellation: CommandCancellation::new(),
-            deadline,
             state: Mutex::new(JobState {
                 status: CommandJobStatus::Running,
                 exit_code: None,
@@ -184,7 +183,7 @@ impl CommandJob {
             .unwrap_or_else(Instant::now)
             .duration_since(self.started);
         CommandJobSnapshot {
-            job_id: self.id,
+            job_id: self.context.id,
             status: state.status,
             exit_code: state.exit_code,
             head: render(&read.head, strip),
@@ -214,6 +213,8 @@ impl CommandJob {
         state.status = status;
         state.exit_code = exit_code;
         state.finished = Some(Instant::now());
+        // A snapshot that reports the end must also see the revision of the end.
+        self.context.workspace.mark_changed();
         self.changed.notify_all();
     }
 

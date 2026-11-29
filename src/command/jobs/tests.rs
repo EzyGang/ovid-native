@@ -2,11 +2,46 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ovid_command_process::TerminalSize;
+use tempfile::TempDir;
 
-use crate::command::CommandError;
 use crate::command::jobs::ring::{BufferBudget, OutputRing, RingRead, strip_ansi};
 use crate::command::jobs::types::JOB_HEAD_BYTES;
-use crate::command::jobs::{CommandJobLimits, CommandJobRequest, CommandJobSignal};
+use crate::command::jobs::{
+    CommandJobLimits, CommandJobRegistry, CommandJobRequest, CommandJobSignal, CommandJobStatus,
+};
+use crate::command::{CommandCancellation, CommandError};
+use crate::workspace::Workspace;
+
+#[test]
+fn job_end_marks_the_workspace_changed() {
+    let temporary = TempDir::new().expect("temporary directory should exist");
+    let workspace = Workspace::new(
+        temporary.path().to_str().expect("path should be UTF-8"),
+        None,
+    )
+    .expect("workspace should exist");
+    let initial = workspace.revision();
+    let registry = CommandJobRegistry::new(workspace.clone(), CommandJobLimits::default());
+    let job = CommandJobRequest {
+        command: "echo hi > new.txt".to_owned(),
+        ..request()
+    };
+    let started = registry.start(job).expect("job should start");
+
+    let ended = registry
+        .wait(
+            started.job_id,
+            0,
+            false,
+            Duration::from_secs(10),
+            &CommandCancellation::new(),
+        )
+        .expect("job should end");
+
+    assert_eq!(ended.status, CommandJobStatus::Exited);
+    assert_eq!(workspace.revision(), initial + 1);
+    assert!(temporary.path().join("new.txt").is_file());
+}
 
 #[test]
 fn ring_returns_only_bytes_after_the_offset() {

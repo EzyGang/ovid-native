@@ -9,6 +9,7 @@ use crate::python_boundary::{python_errors, register_exports};
 use crate::workspace::NativeWorkspace;
 
 type NativeReapedProcess = (u32, Option<String>, String);
+type NativeCommandResult = (String, String, u64, Option<i32>, bool, u64, u64);
 
 python_errors! {
     CommandError;
@@ -85,7 +86,7 @@ fn command_execute(
     py: Python<'_>,
     workspace: PyRef<'_, NativeWorkspace>,
     request: PyRef<'_, NativeCommandRequest>,
-) -> PyResult<(String, String, u64, Option<i32>, bool, u64)> {
+) -> PyResult<NativeCommandResult> {
     let workspace = workspace.inner.clone();
     let request = request.inner.clone();
     py.detach(move || execute(&workspace, request))
@@ -122,7 +123,7 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     add_exceptions(module)
 }
 
-fn result_tuple(result: CommandResult) -> (String, String, u64, Option<i32>, bool, u64) {
+fn result_tuple(result: CommandResult) -> NativeCommandResult {
     (
         result.head,
         result.tail,
@@ -130,5 +131,6 @@ fn result_tuple(result: CommandResult) -> (String, String, u64, Option<i32>, boo
         result.exit_code,
         result.timed_out,
         result.wall_time_ms,
+        result.workspace_revision,
     )
 }

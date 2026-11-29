@@ -1,12 +1,20 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ovid_command_process::TerminalSize;
 
 use crate::command::CommandError;
 use crate::command::types::validate_input;
+use crate::workspace::Workspace;
 
 /// The first output bytes that every job keeps.
 pub(super) const JOB_HEAD_BYTES: usize = 65_536;
+
+/// The fixed facts of one job. The end of the job changes the revision of `workspace`.
+pub(super) struct JobContext {
+    pub id: u64,
+    pub deadline: Option<Instant>,
+    pub workspace: Workspace,
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct CommandJobRequest {

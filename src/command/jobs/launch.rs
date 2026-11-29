@@ -13,11 +13,13 @@ use tokio::time;
 use crate::command::jobs::CommandJobRequest;
 use crate::command::jobs::job::CommandJob;
 use crate::command::jobs::ring::OutputRing;
+use crate::command::jobs::types::JobContext;
 use crate::command::records::{self, ScopeKind};
 use crate::command::{
     COMMAND_RUNTIME, CommandError, create_shell, execution_parameters, exit_code,
     wait_for_cancellation,
 };
+use crate::workspace::Workspace;
 
 /// How the first process or the shell of a job ended.
 pub(super) enum JobEnd {
@@ -33,15 +35,19 @@ pub(super) fn launch(
     request: CommandJobRequest,
     cwd: PathBuf,
     output: OutputRing,
-    state_dir: Option<&Path>,
+    workspace: &Workspace,
 ) -> Result<Arc<CommandJob>, CommandError> {
     let runtime = COMMAND_RUNTIME
         .as_ref()
         .map_err(|error| CommandError::Execution(error.to_string()))?;
-    let deadline = request.timeout.map(|timeout| Instant::now() + timeout);
-    let job = Arc::new(CommandJob::new(id, output, deadline));
+    let context = JobContext {
+        id,
+        deadline: request.timeout.map(|timeout| Instant::now() + timeout),
+        workspace: workspace.clone(),
+    };
+    let job = Arc::new(CommandJob::new(context, output));
     records::track(
-        state_dir,
+        workspace.state_dir(),
         &job.scope,
         ScopeKind::Job,
         request.owner_tag.as_deref(),
@@ -138,7 +144,7 @@ where
 {
     let job = Arc::clone(job);
     std::thread::Builder::new()
-        .name(format!("ovid-command-job-{}", job.id))
+        .name(format!("ovid-command-job-{}", job.context.id))
         .spawn(move || work(&job))
         .map(drop)
         .map_err(|error| CommandError::Execution(error.to_string()))
@@ -178,7 +184,7 @@ where
     Fut: Future<Output = JobEnd>,
 {
     let deadline = async {
-        match job.deadline {
+        match job.context.deadline {
             Some(deadline) => time::sleep_until(deadline.into()).await,
             None => std::future::pending().await,
         }

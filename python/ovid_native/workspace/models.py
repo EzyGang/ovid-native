@@ -73,7 +73,7 @@ class WorkspaceScanOptions(BaseModel):
 
 class WorkspacePathChange(BaseModel):
     path: str
-    operation: Literal['create', 'update', 'delete', 'move']
+    operation: Literal['create', 'update', 'delete', 'move', 'invalidate']
     destination: str | None = None
     revision: int = Field(ge=1)
 

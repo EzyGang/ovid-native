@@ -9,6 +9,9 @@ mod query;
 #[cfg(test)]
 mod tests;
 mod types;
+mod update;
+#[cfg(test)]
+mod update_tests;
 
 use pyo3::prelude::*;
 
