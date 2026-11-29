@@ -1,0 +1,206 @@
+import asyncio
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import pytest
+from ovid_core.capabilities.base import CapabilityContributions
+from ovid_core.services import AgentServiceCompatibilityError, AgentServices
+from pytest_mock import MockerFixture
+
+from ovid_native import _native
+from ovid_native.workspace.builder import WorkspaceSessionBuilder
+from ovid_native.workspace.capability import WorkspaceCapability
+from ovid_native.workspace.errors import (
+    WorkspaceClosedError,
+    WorkspaceConfigurationError,
+    WorkspaceOperationUnavailableError,
+)
+from ovid_native.workspace.models import WorkspaceSession
+from ovid_native.workspace.operations import WorkspaceOperation
+from ovid_native.workspace.service import NativeWorkspaceSession, workspace_binding
+
+
+class GitService:
+    def __init__(
+        self,
+        session: WorkspaceSession,
+        *,
+        extension_id: str = 'acme.git',
+        closes: list[str] | None = None,
+    ) -> None:
+        self.id = extension_id
+        self.session = session
+        self.files = session.files
+        self.closes = closes if closes is not None else []
+
+    async def close(self) -> None:
+        self.closes.append(self.id)
+
+
+class FailingService(GitService):
+    async def close(self) -> None:
+        await super().close()
+        raise RuntimeError(f'{self.id} failed')
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class GitCapability(WorkspaceCapability[None]):
+    id: str = field(default='acme.git_tools', init=False)
+    description: str = field(default='Git tools', init=False)
+
+    def _required_operations(self) -> frozenset[WorkspaceOperation]:
+        return frozenset((WorkspaceOperation.FILES,))
+
+    def _required_features(self) -> frozenset[str]:
+        return super()._required_features() | {'acme.git'}
+
+    def _contribute(self, session: WorkspaceSession) -> CapabilityContributions[None]:
+        return CapabilityContributions(instructions=session.extension('acme.git', GitService).id)
+
+
+def test_capability_binds_only_when_extension_feature_is_registered(tmp_path: Path) -> None:
+    session = WorkspaceSessionBuilder.native(root=tmp_path).with_extension(GitService).build()
+    plain = NativeWorkspaceSession(root=tmp_path)
+
+    bound = GitCapability().bind(AgentServices((workspace_binding(session),)))
+
+    assert GitCapability().requirements[0].required_features == {'files', 'acme.git'}
+    assert bound.contributions.instructions == 'acme.git'
+    assert session.features == {operation.value for operation in session.operations} | {'acme.git'}
+    with pytest.raises(AgentServiceCompatibilityError, match=r'requires unavailable operations \[acme\.git\]'):
+        GitCapability().bind(AgentServices((workspace_binding(plain),)))
+    asyncio.run(session.close())
+    asyncio.run(plain.close())
+
+
+@pytest.mark.parametrize(
+    ('ids', 'message'),
+    [
+        (('git',), 'globally namespaced: git'),
+        (('files',), 'globally namespaced: files'),
+        (('acme.git', 'acme.git'), 'Duplicate workspace extension: acme.git'),
+    ],
+)
+def test_session_rejects_invalid_extension_ids_and_closes_them(
+    tmp_path: Path,
+    mocker: MockerFixture,
+    ids: tuple[str, ...],
+    message: str,
+) -> None:
+    native_close = mocker.spy(_native, 'workspace_close')
+    closes: list[str] = []
+    factories = tuple(
+        lambda session, extension_id=extension_id: GitService(session, extension_id=extension_id, closes=closes)
+        for extension_id in ids
+    )
+
+    with pytest.raises(WorkspaceConfigurationError, match=message):
+        NativeWorkspaceSession(root=tmp_path, extensions=factories)
+
+    assert closes == list(reversed(ids))
+    native_close.assert_called_once()
+
+
+def test_session_resolves_extension_by_id_and_type(tmp_path: Path) -> None:
+    session = NativeWorkspaceSession(root=tmp_path, extensions=(GitService,))
+
+    git = session.extension('acme.git', GitService)
+
+    assert git.session is session
+    assert git.files is session.files
+    with pytest.raises(WorkspaceConfigurationError, match='acme.git is not a FailingService'):
+        session.extension('acme.git', FailingService)
+    with pytest.raises(WorkspaceOperationUnavailableError, match='unavailable: acme.lsp'):
+        session.extension('acme.lsp', GitService)
+    with pytest.raises(WorkspaceOperationUnavailableError, match='not registered: files'):
+        session.extension('files', GitService)
+    asyncio.run(session.close())
+    with pytest.raises(WorkspaceClosedError):
+        session.extension('acme.git', GitService)
+
+
+def test_close_closes_extensions_in_reverse_order_before_native_services(
+    tmp_path: Path,
+    mocker: MockerFixture,
+) -> None:
+    events: list[str] = []
+    native_close = _native.workspace_close
+
+    def close_native(workspace: _native.NativeWorkspace) -> None:
+        events.append('native')
+        native_close(workspace)
+
+    mocker.patch.object(_native, 'workspace_close', side_effect=close_native)
+    fff = mocker.Mock()
+    fff.close = mocker.AsyncMock(side_effect=lambda: events.append('fff'))
+    session = NativeWorkspaceSession(
+        root=tmp_path,
+        fff_provider=fff,
+        extensions=(
+            lambda session: GitService(session, extension_id='acme.first', closes=events),
+            lambda session: GitService(session, extension_id='acme.second', closes=events),
+        ),
+    )
+
+    asyncio.run(session.close())
+
+    assert events == ['acme.second', 'acme.first', 'fff', 'native']
+
+
+def test_failing_extension_close_does_not_skip_others(tmp_path: Path, mocker: MockerFixture) -> None:
+    native_close = mocker.spy(_native, 'workspace_close')
+    closes: list[str] = []
+    session = NativeWorkspaceSession(
+        root=tmp_path,
+        extensions=(
+            lambda session: FailingService(session, extension_id='acme.first', closes=closes),
+            lambda session: GitService(session, extension_id='acme.second', closes=closes),
+            lambda session: FailingService(session, extension_id='acme.third', closes=closes),
+        ),
+    )
+
+    with pytest.raises(RuntimeError, match='acme.third failed'):
+        asyncio.run(session.close())
+
+    assert closes == ['acme.third', 'acme.second', 'acme.first']
+    native_close.assert_called_once()
+
+
+def test_factory_failure_closes_created_extensions_and_native_handle(tmp_path: Path, mocker: MockerFixture) -> None:
+    native_close = mocker.spy(_native, 'workspace_close')
+    closes: list[str] = []
+
+    def broken(session: WorkspaceSession) -> GitService:
+        raise RuntimeError('factory failed')
+
+    async def build() -> None:
+        NativeWorkspaceSession(
+            root=tmp_path,
+            extensions=(
+                lambda session: GitService(session, extension_id='acme.first', closes=closes),
+                lambda session: FailingService(session, extension_id='acme.second', closes=closes),
+                broken,
+            ),
+        )
+
+    with pytest.raises(RuntimeError, match='factory failed') as raised:
+        asyncio.run(build())
+
+    assert closes == ['acme.second', 'acme.first']
+    assert raised.value.__notes__ == ['Workspace cleanup failed: acme.second failed']
+    native_close.assert_called_once()
+
+
+def test_edit_mode_provider_may_require_extension_feature(tmp_path: Path, mocker: MockerFixture) -> None:
+    provider = mocker.Mock()
+    provider.id = 'acme.git_patch'
+    provider.required_operations = frozenset((WorkspaceOperation.FILES, 'acme.git'))
+
+    session = NativeWorkspaceSession(root=tmp_path, edit_mode_providers=(provider,), extensions=(GitService,))
+    native_close = mocker.spy(_native, 'workspace_close')
+
+    assert session.edit_mode_providers == (provider,)
+    with pytest.raises(WorkspaceConfigurationError, match='requires unavailable operations: acme.git_patch: acme.git'):
+        NativeWorkspaceSession(root=tmp_path, edit_mode_providers=(provider,))
+    native_close.assert_called_once()
+    asyncio.run(session.close())

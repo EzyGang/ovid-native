@@ -21,7 +21,6 @@ class WorkspaceCapability[Deps](BaseCapability[Deps], ABC):
     requirements: tuple[AgentServiceRequirement, ...] = field(init=False)
 
     def __post_init__(self) -> None:
-        operations = self._required_operations()
         object.__setattr__(self, 'contributions', CapabilityContributions())
         object.__setattr__(
             self,
@@ -31,7 +30,7 @@ class WorkspaceCapability[Deps](BaseCapability[Deps], ABC):
                     service_id=WORKSPACE_SERVICE_KEY.id,
                     api_version=WORKSPACE_SERVICE_KEY.api_version,
                     name=self.workspace,
-                    required_features=frozenset(operation.value for operation in operations),
+                    required_features=self._required_features(),
                 ),
             ),
         )
@@ -42,6 +41,9 @@ class WorkspaceCapability[Deps](BaseCapability[Deps], ABC):
         bound = replace(self)
         object.__setattr__(bound, 'contributions', self._contribute(session))
         return bound
+
+    def _required_features(self) -> frozenset[str]:
+        return frozenset(operation.value for operation in self._required_operations())
 
     @abstractmethod
     def _required_operations(self) -> frozenset[WorkspaceOperation]: ...

@@ -235,7 +235,7 @@ def test_close_is_idempotent_closes_native_handle_on_provider_failure(
 def test_capability_rejects_workspace_without_required_operation(mocker: MockerFixture) -> None:
     session = mocker.Mock()
     session.id = WorkspaceSessionId('opaque-session-id-123456789')
-    session.operations = frozenset((WorkspaceOperation.SEARCH,))
+    session.features = frozenset((WorkspaceOperation.SEARCH.value,))
     services = AgentServices((workspace_binding(session),))
 
     with pytest.raises(AgentServiceCompatibilityError, match='unavailable operations'):
@@ -245,7 +245,7 @@ def test_capability_rejects_workspace_without_required_operation(mocker: MockerF
 def test_glob_only_fff_capability_requires_search_only(mocker: MockerFixture) -> None:
     session = mocker.Mock()
     session.id = WorkspaceSessionId('opaque-session-id-123456789')
-    session.operations = frozenset((WorkspaceOperation.SEARCH,))
+    session.features = frozenset((WorkspaceOperation.SEARCH.value,))
     services = AgentServices((workspace_binding(session),))
 
     capability = FffCapability[None](

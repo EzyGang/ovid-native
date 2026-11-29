@@ -10,7 +10,6 @@ from ovid_native import _native
 from ovid_native.files.models import WorkspaceFilesToolResult
 from ovid_native.workspace._subscriptions import CallbackSubscription, ListenerRegistry
 from ovid_native.workspace.errors import WorkspaceClosedError, WorkspaceEditModeError
-from ovid_native.workspace.operations import WorkspaceOperation
 
 
 if TYPE_CHECKING:
@@ -41,7 +40,7 @@ class EditModeProvider(Protocol):
     @property
     def id(self) -> str: ...
     @property
-    def required_operations(self) -> frozenset[WorkspaceOperation]: ...
+    def required_operations(self) -> frozenset[str]: ...
 
     def bind(
         self,

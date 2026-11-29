@@ -13,9 +13,11 @@ from ovid_native.execution import run_native_translated
 from ovid_native.files.edit_modes import EditMode, EditModeId, EditModeProvider, EditModeState
 from ovid_native.workspace._native_workspace import create_native_workspace
 from ovid_native.workspace._services import (
+    NativeWorkspaceExtensions,
     NativeWorkspaceIdentity,
     NativeWorkspaceServices,
     WorkspaceProviderOverrides,
+    initialize_workspace_state,
     validate_edit_mode_providers,
 )
 from ovid_native.workspace.errors import (
@@ -24,6 +26,7 @@ from ovid_native.workspace.errors import (
     WorkspaceConfigurationError,
     WorkspaceOperationUnavailableError,
 )
+from ovid_native.workspace.extensions import WorkspaceExtensionFactory
 from ovid_native.workspace.models import (
     WorkspaceAstProvider,
     WorkspaceCommandJobsProvider,
@@ -55,7 +58,7 @@ def workspace_binding(
         ref=workspace_ref(name),
         value=session,
         provider=type(session).__qualname__,
-        features=frozenset(operation.value for operation in session.operations),
+        features=session.features,
         identity=session.id.root,
     )
 
@@ -81,13 +84,14 @@ class NativeWorkspaceSession:
         enabled_operations: frozenset[WorkspaceOperation] | None = None,
         state_dir: Path | None = None,
         rootless: bool = False,
+        extensions: Sequence[WorkspaceExtensionFactory] = (),
     ) -> None:
         self._operations = (
             enabled_operations
             if enabled_operations is not None
             else WorkspaceOperation.native_defaults(has_view=view_provider is not None)
         )
-        providers = validate_edit_mode_providers(edit_mode_providers, self._operations)
+        providers = validate_edit_mode_providers(edit_mode_providers)
 
         self._native = create_native_workspace(root, error=WorkspaceConfigurationError, state_dir=state_dir)
         resolved_root = root.resolve(strict=True)
@@ -95,7 +99,10 @@ class NativeWorkspaceSession:
 
         self._id = WorkspaceSessionId(secrets.token_urlsafe(24))
         self._change_events = NativeWorkspaceChangeEvents(session_id=self._id)
-        self._initialize_state(providers=providers, edit_mode=edit_mode, policy=policy)
+        self._policy, self._edit_mode = initialize_workspace_state(
+            self._native, providers=providers, edit_mode=edit_mode, policy=policy
+        )
+        self._edit_mode_providers = providers
         overrides = WorkspaceProviderOverrides(
             files=files_provider,
             command=command_provider,
@@ -122,6 +129,8 @@ class NativeWorkspaceSession:
         self._cleanup = cleanup
         self._closed = False
         self._close_lock = asyncio.Lock()
+        self._extensions = NativeWorkspaceExtensions(self._operations)
+        self._extensions.register(self, factories=extensions, edit_mode_providers=providers)
 
     @property
     def id(self) -> WorkspaceSessionId:
@@ -130,6 +139,10 @@ class NativeWorkspaceSession:
     @property
     def operations(self) -> frozenset[WorkspaceOperation]:
         return self._operations
+
+    @property
+    def features(self) -> frozenset[str]:
+        return self._extensions.features
 
     @property
     def root(self) -> Path | None:
@@ -208,37 +221,26 @@ class NativeWorkspaceSession:
                 return
             self._closed = True
             try:
-                await self._services.close()
+                try:
+                    await self._extensions.close()
+                finally:
+                    await self._services.close()
             finally:
                 _native.workspace_close(self._native)
                 if self._cleanup is not None:
                     self._cleanup()
 
-    def _initialize_state(
-        self,
-        *,
-        providers: Sequence[EditModeProvider],
-        edit_mode: EditMode | EditModeId | str,
-        policy: WorkspacePolicy | None,
-    ) -> None:
-        self._policy = WorkspacePolicyState(self._native)
-        if policy is not None:
-            self._policy.set(policy)
-
-        self._edit_mode = EditModeState(self._native)
-        for provider in providers:
-            self._edit_mode.register(provider.id)
-
-        self._edit_mode_providers = tuple(providers)
-        self._edit_mode.set(edit_mode)
+    def extension[Extension](self, extension_id: str, type_: type[Extension]) -> Extension:
+        self._require(extension_id)
+        return self._extensions.get(extension_id, type_)
 
     def _require_service[Service](self, operation: WorkspaceOperation, service: Service | None) -> Service:
         self._require(operation)
         assert service is not None
         return service
 
-    def _require(self, operation: WorkspaceOperation) -> None:
+    def _require(self, feature: str) -> None:
         if self._closed or _native.workspace_is_closed(self._native):
             raise WorkspaceClosedError('Workspace session is closed')
-        if operation not in self._operations:
-            raise WorkspaceOperationUnavailableError(f'Workspace operation is unavailable: {operation.value}')
+        if feature not in self.features:
+            raise WorkspaceOperationUnavailableError(f'Workspace operation is unavailable: {feature}')
