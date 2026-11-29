@@ -24,6 +24,8 @@ pub(crate) struct CommandResult {
     pub exit_code: Option<i32>,
     pub timed_out: bool,
     pub wall_time_ms: u64,
+    /// The workspace revision that the end of the run produced.
+    pub workspace_revision: u64,
 }
 
 #[derive(Clone, Debug)]

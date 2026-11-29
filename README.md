@@ -134,6 +134,9 @@ Give `NativeWorkspaceSession` a `state_dir` to journal hashline and patch edits.
 `NativeWorkspaceSession.command` runs foreground commands through an embedded Bash-compatible shell from the shared workspace root.
 Requests support a contained initial working directory, environment overrides, a 1–3600 second timeout, and bounded output.
 A result returns the first `max_head_bytes` as `head`, the last bytes as `tail`, and the dropped byte count as `omitted_bytes`.
+Each run increases the workspace revision, also when the command fails, times out, or is cancelled.
+The result reports the new revision as `workspace_revision`.
+The session also publishes an `invalidate` change event for the working directory of the command.
 The command itself is trusted host execution and can access paths outside the workspace. It is not a sandbox.
 The embedding application owns the model-facing tool, non-interactive environment defaults, approval policy, and result presentation.
 
@@ -153,6 +156,8 @@ Each job keeps the first 64 KiB of its merged output and a rolling tail, and rep
 A job keeps its process scope after its command ends, so its background processes continue to run.
 A kill or terminate signal, the end of the 10-minute retention, and `session.close()` stop every process of the job.
 A session runs at most 8 jobs at the same time, and all its jobs keep at most 8 MiB of output.
+The end of a job increases the workspace revision.
+The first poll, wait, or list that reports the end publishes an `invalidate` change event.
 
 A job with `pty=True` runs on a pseudoterminal.
 It does not use the embedded shell: `cmd.exe /d /s /c` runs it on Windows, and `/bin/sh -c` runs it on Unix.
@@ -191,6 +196,9 @@ Ovid Native embeds the search libraries. It does not start an `rg` process.
 ### Warm FFF search
 
 Keep one workspace index for repeated path and content searches. FFF supports fuzzy path lookup, indexed grep, and multi-pattern grep. Each result reports whether the index and result page are complete.
+
+In the default `watch` refresh mode, the index applies the file changes of native edits before the next query, without a full rescan.
+After a command or another unreported change, the next query waits a short settle time for the file watcher.
 
 [Read the FFF guide](https://github.com/EzyGang/ovid-core/blob/main/docs/content/native/fff.md)
 

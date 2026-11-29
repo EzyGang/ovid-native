@@ -12,6 +12,7 @@ use crate::fff::python_types::{
 use crate::fff::types::{
     NativeFffCancellation, NativeFffFindResult, NativeFffGrepResult, NativeFffIndexStatus,
 };
+use crate::fff::update::update_paths;
 use crate::fff::{
     FffError,
     engine::{FffEngineState, NativeFffEngine},
@@ -65,6 +66,17 @@ fn fff_rescan(
 }
 
 #[pyfunction]
+fn fff_update_paths(
+    py: Python<'_>,
+    engine: PyRef<'_, NativeFffEngine>,
+    changes: Vec<(String, bool)>,
+) -> PyResult<bool> {
+    let engine = engine.inner.clone();
+    py.detach(move || update_paths(&engine, changes))
+        .map_err(to_python_error)
+}
+
+#[pyfunction]
 fn fff_close(py: Python<'_>, engine: PyRef<'_, NativeFffEngine>) -> PyResult<()> {
     let engine = engine.inner.clone();
     py.detach(move || engine.close()).map_err(to_python_error)
@@ -113,7 +125,7 @@ fn fff_version() -> &'static str {
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     register_exports!(module,
         classes [NativeFffEngine, NativeFffCancellation, NativeFffConfig, NativeFffLimits, NativeFffFindRequest, NativeFffGrepRequest, NativeFffMultiGrepRequest],
-        functions [fff_create, fff_start, fff_wait_ready, fff_status, fff_rescan, fff_close, fff_find, fff_grep, fff_multi_grep, fff_version]
+        functions [fff_create, fff_start, fff_wait_ready, fff_status, fff_rescan, fff_update_paths, fff_close, fff_find, fff_grep, fff_multi_grep, fff_version]
     );
     add_exceptions(module)
 }

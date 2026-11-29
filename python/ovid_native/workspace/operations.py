@@ -10,7 +10,7 @@ if TYPE_CHECKING:
 
 WORKSPACE_SERVICE_KEY: AgentServiceKey[WorkspaceSession] = AgentServiceKey(
     id='ovid_native.workspace',
-    api_version=5,
+    api_version=6,
     value_type=None,
 )
 

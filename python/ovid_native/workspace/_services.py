@@ -1,5 +1,7 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path
+from typing import NamedTuple
 
 from ovid_native import _native
 from ovid_native.ast.engine import AstEngine
@@ -42,45 +44,50 @@ class WorkspaceProviderOverrides:
     view: WorkspaceViewProvider | None
 
 
+class NativeWorkspaceIdentity(NamedTuple):
+    workspace: _native.NativeWorkspace
+    root: Path
+    session_id: WorkspaceSessionId
+    change_events: NativeWorkspaceChangeEvents
+
+
 class NativeWorkspaceServices:
     def __init__(
         self,
         *,
-        workspace: _native.NativeWorkspace,
-        session_id: WorkspaceSessionId,
-        change_events: NativeWorkspaceChangeEvents,
+        identity: NativeWorkspaceIdentity,
         operations: frozenset[WorkspaceOperation],
         overrides: WorkspaceProviderOverrides,
         ast_limits: AstLimits | None,
         edit_mode: EditModeState,
         observation_store: WorkspaceObservationStore | None,
     ) -> None:
-        self._bind_commands(workspace=workspace, operations=operations, overrides=overrides)
+        self._bind_commands(identity, operations=operations, overrides=overrides)
 
         self.files = overrides.files
         if self.files is None and WorkspaceOperation.FILES in operations:
-            self.files = WorkspaceFilesEngine(workspace, session_id=session_id, change_events=change_events)
+            self.files = WorkspaceFilesEngine(
+                identity.workspace, session_id=identity.session_id, change_events=identity.change_events
+            )
 
         self.search = overrides.search
         if self.search is None and WorkspaceOperation.SEARCH in operations:
-            self.search = SearchEngine._from_workspace(workspace)
+            self.search = SearchEngine._from_workspace(identity.workspace)
 
         self.ast = overrides.ast
         if self.ast is None and WorkspaceOperation.AST in operations:
-            self.ast = AstEngine._from_workspace(workspace, session_id=session_id.root, limits=ast_limits)
+            self.ast = AstEngine._from_workspace(
+                identity.workspace, session_id=identity.session_id.root, limits=ast_limits
+            )
         if isinstance(self.ast, NativeViewAstProvider):
             self.ast.bind_edit_mode(edit_mode)
 
         self.fff = overrides.fff
         if self.fff is None and WorkspaceOperation.FFF in operations:
-            self.fff = FffEngine._from_workspace(workspace)
+            self.fff = FffEngine._from_workspace(identity.workspace, change_events=identity.change_events)
         self.view = overrides.view
         self.observations = self._bind_observations(
-            workspace=workspace,
-            session_id=session_id,
-            operations=operations,
-            store=observation_store,
-            custom_files=overrides.files is not None,
+            identity, operations=operations, store=observation_store, custom_files=overrides.files is not None
         )
 
     async def close(self) -> None:
@@ -93,13 +100,17 @@ class NativeWorkspaceServices:
 
     def _bind_commands(
         self,
+        identity: NativeWorkspaceIdentity,
         *,
-        workspace: _native.NativeWorkspace,
         operations: frozenset[WorkspaceOperation],
         overrides: WorkspaceProviderOverrides,
     ) -> None:
         native = {WorkspaceOperation.COMMAND, WorkspaceOperation.COMMAND_JOBS} & operations
-        self._command_engine = CommandEngine(workspace) if native else None
+        self._command_engine = (
+            CommandEngine(identity.workspace, root=identity.root, change_events=identity.change_events)
+            if native
+            else None
+        )
         self.command: WorkspaceCommandProvider | None = overrides.command
         if self.command is None and WorkspaceOperation.COMMAND in operations:
             self.command = self._command_engine
@@ -109,9 +120,8 @@ class NativeWorkspaceServices:
 
     def _bind_observations(
         self,
+        identity: NativeWorkspaceIdentity,
         *,
-        workspace: _native.NativeWorkspace,
-        session_id: WorkspaceSessionId,
         operations: frozenset[WorkspaceOperation],
         store: WorkspaceObservationStore | None,
         custom_files: bool,
@@ -121,11 +131,11 @@ class NativeWorkspaceServices:
         if store is not None:
             if self.files is None:
                 raise WorkspaceConfigurationError('Workspace observation store requires a files provider')
-            return store.bind(session_id=session_id, files=self.files)
+            return store.bind(session_id=identity.session_id, files=self.files)
         if custom_files:
             assert self.files is not None
-            return NativeObservationStore().bind(session_id=session_id, files=self.files)
-        return NativeWorkspaceObservationService(workspace, session_id=session_id)
+            return NativeObservationStore().bind(session_id=identity.session_id, files=self.files)
+        return NativeWorkspaceObservationService(identity.workspace, session_id=identity.session_id)
 
 
 def validate_edit_mode_providers(

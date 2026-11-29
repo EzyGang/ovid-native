@@ -18,6 +18,8 @@ from ovid_native.command.errors import CommandClosedError
 from ovid_native.command.models import WorkspaceCommandJobRequest, WorkspaceCommandRequest, WorkspaceReapReport
 from ovid_native.workspace._native_workspace import create_native_workspace
 from ovid_native.workspace.errors import WorkspaceConfigurationError
+from ovid_native.workspace.events import NativeWorkspaceChangeEvents
+from ovid_native.workspace.models import WorkspaceSessionId
 from ovid_native.workspace.operations import WorkspaceOperation
 from ovid_native.workspace.service import NativeWorkspaceSession
 
@@ -131,7 +133,11 @@ def test_jobs_outlive_the_threads_that_start_them(tmp_path: Path) -> None:
 def test_engine_reaps_nothing_without_a_state_directory_and_rejects_a_closed_workspace(tmp_path: Path) -> None:
     async def run() -> None:
         native = create_native_workspace(tmp_path, error=WorkspaceConfigurationError)
-        engine = CommandEngine(native)
+        engine = CommandEngine(
+            native,
+            root=tmp_path,
+            change_events=NativeWorkspaceChangeEvents(session_id=WorkspaceSessionId('orphans')),
+        )
         try:
             assert await engine.reap_orphans() == WorkspaceReapReport()
         finally:

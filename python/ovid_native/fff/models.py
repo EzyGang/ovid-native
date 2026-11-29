@@ -24,6 +24,8 @@ class FffConfig(BaseModel):
     enable_mmap_cache: bool = False
     initial_scan_timeout_seconds: float = Field(default=30.0, gt=0)
     search_timeout_seconds: float = Field(default=5.0, gt=0)
+    refresh: Literal['watch', 'rescan'] = 'watch'
+    command_settle_seconds: float = Field(default=0.3, ge=0)
 
 
 class FffLimits(BaseModel):

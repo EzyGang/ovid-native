@@ -35,7 +35,7 @@ class NativeWorkspaceChangeEvents:
         self,
         *,
         path: str,
-        operation: Literal['create', 'update', 'delete', 'move'],
+        operation: Literal['create', 'update', 'delete', 'move', 'invalidate'],
         destination: str | None,
         generation: int,
         revision: int,

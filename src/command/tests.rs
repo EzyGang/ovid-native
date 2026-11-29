@@ -159,6 +159,29 @@ fn command_cancellation_stops_the_process_scope_within_50_ms() {
 }
 
 #[test]
+fn every_command_run_marks_the_workspace_changed() {
+    let temporary = TempDir::new().expect("temporary directory should exist");
+    let workspace = Workspace::new(
+        temporary.path().to_str().expect("path should be UTF-8"),
+        None,
+    )
+    .expect("workspace should exist");
+    let initial = workspace.revision();
+    let cancelled = request(&sleeping_command());
+    cancelled.cancellation.cancel();
+
+    let failed = execute(&workspace, request("echo hi > new.txt; exit 3"))
+        .expect("failing command should run");
+    let result = execute(&workspace, cancelled);
+
+    assert_eq!(failed.exit_code, Some(3));
+    assert_eq!(failed.workspace_revision, initial + 1);
+    assert!(temporary.path().join("new.txt").is_file());
+    assert!(matches!(result, Err(CommandError::Cancelled)), "{result:?}");
+    assert_eq!(workspace.revision(), initial + 2);
+}
+
+#[test]
 fn command_rejects_invalid_configuration_and_paths() {
     let temporary = TempDir::new().expect("temporary directory should exist");
     let workspace = Workspace::new(
@@ -195,6 +218,7 @@ fn command_rejects_invalid_configuration_and_paths() {
         execute(&workspace, escaped),
         Err(CommandError::Path(_))
     ));
+    assert_eq!(workspace.revision(), 1);
 
     workspace.close();
     assert!(matches!(

@@ -8,7 +8,7 @@ mod workspace;
 
 use pyo3::prelude::*;
 
-const API_VERSION: u16 = 19;
+const API_VERSION: u16 = 20;
 
 #[pyfunction]
 #[must_use]
