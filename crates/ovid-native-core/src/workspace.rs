@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use fs2::FileExt;
 
@@ -25,9 +25,11 @@ pub struct Workspace {
 /// The guard holds the in-process write coordinator and an exclusive lock on a lock file in the
 /// temporary directory. The lock file name depends on the canonical root, so the lock also
 /// excludes other processes that open the same root. Dropping the guard releases both locks.
+///
+/// The guard owns its share of the workspace state. Any thread can drop it.
 #[derive(Debug)]
-pub struct WorkspaceWriteGuard<'a> {
-    _coordinator: MutexGuard<'a, ()>,
+pub struct WorkspaceWriteGuard {
+    _coordinator: WriteCoordinator,
     _file: fs::File,
 }
 
@@ -37,10 +39,16 @@ struct WorkspaceState {
     state_dir: Option<PathBuf>,
     closed: AtomicBool,
     revision: AtomicU64,
-    write_coordinator: Mutex<()>,
+    write_locked: Mutex<bool>,
+    write_released: Condvar,
     observations: Mutex<ObservationLedger>,
     file_generations: Mutex<HashMap<String, u64>>,
     policy: Mutex<PolicyGeneration<WorkspacePolicy>>,
+}
+
+#[derive(Debug)]
+struct WriteCoordinator {
+    state: Arc<WorkspaceState>,
 }
 
 impl Workspace {
@@ -105,9 +113,21 @@ impl Workspace {
     /// The call blocks until no other thread or process holds the lock. Returns
     /// [`WorkspaceError::Closed`] for a closed workspace and [`WorkspaceError::Write`] when the
     /// lock file fails.
-    pub fn write_guard(&self) -> Result<WorkspaceWriteGuard<'_>, WorkspaceError> {
+    pub fn write_guard(&self) -> Result<WorkspaceWriteGuard, WorkspaceError> {
         self.ensure_open()?;
-        let coordinator = self.lock(&self.state.write_coordinator)?;
+        let locked = self.lock(&self.state.write_locked)?;
+        let mut locked = self
+            .state
+            .write_released
+            .wait_while(locked, |locked| *locked)
+            .map_err(|_| {
+                WorkspaceError::Configuration("workspace state lock is unavailable".to_owned())
+            })?;
+        *locked = true;
+        drop(locked);
+        let coordinator = WriteCoordinator {
+            state: Arc::clone(&self.state),
+        };
         let name = format!(
             "ovid-native-workspace-{}.lock",
             sha256(self.root().to_string_lossy().as_bytes())
@@ -197,7 +217,8 @@ impl Workspace {
                 state_dir,
                 closed: AtomicBool::new(false),
                 revision: AtomicU64::new(1),
-                write_coordinator: Mutex::new(()),
+                write_locked: Mutex::new(false),
+                write_released: Condvar::new(),
                 observations: Mutex::new(ObservationLedger::default()),
                 file_generations: Mutex::new(HashMap::new()),
                 policy: Mutex::new(PolicyGeneration {
@@ -212,5 +233,18 @@ impl Workspace {
         mutex.lock().map_err(|_| {
             WorkspaceError::Configuration("workspace state lock is unavailable".to_owned())
         })
+    }
+}
+
+impl Drop for WriteCoordinator {
+    fn drop(&mut self) {
+        let mut locked = self
+            .state
+            .write_locked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        *locked = false;
+        drop(locked);
+        self.state.write_released.notify_one();
     }
 }

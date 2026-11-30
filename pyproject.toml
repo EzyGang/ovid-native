@@ -72,9 +72,9 @@ include = [{ path = ".cargo/config.toml", format = "sdist" }]
 [tool.taskipy.tasks]
 format-and-lint = "task ruff && task ty-lint && task rust && task rust-lint && task aposlop"
 
-ruff = "ruff format ./python/ovid_native ./tests ./benchmarks && ruff check ./python/ovid_native ./tests ./benchmarks --fix --unsafe-fixes"
+ruff = "ruff format ./python/ovid_native ./tests ./benchmarks ./examples && ruff check ./python/ovid_native ./tests ./benchmarks ./examples --fix --unsafe-fixes"
 tests = "pytest ./tests -v"
-ruff-lint = "ruff check ./python/ovid_native ./tests ./benchmarks"
+ruff-lint = "ruff check ./python/ovid_native ./tests ./benchmarks ./examples"
 ty-lint = "ty check ./python/ovid_native"
 
 rust = "cargo fmt --all"

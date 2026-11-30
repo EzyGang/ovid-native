@@ -1933,6 +1933,7 @@ dependencies = [
  "grep-searcher",
  "ignore",
  "ovid-native-core",
+ "ovid-native-ext",
  "ovid-native-process",
  "pyo3",
  "regex",
@@ -1951,6 +1952,13 @@ dependencies = [
  "ovid-native-process",
  "sha2",
  "tempfile",
+]
+
+[[package]]
+name = "ovid-native-ext"
+version = "0.1.0"
+dependencies = [
+ "pyo3",
 ]
 
 [[package]]

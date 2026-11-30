@@ -1,0 +1,40 @@
+[project]
+name = "acme-text-writer"
+version = "0.1.0"
+description = "Example Rust workspace extension for ovid-native"
+license = "MIT"
+requires-python = ">=3.14"
+dependencies = [
+    "ovid-native>=0.1.0,<0.2.0",
+]
+
+[build-system]
+requires = ["maturin>=1.9.4,<2.0.0"]
+build-backend = "maturin"
+
+[tool.maturin]
+bindings = "pyo3"
+module-name = "acme_text_writer._native"
+python-source = "python"
+
+[tool.ruff]
+extend = "../../pyproject.toml"
+
+[tool.ruff.lint.isort]
+known-first-party = ["acme_text_writer"]
+
+[tool.pytest.ini_options]
+addopts = [
+    "--strict-config",
+    "--strict-markers",
+    "--cov=acme_text_writer",
+    "--cov-report=term-missing",
+    "--cov-fail-under=100",
+]
+testpaths = ["tests"]
+python_files = ["test*.py"]
+
+[tool.coverage.run]
+branch = true
+source = ["acme_text_writer"]
+omit = ["python/acme_text_writer/_native.pyi"]

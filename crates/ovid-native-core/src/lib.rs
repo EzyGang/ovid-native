@@ -26,6 +26,8 @@ mod tests;
 mod text;
 mod types;
 mod workspace;
+#[cfg(test)]
+mod workspace_tests;
 
 pub use control::{Cancellation, WorkControl, WorkStopped};
 pub use digest::sha256;

@@ -1,0 +1,22 @@
+[package]
+name = "ovid-native-ext"
+description = "Safe access to the shared Ovid native workspace from third-party PyO3 extensions"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = false
+keywords = ["pyo3", "workspace", "extension", "ovid"]
+categories = ["api-bindings"]
+
+[dependencies]
+pyo3 = { workspace = true }
+
+[lints.rust]
+missing_docs = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
