@@ -7,7 +7,6 @@ edition = "2024"
 rust-version = "1.97"
 license = "MIT"
 repository = "https://github.com/EzyGang/ovid-native"
-homepage = "https://github.com/EzyGang/ovid-native"
 
 [workspace.dependencies]
 globset = "=0.4.18"
@@ -28,7 +27,6 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 readme = "README.md"
 publish = false
 

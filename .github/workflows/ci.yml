@@ -136,6 +136,12 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked --no-install-project
         working-directory: ovid-native
+      # Windows Rust test binaries load python3.dll from PATH. The runner image puts an older Python first, and
+      # its python3.dll does not export the abi3-py314 symbols, such as `Py_TYPE`. Put the 3.14 base install first.
+      - name: Put the Python 3.14 DLLs on PATH
+        if: runner.os == 'Windows'
+        run: uv run --no-sync python -c "import sys; print(sys.base_prefix)" >> $env:GITHUB_PATH
+        working-directory: ovid-native
       # `uv run` without `--no-sync` installs the project, which compiles a release build of the extension.
       - name: Run Rust tests
         run: uv run --no-sync task rust-tests
