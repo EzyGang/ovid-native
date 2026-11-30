@@ -1,5 +1,6 @@
 use std::fs;
 
+use ovid_native_core::Workspace;
 use tempfile::TempDir;
 
 use crate::fff::engine::NativeFffEngine;
@@ -8,7 +9,6 @@ use crate::fff::grep::{grep, multi_grep};
 use crate::fff::types::{
     FffConfig, FffConstraints, FffFindRequest, FffGrepRequest, FffLimits, FffMultiGrepRequest,
 };
-use crate::workspace::Workspace;
 
 pub(super) fn engine(root: &str) -> NativeFffEngine {
     NativeFffEngine::new(

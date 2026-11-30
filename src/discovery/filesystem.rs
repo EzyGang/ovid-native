@@ -2,8 +2,9 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+use ovid_native_core::{WorkControl, WorkStopped};
+
 use crate::discovery::types::{DiscoveryError, MAX_TEXT_FILES, validate_entry_name};
-use crate::workspace::{WorkControl, WorkStopped};
 
 pub(crate) fn find_ancestor_entry(
     start: &Path,

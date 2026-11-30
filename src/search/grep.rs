@@ -1,5 +1,10 @@
 use std::time::Duration;
 
+use ovid_native_core::{
+    MetadataLevel, ScanFileKind, ScanOrder, ScanRequest, ScanResult, WorkCompletion, WorkControl,
+    WorkStopped, Workspace,
+};
+
 use crate::search::{
     SearchError,
     glob::completion,
@@ -7,10 +12,7 @@ use crate::search::{
     grep_matcher::{CompiledPattern, compile_pattern},
     types::{GrepRequest, NativeGrepFileMatches, NativeGrepResult},
 };
-use crate::workspace::{
-    MetadataLevel, ScanFileKind, ScanOrder, ScanRequest, WorkCompletion, WorkControl, WorkStopped,
-    Workspace, WorkspaceError,
-};
+use crate::workspace::WorkspaceError;
 
 #[derive(Default)]
 struct SearchPage {
@@ -52,7 +54,7 @@ pub(crate) fn grep(
 }
 
 fn search_entries(
-    scan: crate::workspace::ScanResult,
+    scan: ScanResult,
     request: &GrepRequest,
     compiled: &CompiledPattern,
     control: &WorkControl,

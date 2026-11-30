@@ -2,12 +2,12 @@ use std::{collections::HashSet, path::Path, sync::Arc};
 
 use ignore::{DirEntry, WalkBuilder};
 
-use crate::workspace::path::relative_path;
-use crate::workspace::scan_entry::ScanCandidate;
-use crate::workspace::selection::{
+use crate::path::relative_path;
+use crate::scan_entry::ScanCandidate;
+use crate::selection::{
     Selection, build_selections, excluded_directories, relevant_directory, selected,
 };
-use crate::workspace::{
+use crate::{
     ScanOrder, ScanRequest, ScanResult, WorkCompletion, WorkControl, WorkStopped, WorkspaceError,
 };
 

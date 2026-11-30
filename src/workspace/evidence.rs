@@ -1,87 +1,88 @@
 use std::collections::HashMap;
 
-use crate::workspace::line_hash::short_line_hash;
-use crate::workspace::path::normalize_relative;
-use crate::workspace::workflows::load_current;
-use crate::workspace::{ObservationReceipt, RenderedLine, Workspace, WorkspaceError};
+use ovid_native_core::{
+    LineEnding, NormalizedText, ObservationReceipt, RenderedLine, Workspace, normalize_relative,
+};
 
-impl Workspace {
-    pub(crate) fn observe_source_lines(
-        &self,
-        path: &str,
-        claims: &[(usize, String)],
-        spans: &[(usize, usize, usize, usize)],
-        complete_presentation: bool,
-    ) -> Result<(ObservationReceipt, Vec<RenderedLine>), WorkspaceError> {
-        let path = normalize_relative(path)?;
-        let policy = self.policy()?;
-        let (_, text) = load_current(self, &path, &policy.policy)?;
-        let mut claimed = HashMap::new();
-        for (line, value) in claims {
-            if *line == 0 {
-                return Err(WorkspaceError::ObservationNotFound(format!(
-                    "source evidence has an invalid line number: {path}:0"
-                )));
-            }
-            match claimed.insert(*line, value.as_str()) {
-                Some(existing) if existing != value => {
-                    return Err(WorkspaceError::ObservationNotFound(format!(
-                        "source evidence has conflicting duplicate lines: {path}:{line}"
-                    )));
-                }
-                _ => (),
-            }
-        }
-        validate_spans(&path, &text, &claimed, spans)?;
-        if complete_presentation
-            && (claimed.len() != text.total_lines()
-                || (1..=text.total_lines()).any(|line| !claimed.contains_key(&line)))
-        {
+use crate::workspace::WorkspaceError;
+use crate::workspace::line_hash::short_line_hash;
+use crate::workspace::workflows::load_current;
+
+pub(crate) fn observe_source_lines(
+    workspace: &Workspace,
+    path: &str,
+    claims: &[(usize, String)],
+    spans: &[(usize, usize, usize, usize)],
+    complete_presentation: bool,
+) -> Result<(ObservationReceipt, Vec<RenderedLine>), WorkspaceError> {
+    let path = normalize_relative(path)?;
+    let policy = workspace.policy()?;
+    let (_, text) = load_current(workspace, &path, &policy.policy)?;
+    let mut claimed = HashMap::new();
+    for (line, value) in claims {
+        if *line == 0 {
             return Err(WorkspaceError::ObservationNotFound(format!(
-                "complete source evidence does not cover the current file: {path}"
+                "source evidence has an invalid line number: {path}:0"
             )));
         }
-
-        let mut lines = claimed
-            .into_iter()
-            .map(|(number, value)| {
-                let current = text.line(number).ok_or_else(|| {
-                    WorkspaceError::Stale(format!(
-                        "source evidence line no longer exists: {path}:{number}"
-                    ))
-                })?;
-                if current != value {
-                    return Err(WorkspaceError::Stale(format!(
-                        "source evidence changed before presentation: {path}:{number}"
-                    )));
-                }
-                Ok(RenderedLine {
-                    number,
-                    short_hash: format!("{:02X}", short_line_hash(current.as_bytes())),
-                    text: current.to_owned(),
-                })
-            })
-            .collect::<Result<Vec<_>, WorkspaceError>>()?;
-        lines.sort_unstable_by_key(|line| line.number);
-        let generation = self.file_generation(&path)?;
-        let receipt = self.observations()?.record(
-            &path,
-            &text,
-            generation,
-            &lines,
-            complete_presentation,
-            (
-                policy.policy.max_observation_entries,
-                policy.policy.max_observation_store_bytes,
-            ),
-        )?;
-        Ok((receipt, lines))
+        match claimed.insert(*line, value.as_str()) {
+            Some(existing) if existing != value => {
+                return Err(WorkspaceError::ObservationNotFound(format!(
+                    "source evidence has conflicting duplicate lines: {path}:{line}"
+                )));
+            }
+            _ => (),
+        }
     }
+    validate_spans(&path, &text, &claimed, spans)?;
+    if complete_presentation
+        && (claimed.len() != text.total_lines()
+            || (1..=text.total_lines()).any(|line| !claimed.contains_key(&line)))
+    {
+        return Err(WorkspaceError::ObservationNotFound(format!(
+            "complete source evidence does not cover the current file: {path}"
+        )));
+    }
+
+    let mut lines = claimed
+        .into_iter()
+        .map(|(number, value)| {
+            let current = text.line(number).ok_or_else(|| {
+                WorkspaceError::Stale(format!(
+                    "source evidence line no longer exists: {path}:{number}"
+                ))
+            })?;
+            if current != value {
+                return Err(WorkspaceError::Stale(format!(
+                    "source evidence changed before presentation: {path}:{number}"
+                )));
+            }
+            Ok(RenderedLine {
+                number,
+                short_hash: format!("{:02X}", short_line_hash(current.as_bytes())),
+                text: current.to_owned(),
+            })
+        })
+        .collect::<Result<Vec<_>, WorkspaceError>>()?;
+    lines.sort_unstable_by_key(|line| line.number);
+    let generation = workspace.file_generation(&path)?;
+    let receipt = workspace.observations()?.record(
+        &path,
+        &text,
+        generation,
+        &lines,
+        complete_presentation,
+        (
+            policy.policy.max_observation_entries,
+            policy.policy.max_observation_store_bytes,
+        ),
+    )?;
+    Ok((receipt, lines))
 }
 
 fn validate_spans(
     path: &str,
-    text: &crate::workspace::content::NormalizedText,
+    text: &NormalizedText,
     claimed: &HashMap<usize, &str>,
     spans: &[(usize, usize, usize, usize)],
 ) -> Result<(), WorkspaceError> {
@@ -111,17 +112,13 @@ fn validate_spans(
     Ok(())
 }
 
-fn normalize_terminal_span_end(
-    text: &crate::workspace::content::NormalizedText,
-    end_line: usize,
-    end_byte: usize,
-) -> usize {
+fn normalize_terminal_span_end(text: &NormalizedText, end_line: usize, end_byte: usize) -> usize {
     let Some(bounds) = text.serialized_line_bounds(end_line) else {
         return end_byte;
     };
     let ending_bytes = match text.serialization.line_ending {
-        crate::workspace::content::LineEnding::CrLf => 2,
-        crate::workspace::content::LineEnding::Lf | crate::workspace::content::LineEnding::Cr => 1,
+        LineEnding::CrLf => 2,
+        LineEnding::Lf | LineEnding::Cr => 1,
     };
 
     if bounds.end < end_byte && end_byte <= bounds.end.saturating_add(ending_bytes) {

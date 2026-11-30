@@ -1,5 +1,7 @@
 use std::ops::Range;
 
+use ovid_native_core::{WorkControl, WorkspaceEntry};
+
 use crate::search::{
     grep_matcher::{CompiledMatcher, CompiledPattern, collect_matches},
     types::{
@@ -7,7 +9,7 @@ use crate::search::{
         NativeGrepPosition, NativeGrepRange,
     },
 };
-use crate::workspace::{ReadExtent, WorkControl, WorkspaceEntry, WorkspaceError, read_content};
+use crate::workspace::{ReadExtent, WorkspaceError, read_content};
 
 pub(crate) enum FileSearch {
     Binary,

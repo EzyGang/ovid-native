@@ -1,3 +1,9 @@
+//! Process scopes for Ovid native extensions.
+//!
+//! A [`ProcessScope`] owns every process that one command starts and stops them together. The
+//! crate also starts processes on pseudoterminals and stops the recorded processes of a scope
+//! whose host process is gone.
+
 use std::io;
 use std::process::Command;
 use std::sync::{Mutex, MutexGuard};

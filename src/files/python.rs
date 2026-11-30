@@ -5,12 +5,12 @@ use std::sync::Arc;
 
 use pyo3::prelude::*;
 
-use crate::files::FilesState;
+use crate::files::{FilesState, MutationContext};
 use crate::python_boundary::register_exports;
 use crate::workspace::python::NativeWorkspaceCancellation;
 use crate::workspace::python::errors::to_python_error;
 use crate::workspace::python::results::NativeEditResult;
-use crate::workspace::{EditResult, MutationContext, WorkspaceError};
+use crate::workspace::{EditResult, WorkspaceError};
 
 #[pyclass(frozen, skip_from_py_object)]
 #[derive(Clone, Debug)]

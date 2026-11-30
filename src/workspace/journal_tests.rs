@@ -3,11 +3,12 @@ use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
+use ovid_native_core::Workspace;
 use tempfile::TempDir;
 
-use crate::files::FilesState;
+use crate::files::{FilesState, MutationContext};
 use crate::workspace::hashline_types::{HashlineOperation, HashlineSection};
-use crate::workspace::{MutationContext, Workspace};
+use crate::workspace::read_file;
 
 mod rollback;
 
@@ -59,7 +60,7 @@ fn context(workspace: &Workspace, mode: &str) -> MutationContext {
 }
 
 fn section(workspace: &Workspace, path: &str, kind: &str, argument: &str) -> HashlineSection {
-    let read = workspace.read_file(path, &[]).expect("observation");
+    let read = read_file(workspace, path, &[]).expect("observation");
     let hash = read.lines[0].short_hash.clone();
     let ranged = kind == "put_range";
     HashlineSection {
@@ -111,7 +112,7 @@ fn entries(directory: &Path) -> Vec<String> {
 }
 
 fn recover(root: &TempDir, state: &TempDir) -> Vec<(Vec<String>, Vec<String>)> {
-    let reports = open(root, state).recover().expect("recovery");
+    let reports = crate::workspace::recover(&open(root, state)).expect("recovery");
     assert!(entries(&state.path().join("mutations")).is_empty());
     assert!(entries(&state.path().join("blobs")).is_empty());
     assert!(
@@ -162,6 +163,10 @@ fn workspace_without_a_state_dir_does_not_journal() {
     );
 
     assert_eq!(read(&root, "a.txt"), "changed\n");
-    assert!(workspace.recover().expect("recovery").is_empty());
+    assert!(
+        crate::workspace::recover(&workspace)
+            .expect("recovery")
+            .is_empty()
+    );
     assert!(entries(state.path()).is_empty());
 }

@@ -2,9 +2,9 @@
 
 ## Project
 
-`ovid-native` is the native implementation package for Ovid applications. One PyO3 extension contains every supported Rust operation. Typed Python models, tools, toolsets, and capabilities connect those operations to `ovid-core`.
+`ovid-native` is the native implementation package for Ovid applications. One PyO3 extension contains every first-party Rust operation. Third parties build their own extensions on the published crates. Typed Python models, tools, toolsets, and capabilities connect those operations to `ovid-core`.
 
-Keep this as one distribution. Do not split search, files, AST, process, terminal, desktop, media, or future native operations into separate Python packages. Every wheel must expose the same supported native surface.
+Keep this as one distribution. The single distribution covers first-party operations. Do not split search, files, AST, process, terminal, desktop, media, or future native operations into separate Python packages. Every wheel must expose the same supported native surface. Third parties ship their own wheels on top of the published crates.
 
 `ovid-native` is optional. `ovid-core` never depends on it. Installing this package must not add tools to an agent. Applications choose each capability explicitly.
 
@@ -38,9 +38,12 @@ Keep the PyO3 boundary small. Pass validated scalars or purpose-built native val
 
 ## Folder structure
 
-Mirror each domain across Rust, Python, tests, and documentation:
+Mirror each domain across Rust, Python, tests, and documentation. The Cargo workspace root is the `ovid-native` extension. The published library crates in `crates/` do not use PyO3:
 
 ```text
+crates/
+├── ovid-native-core/                 Published workspace handle, path containment, scan, and observation ledger
+└── ovid-native-process/              Published process scopes, pseudoterminals, and orphan cleanup
 src/
 ├── <domain>/                         Rust algorithms and PyO3 exports
 └── lib.rs                            Private extension module

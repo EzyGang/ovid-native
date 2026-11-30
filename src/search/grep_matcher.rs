@@ -2,9 +2,10 @@ use std::{io, ops::Range};
 
 use grep_matcher::Matcher;
 use grep_searcher::{BinaryDetection, Searcher, SearcherBuilder, Sink, SinkMatch};
+use ovid_native_core::{WorkControl, WorkStopped};
 
 use crate::search::{SearchError, types::GrepRequest};
-use crate::workspace::{WorkControl, WorkStopped, WorkspaceError};
+use crate::workspace::WorkspaceError;
 
 pub(crate) enum CompiledMatcher {
     Rust(grep_regex::RegexMatcher),

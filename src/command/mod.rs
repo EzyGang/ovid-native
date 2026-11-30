@@ -21,14 +21,14 @@ use brush_core::{
     extensions::{DefaultErrorFormatter, ShellExtensionsImpl},
     openfiles::{self, OpenFile, OpenFiles},
 };
-use ovid_command_process::ProcessScope;
+use ovid_native_core::Workspace;
+use ovid_native_process::ProcessScope;
 use tokio::runtime::Runtime;
 use tokio::time;
 
 use crate::command::launcher::ScopedLauncher;
 use crate::command::output::{CapturedOutput, capture};
 use crate::command::records::ScopeKind;
-use crate::workspace::Workspace;
 
 pub(crate) use python::register;
 pub(crate) use types::{

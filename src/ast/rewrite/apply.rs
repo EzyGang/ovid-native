@@ -1,9 +1,11 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use ovid_native_core::Cancellation;
+
 use crate::ast::AstError;
 use crate::ast::types::{ApplyResult, FileChange, RewriteComputation};
-use crate::workspace::{Cancellation, WorkspaceError, preflight_write, replace_file};
+use crate::workspace::{WorkspaceError, preflight_write, replace_file};
 
 pub fn apply(
     root: &Path,

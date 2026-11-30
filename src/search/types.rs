@@ -1,6 +1,5 @@
+use ovid_native_core::Cancellation;
 use pyo3::prelude::*;
-
-use crate::workspace::Cancellation;
 
 pub(crate) type NativeGlobMatch = (String, String, Option<u64>, Option<f64>);
 pub(crate) type NativeGlobResult = (Vec<NativeGlobMatch>, String, usize, usize, bool);

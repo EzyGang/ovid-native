@@ -1,6 +1,8 @@
 use std::fs;
 
-use crate::workspace::{Workspace, WorkspaceError, line_hash::short_line_hash};
+use ovid_native_core::Workspace;
+
+use crate::workspace::{WorkspaceError, line_hash::short_line_hash, observe_source_lines};
 
 #[test]
 fn short_line_hash_matches_xxh32_reference_low_bytes() {
@@ -16,28 +18,38 @@ fn source_evidence_validates_utf8_spans_and_complete_line_claims() {
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
     let claims = [(1, "one".to_owned()), (2, "βeta".to_owned())];
 
-    workspace
-        .observe_source_lines("source.txt", &claims, &[(1, 0, 2, 9)], true)
+    observe_source_lines(&workspace, "source.txt", &claims, &[(1, 0, 2, 9)], true)
         .expect("valid source span");
-    workspace
-        .observe_source_lines("source.txt", &claims[1..], &[(2, 4, 2, 10)], false)
-        .expect("terminal newline span");
+    observe_source_lines(
+        &workspace,
+        "source.txt",
+        &claims[1..],
+        &[(2, 4, 2, 10)],
+        false,
+    )
+    .expect("terminal newline span");
     fs::write(root.path().join("crlf.txt"), b"one\r\nbeta\r\n").expect("CRLF source");
-    workspace
-        .observe_source_lines(
-            "crlf.txt",
-            &[(2, "beta".to_owned())],
-            &[(2, 5, 2, 11)],
-            false,
-        )
-        .expect("terminal CRLF span");
-    let invalid_utf8 = workspace.observe_source_lines("source.txt", &claims, &[(2, 4, 2, 5)], true);
+    observe_source_lines(
+        &workspace,
+        "crlf.txt",
+        &[(2, "beta".to_owned())],
+        &[(2, 5, 2, 11)],
+        false,
+    )
+    .expect("terminal CRLF span");
+    let invalid_utf8 =
+        observe_source_lines(&workspace, "source.txt", &claims, &[(2, 4, 2, 5)], true);
     assert!(matches!(
         invalid_utf8,
         Err(WorkspaceError::ObservationNotFound(_))
     ));
-    let missing_claim =
-        workspace.observe_source_lines("source.txt", &claims[..1], &[(1, 0, 2, 9)], false);
+    let missing_claim = observe_source_lines(
+        &workspace,
+        "source.txt",
+        &claims[..1],
+        &[(1, 0, 2, 9)],
+        false,
+    );
     assert!(matches!(
         missing_claim,
         Err(WorkspaceError::ObservationNotFound(_))

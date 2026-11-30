@@ -1,15 +1,28 @@
+mod retention;
+
 use std::collections::{HashMap, HashSet};
 
-use crate::workspace::WorkspaceError;
-use crate::workspace::content::NormalizedText;
-use crate::workspace::observation_types::{
+use crate::observation_types::{
     Authorization, ObservationReceipt, RenderedLine, ranges_from_lines,
 };
-use crate::workspace::write::sha256;
+use crate::{NormalizedText, WorkspaceError, sha256};
 
-mod rehydration;
+use self::retention::retained_size;
 
-pub(crate) use rehydration::RehydrationStatus;
+/// The bounded record of the file contents and lines that readers saw.
+///
+/// The ledger keys each entry by path and content digest. The four-character tag of a digest
+/// identifies the entry for a later edit. When two contents of one path share a tag, that tag
+/// stays ambiguous for the life of the ledger. The ledger evicts the least recently used entries
+/// to stay within its retention limits.
+#[derive(Debug, Default)]
+pub struct ObservationLedger {
+    entries: HashMap<(String, String), ObservationEntry>,
+    tags: HashMap<(String, String), TagState>,
+    collision_tombstones: HashSet<(String, String)>,
+    retained_bytes: usize,
+    clock: u64,
+}
 
 #[derive(Debug)]
 struct ObservationEntry {
@@ -25,17 +38,13 @@ enum TagState {
     Collision,
 }
 
-#[derive(Debug, Default)]
-pub(crate) struct ObservationLedger {
-    entries: HashMap<(String, String), ObservationEntry>,
-    tags: HashMap<(String, String), TagState>,
-    collision_tombstones: HashSet<(String, String)>,
-    retained_bytes: usize,
-    clock: u64,
-}
-
 impl ObservationLedger {
-    pub(crate) fn record(
+    /// Records that a reader saw the `rendered` lines of `text` at `path`, and returns the receipt.
+    ///
+    /// The lines merge into an existing entry for the same content. `retention` is the maximum
+    /// number of entries and the maximum number of retained bytes. Returns
+    /// [`WorkspaceError::ObservationNotFound`] when the new entry alone exceeds the limits.
+    pub fn record(
         &mut self,
         path: &str,
         text: &NormalizedText,
@@ -98,7 +107,12 @@ impl ObservationLedger {
             })
     }
 
-    pub(crate) fn resolve(
+    /// Authorizes the content with digest `current_digest` through the observation `tag`.
+    ///
+    /// Returns [`WorkspaceError::ObservationCollision`] for an ambiguous tag,
+    /// [`WorkspaceError::Stale`] when the tag names other content, and
+    /// [`WorkspaceError::ObservationNotFound`] when the ledger does not hold the tag.
+    pub fn resolve(
         &mut self,
         path: &str,
         tag: &str,
@@ -127,11 +141,12 @@ impl ObservationLedger {
 
         self.authorization(path, current_digest)
     }
-    pub(crate) fn resolve_tag(
-        &mut self,
-        path: &str,
-        tag: &str,
-    ) -> Result<Authorization, WorkspaceError> {
+
+    /// Authorizes the content that the observation `tag` names, without a check of the file.
+    ///
+    /// Returns [`WorkspaceError::ObservationCollision`] for an ambiguous tag and
+    /// [`WorkspaceError::ObservationNotFound`] for a tag that the ledger does not hold.
+    pub fn resolve_tag(&mut self, path: &str, tag: &str) -> Result<Authorization, WorkspaceError> {
         let normalized_tag = tag.to_ascii_uppercase();
         let tag_key = (path.to_owned(), normalized_tag.clone());
         let digest = match self.tags.get(&tag_key) {
@@ -155,7 +170,11 @@ impl ObservationLedger {
         })
     }
 
-    pub(crate) fn current(
+    /// Authorizes the current content of `path` with digest `current_digest`.
+    ///
+    /// Returns [`WorkspaceError::ObservedLineChanged`] when the ledger holds only other contents
+    /// of the path, and [`WorkspaceError::ObservationNotFound`] when it holds none.
+    pub fn current(
         &mut self,
         path: &str,
         current_digest: &str,
@@ -213,24 +232,8 @@ impl ObservationLedger {
             }
         }
     }
-
-    fn evict(&mut self, max_entries: usize, max_bytes: usize, protected: &(String, String)) {
-        while self.entries.len() > max_entries || self.retained_bytes > max_bytes {
-            let candidate = self
-                .entries
-                .iter()
-                .filter(|(key, _)| *key != protected)
-                .min_by_key(|(_, entry)| entry.last_used)
-                .map(|(key, _)| key.clone());
-            let Some(key) = candidate else {
-                break;
-            };
-            if let Some(entry) = self.entries.remove(&key) {
-                self.retained_bytes = self.retained_bytes.saturating_sub(entry.retained_bytes);
-            }
-        }
-    }
 }
+
 fn merge_rendered(entry: &mut ObservationEntry, text: &NormalizedText, rendered: &[RenderedLine]) {
     for line in rendered {
         if let Some(source) = text.line(line.number) {
@@ -239,10 +242,4 @@ fn merge_rendered(entry: &mut ObservationEntry, text: &NormalizedText, rendered:
                 .insert(line.number, sha256(source.as_bytes()));
         }
     }
-}
-
-fn retained_size(path: &str, line_count: usize) -> usize {
-    let tag_bytes = 4;
-    let digest_bytes = 64;
-    path.len() + tag_bytes + digest_bytes + line_count * (size_of::<usize>() + digest_bytes)
 }

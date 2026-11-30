@@ -1,10 +1,10 @@
 use std::time::{Duration, Instant};
 
-use ovid_command_process::TerminalSize;
+use ovid_native_core::Workspace;
+use ovid_native_process::TerminalSize;
 
 use crate::command::CommandError;
 use crate::command::types::validate_input;
-use crate::workspace::Workspace;
 
 /// The first output bytes that every job keeps.
 pub(super) const JOB_HEAD_BYTES: usize = 65_536;

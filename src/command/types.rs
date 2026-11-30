@@ -1,8 +1,7 @@
 use std::time::Duration;
 
 use brush_core::{ExecutionExitCode, ExecutionResult};
-
-use crate::workspace::{Cancellation, WorkspaceError};
+use ovid_native_core::{Cancellation, WorkspaceError};
 
 #[derive(Clone, Debug)]
 pub(crate) struct CommandRequest {

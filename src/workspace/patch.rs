@@ -1,5 +1,9 @@
-use crate::workspace::path::normalize_relative;
-use crate::workspace::{EditResult, MutationContext, Workspace, WorkspaceError};
+use ovid_native_core::{Workspace, normalize_relative};
+
+use crate::files::MutationContext;
+use crate::workspace::patch_commit::commit_patch;
+use crate::workspace::patch_plan::preflight_patch;
+use crate::workspace::{EditResult, WorkspaceError};
 
 const MAX_PATCH_OPERATIONS: usize = 256;
 const MAX_PATCH_BYTES: usize = 4 * 1024 * 1024;
@@ -33,45 +37,43 @@ impl PatchOperation {
     }
 }
 
-impl Workspace {
-    pub(crate) fn apply_patch_operations(
-        &self,
-        operations: &[PatchOperation],
-        context: &MutationContext,
-        expected_mode: &str,
-    ) -> Result<EditResult, WorkspaceError> {
-        if operations.is_empty() {
-            return Err(WorkspaceError::Patch(
-                "workspace patch must contain at least one operation".to_owned(),
-            ));
-        }
-        if operations.len() > MAX_PATCH_OPERATIONS {
-            return Err(WorkspaceError::Limit(format!(
-                "workspace patch exceeds operation limit: {} > {MAX_PATCH_OPERATIONS}",
-                operations.len()
-            )));
-        }
-        let patch_bytes = operations.iter().try_fold(0_usize, |size, operation| {
-            size.checked_add(operation.path.len())
-                .and_then(|size| {
-                    size.checked_add(operation.destination.as_ref().map_or(0, String::len))
-                })
-                .and_then(|size| size.checked_add(operation.body.as_ref().map_or(0, String::len)))
-        });
-        if patch_bytes.is_none_or(|size| size > MAX_PATCH_BYTES) {
-            return Err(WorkspaceError::Limit(format!(
-                "workspace patch exceeds byte limit: {MAX_PATCH_BYTES}"
-            )));
-        }
-        let operations = operations
-            .iter()
-            .map(PatchOperation::normalized)
-            .collect::<Result<Vec<_>, _>>()?;
-        let _coordinator = self.write_guard()?;
-        self.validate_mutation(context, expected_mode)?;
-        let prepared = self.preflight_patch(&operations, context)?;
-        self.commit_patch(prepared, context)
+pub(crate) fn apply_patch_operations(
+    workspace: &Workspace,
+    operations: &[PatchOperation],
+    context: &MutationContext,
+    expected_mode: &str,
+) -> Result<EditResult, WorkspaceError> {
+    if operations.is_empty() {
+        return Err(WorkspaceError::Patch(
+            "workspace patch must contain at least one operation".to_owned(),
+        ));
     }
+    if operations.len() > MAX_PATCH_OPERATIONS {
+        return Err(WorkspaceError::Limit(format!(
+            "workspace patch exceeds operation limit: {} > {MAX_PATCH_OPERATIONS}",
+            operations.len()
+        )));
+    }
+    let patch_bytes = operations.iter().try_fold(0_usize, |size, operation| {
+        size.checked_add(operation.path.len())
+            .and_then(|size| {
+                size.checked_add(operation.destination.as_ref().map_or(0, String::len))
+            })
+            .and_then(|size| size.checked_add(operation.body.as_ref().map_or(0, String::len)))
+    });
+    if patch_bytes.is_none_or(|size| size > MAX_PATCH_BYTES) {
+        return Err(WorkspaceError::Limit(format!(
+            "workspace patch exceeds byte limit: {MAX_PATCH_BYTES}"
+        )));
+    }
+    let operations = operations
+        .iter()
+        .map(PatchOperation::normalized)
+        .collect::<Result<Vec<_>, _>>()?;
+    let _coordinator = workspace.write_guard()?;
+    context.validate_mode(expected_mode)?;
+    let prepared = preflight_patch(workspace, &operations, context)?;
+    commit_patch(workspace, prepared, context)
 }
 
 pub(crate) fn parse_apply_patch(input: &str) -> Result<Vec<PatchOperation>, WorkspaceError> {

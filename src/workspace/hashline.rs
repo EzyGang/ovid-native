@@ -1,148 +1,150 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use crate::workspace::content::NormalizedText;
+use ovid_native_core::{NormalizedText, ObservationReceipt, Workspace, resolve_new_file, sha256};
+
+use crate::files::MutationContext;
 use crate::workspace::hashline_plan::build_plan;
 use crate::workspace::hashline_stage::stage_hashline_file;
 use crate::workspace::hashline_types::{HashlineFilePlan, HashlineRegister, HashlineSection};
-use crate::workspace::journal::{JournalEntry, MutationJournal, finish_mutation, mark_landed};
-use crate::workspace::path::resolve_new_file;
-use crate::workspace::workflows::edit_result;
+use crate::workspace::journal::{
+    JournalEntry, MutationJournal, begin_mutation, finish_mutation, mark_landed,
+};
+use crate::workspace::workflows::{edit_result, record_post_edit};
 use crate::workspace::{
-    EditResult, FileChange, MutationContext, PostEditSource, Workspace, WorkspaceError,
-    atomic_replace_path, ensure_current_file, sha256,
+    EditResult, FileChange, PostEditSource, WorkspaceError, atomic_replace_path,
+    ensure_current_file,
 };
 
-impl Workspace {
-    pub(crate) fn apply_hashline(
-        &self,
-        sections: &[HashlineSection],
-        context: &MutationContext,
-        registers: &mut HashMap<String, HashlineRegister>,
-    ) -> Result<EditResult, WorkspaceError> {
-        self.validate_mutation(context, "hashline")?;
-        let _coordinator = self.write_guard()?;
+pub(crate) fn apply_hashline(
+    workspace: &Workspace,
+    sections: &[HashlineSection],
+    context: &MutationContext,
+    registers: &mut HashMap<String, HashlineRegister>,
+) -> Result<EditResult, WorkspaceError> {
+    context.validate_mode("hashline")?;
+    let _coordinator = workspace.write_guard()?;
+    context.ensure_active()?;
+    let mut plan = build_plan(workspace, sections, context, registers)?;
+    let journal = begin_mutation(workspace, plan.files.iter().map(journal_entry))?;
+    let committed = commit_hashline_files(workspace, &mut plan.files, context, journal.as_ref());
+    let (changes, posts) = finish_mutation(journal, committed)?;
+    *registers = plan.named_registers;
+
+    Ok(edit_result(context, changes, posts, None, None))
+}
+
+fn commit_hashline_files(
+    workspace: &Workspace,
+    files: &mut [HashlineFilePlan],
+    context: &MutationContext,
+    journal: Option<&MutationJournal>,
+) -> Result<(Vec<FileChange>, Vec<PostEditSource>), WorkspaceError> {
+    let pending = files
+        .iter()
+        .map(|file| file.path.clone())
+        .collect::<Vec<_>>();
+    let mut changes = Vec::new();
+    let mut posts = Vec::new();
+
+    for (index, file) in files.iter_mut().enumerate() {
         context.ensure_active()?;
-        let mut plan = build_plan(self, sections, context, registers)?;
-        let journal = self.begin_mutation(plan.files.iter().map(journal_entry))?;
-        let committed = self.commit_hashline_files(&mut plan.files, context, journal.as_ref());
-        let (changes, posts) = finish_mutation(journal, committed)?;
-        *registers = plan.named_registers;
-
-        Ok(edit_result(context, changes, posts, None, None))
-    }
-
-    fn commit_hashline_files(
-        &self,
-        files: &mut [HashlineFilePlan],
-        context: &MutationContext,
-        journal: Option<&MutationJournal>,
-    ) -> Result<(Vec<FileChange>, Vec<PostEditSource>), WorkspaceError> {
-        let pending = files
-            .iter()
-            .map(|file| file.path.clone())
-            .collect::<Vec<_>>();
-        let mut changes = Vec::new();
-        let mut posts = Vec::new();
-
-        for (index, file) in files.iter_mut().enumerate() {
-            context.ensure_active()?;
-            let staging = journal.map(|journal| journal.staging_name(index));
-            match self.commit_hashline_file(file, context, staging.as_deref()) {
-                Ok((change, post)) => {
-                    changes.push(change);
-                    posts.extend(post);
-                }
-                Err(error) if changes.is_empty() => return Err(error),
-                Err(_) => {
-                    return Err(WorkspaceError::PartialCommit {
-                        landed: pending[..index].to_vec(),
-                        pending: pending[index..].to_vec(),
-                        changes,
-                    });
-                }
+        let staging = journal.map(|journal| journal.staging_name(index));
+        match commit_hashline_file(workspace, file, context, staging.as_deref()) {
+            Ok((change, post)) => {
+                changes.push(change);
+                posts.extend(post);
             }
-            mark_landed(journal, index);
+            Err(error) if changes.is_empty() => return Err(error),
+            Err(_) => {
+                return Err(WorkspaceError::PartialCommit {
+                    landed: pending[..index].to_vec(),
+                    pending: pending[index..].to_vec(),
+                    changes,
+                });
+            }
         }
-
-        Ok((changes, posts))
+        mark_landed(journal, index);
     }
 
-    fn commit_hashline_file(
-        &self,
-        file: &mut HashlineFilePlan,
-        context: &MutationContext,
-        staging: Option<&str>,
-    ) -> Result<(FileChange, Option<PostEditSource>), WorkspaceError> {
-        let before = sha256(file.current.source.as_bytes());
-        let identity = file.identity.take().ok_or_else(|| {
-            WorkspaceError::Stale(format!(
-                "Hashline source identity is unavailable: {}",
-                file.path
-            ))
-        })?;
-        ensure_current_file(&file.target, &file.path, &before, &identity)?;
-        if file.remove {
+    Ok((changes, posts))
+}
+
+fn commit_hashline_file(
+    workspace: &Workspace,
+    file: &mut HashlineFilePlan,
+    context: &MutationContext,
+    staging: Option<&str>,
+) -> Result<(FileChange, Option<PostEditSource>), WorkspaceError> {
+    let before = sha256(file.current.source.as_bytes());
+    let identity = file.identity.take().ok_or_else(|| {
+        WorkspaceError::Stale(format!(
+            "Hashline source identity is unavailable: {}",
+            file.path
+        ))
+    })?;
+    ensure_current_file(&file.target, &file.path, &before, &identity)?;
+    if file.remove {
+        let staged = stage_hashline_file(file, &before, &identity, staging)?;
+        drop(identity);
+        staged.remove()?;
+        let (generation, revision) = workspace.mark_file_changed(&file.path)?;
+        return Ok((
+            file_change(file, "delete", None, &before, None, generation, revision),
+            None,
+        ));
+    }
+
+    let changed = file.final_source != file.current.source;
+    let final_path = match file.destination.as_deref() {
+        Some(destination) => {
+            let destination_path = resolve_new_file(workspace.root(), destination, false)?;
             let staged = stage_hashline_file(file, &before, &identity, staging)?;
             drop(identity);
-            staged.remove()?;
-            let (generation, revision) = self.mark_file_changed(&file.path)?;
-            return Ok((
-                file_change(file, "delete", None, &before, None, generation, revision),
-                None,
-            ));
+            staged.move_to(
+                &destination_path,
+                destination,
+                changed.then(|| file.current.serialize_with_current(&file.final_source)),
+            )?;
+            destination
         }
-
-        let changed = file.final_source != file.current.source;
-        let final_path = match file.destination.as_deref() {
-            Some(destination) => {
-                let destination_path = resolve_new_file(self.root(), destination, false)?;
-                let staged = stage_hashline_file(file, &before, &identity, staging)?;
-                drop(identity);
-                staged.move_to(
-                    &destination_path,
-                    destination,
-                    changed.then(|| file.current.serialize_with_current(&file.final_source)),
-                )?;
-                destination
+        None => {
+            drop(identity);
+            if changed {
+                let bytes = file.current.serialize_with_current(&file.final_source);
+                atomic_replace_path(&file.target, &file.path, &before, &bytes)?;
             }
-            None => {
-                drop(identity);
-                if changed {
-                    let bytes = file.current.serialize_with_current(&file.final_source);
-                    atomic_replace_path(&file.target, &file.path, &before, &bytes)?;
-                }
-                &file.path
-            }
-        };
-        let (generation, revision) = self.mark_file_changed(final_path)?;
-        let final_text =
-            NormalizedText::decode(file.current.serialize_with_current(&file.final_source))?;
-        let after = sha256(final_text.source.as_bytes());
-        let post = self.record_post_edit(
-            final_path,
-            &final_text,
-            generation,
-            file.changed_range,
-            &context.policy,
-        )?;
-        let observation = post.as_ref().map(|source| source.observation.clone());
-        let operation = if file.destination.is_some() {
-            "move"
-        } else {
-            "update"
-        };
-        let change = file_change(
-            file,
-            operation,
-            observation,
-            &before,
-            Some(after),
-            generation,
-            revision,
-        );
-        Ok((change, post))
-    }
+            &file.path
+        }
+    };
+    let (generation, revision) = workspace.mark_file_changed(final_path)?;
+    let final_text =
+        NormalizedText::decode(file.current.serialize_with_current(&file.final_source))?;
+    let after = sha256(final_text.source.as_bytes());
+    let post = record_post_edit(
+        workspace,
+        final_path,
+        &final_text,
+        generation,
+        file.changed_range,
+        &context.policy,
+    )?;
+    let observation = post.as_ref().map(|source| source.observation.clone());
+    let operation = if file.destination.is_some() {
+        "move"
+    } else {
+        "update"
+    };
+    let change = file_change(
+        file,
+        operation,
+        observation,
+        &before,
+        Some(after),
+        generation,
+        revision,
+    );
+    Ok((change, post))
 }
 
 fn journal_entry(file: &HashlineFilePlan) -> (JournalEntry, Option<&Path>) {
@@ -169,7 +171,7 @@ fn journal_entry(file: &HashlineFilePlan) -> (JournalEntry, Option<&Path>) {
 fn file_change(
     file: &HashlineFilePlan,
     operation: &str,
-    observation: Option<crate::workspace::ObservationReceipt>,
+    observation: Option<ObservationReceipt>,
     before: &str,
     after: Option<String>,
     file_generation: u64,

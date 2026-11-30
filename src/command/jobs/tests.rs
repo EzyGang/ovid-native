@@ -1,7 +1,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use ovid_command_process::TerminalSize;
+use ovid_native_core::Workspace;
+use ovid_native_process::TerminalSize;
 use tempfile::TempDir;
 
 use crate::command::jobs::ring::{BufferBudget, OutputRing, RingRead, strip_ansi};
@@ -10,7 +11,6 @@ use crate::command::jobs::{
     CommandJobLimits, CommandJobRegistry, CommandJobRequest, CommandJobSignal, CommandJobStatus,
 };
 use crate::command::{CommandCancellation, CommandError};
-use crate::workspace::Workspace;
 
 #[test]
 fn job_end_marks_the_workspace_changed() {

@@ -2,8 +2,9 @@ use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
-use crate::workspace::control::{WorkControl, WorkStopped};
-use crate::workspace::{LineRange, WorkspaceError};
+use ovid_native_core::{LineRange, WorkControl, WorkStopped};
+
+use crate::workspace::WorkspaceError;
 
 #[derive(Debug)]
 pub(crate) struct SelectedTextRead {

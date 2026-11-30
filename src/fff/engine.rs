@@ -3,11 +3,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use fff_search::{FFFMode, FilePicker, FilePickerOptions, SharedFilePicker, SharedFrecency};
+use ovid_native_core::Workspace;
 use pyo3::prelude::*;
 
 use crate::fff::FffError;
 use crate::fff::types::{FffConfig, FffLimits, NativeFffIndexStatus};
-use crate::workspace::Workspace;
 
 #[derive(Debug)]
 pub(crate) struct FffEngineState {

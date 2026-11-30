@@ -1,11 +1,12 @@
 use std::path::PathBuf;
 
+use ovid_native_core::{PolicyGeneration, Workspace, WorkspacePolicy};
 use pyo3::prelude::*;
 
 use crate::python_boundary::register_exports;
 use crate::workspace::python::NativeWorkspace;
 use crate::workspace::python::errors::to_python_error;
-use crate::workspace::{PolicyGeneration, Workspace, WorkspacePolicy};
+use crate::workspace::recover;
 
 type NativePolicy = (u64, u64, usize, usize, u64);
 type NativeRecoveryReport = (String, Vec<String>, Vec<String>);
@@ -15,7 +16,7 @@ type NativeRecoveryReport = (String, Vec<String>, Vec<String>);
 fn workspace_create(root: String, state_dir: Option<PathBuf>) -> PyResult<NativeWorkspace> {
     Workspace::new(&root, state_dir)
         .map(NativeWorkspace::new)
-        .map_err(to_python_error)
+        .map_err(|error| to_python_error(error.into()))
 }
 
 #[pyfunction]
@@ -24,7 +25,7 @@ fn workspace_recover(
     workspace: PyRef<'_, NativeWorkspace>,
 ) -> PyResult<Vec<NativeRecoveryReport>> {
     let inner = workspace.inner.clone();
-    py.detach(move || inner.recover())
+    py.detach(move || recover(&inner))
         .map(|reports| {
             reports
                 .into_iter()
@@ -55,7 +56,7 @@ fn workspace_policy(workspace: PyRef<'_, NativeWorkspace>) -> PyResult<NativePol
         .inner
         .policy()
         .map(policy_to_native)
-        .map_err(to_python_error)
+        .map_err(|error| to_python_error(error.into()))
 }
 
 #[pyfunction]
@@ -78,7 +79,7 @@ fn workspace_set_policy(
             max_observation_store_bytes,
         })
         .map(policy_to_native)
-        .map_err(to_python_error)
+        .map_err(|error| to_python_error(error.into()))
 }
 
 fn policy_to_native(generation: PolicyGeneration<WorkspacePolicy>) -> NativePolicy {

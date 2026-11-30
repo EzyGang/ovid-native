@@ -5,7 +5,10 @@ use crate::python_boundary::register_exports;
 use crate::workspace::hashline_types::{HashlineOperation, HashlineSection};
 use crate::workspace::python::NativeWorkspaceCancellation;
 use crate::workspace::python::results::NativeEditResult;
-use crate::workspace::{parse_apply_patch, parse_structured_patch};
+use crate::workspace::{
+    apply_patch_operations, create_text_file, delete_text_file, move_text_file, parse_apply_patch,
+    parse_structured_patch, replace_text, replace_text_file,
+};
 
 type NativeHashlineOperation = (
     String,
@@ -29,9 +32,7 @@ fn files_create_file(
     cancellation: PyRef<'_, NativeWorkspaceCancellation>,
 ) -> PyResult<NativeEditResult> {
     files.write(py, &cancellation, move |files, context| {
-        files
-            .workspace()
-            .create_text_file(&path, &content, create_parents, &context)
+        create_text_file(files.workspace(), &path, &content, create_parents, &context)
     })
 }
 
@@ -45,9 +46,13 @@ fn files_replace_file(
     cancellation: PyRef<'_, NativeWorkspaceCancellation>,
 ) -> PyResult<NativeEditResult> {
     files.write(py, &cancellation, move |files, context| {
-        files
-            .workspace()
-            .replace_text_file(&path, &content, &expected_observation, &context)
+        replace_text_file(
+            files.workspace(),
+            &path,
+            &content,
+            &expected_observation,
+            &context,
+        )
     })
 }
 
@@ -59,7 +64,7 @@ fn files_delete_file(
     cancellation: PyRef<'_, NativeWorkspaceCancellation>,
 ) -> PyResult<NativeEditResult> {
     files.write(py, &cancellation, move |files, context| {
-        files.workspace().delete_text_file(&path, &context)
+        delete_text_file(files.workspace(), &path, &context)
     })
 }
 
@@ -72,9 +77,7 @@ fn files_move_file(
     cancellation: PyRef<'_, NativeWorkspaceCancellation>,
 ) -> PyResult<NativeEditResult> {
     files.write(py, &cancellation, move |files, context| {
-        files
-            .workspace()
-            .move_text_file(&path, &destination, &context)
+        move_text_file(files.workspace(), &path, &destination, &context)
     })
 }
 
@@ -88,7 +91,8 @@ fn files_replace_text(
     cancellation: PyRef<'_, NativeWorkspaceCancellation>,
 ) -> PyResult<NativeEditResult> {
     files.mutate(py, &mutation, &cancellation, move |files, context| {
-        files.workspace().replace_text(
+        replace_text(
+            files.workspace(),
             &path,
             &replacement.0,
             &replacement.1,
@@ -109,9 +113,7 @@ fn files_patch(
 ) -> PyResult<NativeEditResult> {
     files.mutate(py, &mutation, &cancellation, move |files, context| {
         let operations = parse_structured_patch(&path, &edits)?;
-        files
-            .workspace()
-            .apply_patch_operations(&operations, &context, "patch")
+        apply_patch_operations(files.workspace(), &operations, &context, "patch")
     })
 }
 
@@ -125,9 +127,7 @@ fn files_apply_patch(
 ) -> PyResult<NativeEditResult> {
     files.mutate(py, &mutation, &cancellation, move |files, context| {
         let operations = parse_apply_patch(&input)?;
-        files
-            .workspace()
-            .apply_patch_operations(&operations, &context, "apply_patch")
+        apply_patch_operations(files.workspace(), &operations, &context, "apply_patch")
     })
 }
 

@@ -1,3 +1,4 @@
+use ovid_native_core::Workspace;
 use pyo3::prelude::*;
 
 use crate::ast::AstError;
@@ -209,7 +210,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
 
 fn read_operation<T, R>(
     py: Python<'_>,
-    workspace: &crate::workspace::Workspace,
+    workspace: &Workspace,
     request: &T,
     operation: fn(&std::path::Path, T) -> Result<R, AstError>,
 ) -> PyResult<R>

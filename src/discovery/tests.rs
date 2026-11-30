@@ -1,10 +1,11 @@
 use std::fs;
 use std::time::Duration;
 
+use ovid_native_core::{Cancellation, WorkCompletion, WorkControl};
+
 use crate::discovery::{
     DiscoveryError, NamedFileRequest, discover_named_files, find_ancestor_entry, read_text_files,
 };
-use crate::workspace::{Cancellation, WorkCompletion, WorkControl};
 
 fn request(limit: usize) -> NamedFileRequest {
     NamedFileRequest {

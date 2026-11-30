@@ -13,11 +13,9 @@ CnxFm
 # AstChange and FffIndexStatus are unrelated public model contracts.
 E1aLi
 # Replace/delete/move PyO3 exports preserve distinct argument schemas; workspace.write owns the shared lifecycle.
-zzjXX
+WIlKG
 # Domain modules register different public exports through the shared register_exports macro.
-Snj3b
-# File/directory entrypoints select different predicates; resolve_contained_type owns containment behavior.
-m3QGh
+Wamvm
 # FFF and basic search limits describe different engine ceilings and defaults.
 5Ds-p
 # AST preview/apply, FFF find and basic glob declare different tool operations, schemas, and effects; WorkspaceResultTool owns common execution.
@@ -29,8 +27,8 @@ mS3Ot
 # FFF/basic search register different export catalogues through the shared registration macro.
 nPtrc
 # AST search/preview retain separate request/result types over the shared read_operation.
-2POrv
+lFaeX
 # Observation, directory-tree, and edit results preserve distinct fixed PyO3 tuple layouts.
-kwrt4
+ruMoV
 # AST search and basic glob/grep each pass a different native function and mapper to the shared run_native_translated helper.
 oIadu

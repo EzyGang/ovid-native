@@ -6,7 +6,7 @@ use brush_core::{
     processes::{ChildProcess, LaunchRequest, ProcessGroup},
     sys::tokio_process::compose_std_command,
 };
-use ovid_command_process::ProcessScope;
+use ovid_native_process::ProcessScope;
 
 /// Launches every external process of one command inside that command's [`ProcessScope`].
 #[derive(Clone, Default)]

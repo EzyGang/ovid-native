@@ -1,97 +1,99 @@
 use std::{fs, path::Path};
 
-use crate::workspace::{
-    Cancellation, LineRange, NormalizedText, ReadExtent, RenderedLine, WorkControl, Workspace,
-    WorkspaceError, WorkspaceFileRead, WorkspaceTextSerialization, line_hash, path, read_content,
-    read_ranges,
+use ovid_native_core::{
+    Cancellation, LineRange, NormalizedText, RenderedLine, WorkControl, Workspace,
+    normalize_relative, resolve_contained_file,
 };
 
-impl Workspace {
-    pub(crate) fn read_file(
-        &self,
-        path: &str,
-        ranges: &[LineRange],
-    ) -> Result<WorkspaceFileRead, WorkspaceError> {
-        self.ensure_open()?;
-        let path = path::normalize_relative(path)?;
-        let policy = self.policy()?;
-        let target = path::resolve_contained_file(self.root(), &path)?;
-        let metadata = fs::metadata(&target)
-            .map_err(|error| WorkspaceError::Read(format!("cannot inspect {path}: {error}")))?;
-        let control = WorkControl::new(Cancellation::new(), None);
-        let observation_limit = policy.policy.max_observation_file_bytes;
-        let normalized_ranges = normalize_read_ranges(ranges, usize::MAX)?;
-        if metadata.len() > observation_limit {
-            return read_unobserved_file(
-                &path,
-                &target,
-                &normalized_ranges,
-                policy.policy.max_read_bytes,
-                observation_limit,
-                &control,
-            );
-        }
+use crate::workspace::{
+    ReadExtent, WorkspaceError, WorkspaceFileRead, WorkspaceTextSerialization, line_hash,
+    read_content, read_ranges,
+};
 
-        let content = read_content(
-            &target,
-            ReadExtent::Complete {
-                max_bytes: observation_limit,
-            },
-            &control,
-        )?;
-        if !content.complete {
-            return read_unobserved_file(
-                &path,
-                &target,
-                &normalized_ranges,
-                policy.policy.max_read_bytes,
-                observation_limit,
-                &control,
-            );
-        }
-        let total_bytes = content.total_bytes;
-        let text = NormalizedText::decode(content.bytes)?;
-        let total_lines = text.total_lines();
-        let normalized_ranges = normalize_read_ranges(ranges, total_lines)?;
-        let lines = bounded_render(&text, &normalized_ranges, policy.policy.max_read_bytes);
-        let visible_ranges = ranges_from_rendered(&lines);
-        let complete_presentation = total_lines == lines.len()
-            && (total_lines == 0
-                || visible_ranges
-                    == vec![LineRange {
-                        start: 1,
-                        end: total_lines,
-                    }]);
-        let generation = self.file_generation(&path)?;
-        let observation = Some(self.observations()?.record(
+pub(crate) fn read_file(
+    workspace: &Workspace,
+    path: &str,
+    ranges: &[LineRange],
+) -> Result<WorkspaceFileRead, WorkspaceError> {
+    workspace.ensure_open()?;
+    let path = normalize_relative(path)?;
+    let policy = workspace.policy()?;
+    let target = resolve_contained_file(workspace.root(), &path)?;
+    let metadata = fs::metadata(&target)
+        .map_err(|error| WorkspaceError::Read(format!("cannot inspect {path}: {error}")))?;
+    let control = WorkControl::new(Cancellation::new(), None);
+    let observation_limit = policy.policy.max_observation_file_bytes;
+    let normalized_ranges = normalize_read_ranges(ranges, usize::MAX)?;
+    if metadata.len() > observation_limit {
+        return read_unobserved_file(
             &path,
-            &text,
-            generation,
-            &lines,
-            complete_presentation,
-            (
-                policy.policy.max_observation_entries,
-                policy.policy.max_observation_store_bytes,
-            ),
-        )?);
-        let serialization = Some(WorkspaceTextSerialization {
-            bom: text.serialization.bom,
-            line_ending: text.serialization.line_ending,
-            terminal_newline: text.source.ends_with('\n'),
-        });
-
-        Ok(WorkspaceFileRead {
-            path: path.to_owned(),
-            observation,
-            lines,
-            total_lines,
-            complete_presentation,
-            editable: true,
-            total_bytes,
+            &target,
+            &normalized_ranges,
+            policy.policy.max_read_bytes,
             observation_limit,
-            serialization,
-        })
+            &control,
+        );
     }
+
+    let content = read_content(
+        &target,
+        ReadExtent::Complete {
+            max_bytes: observation_limit,
+        },
+        &control,
+    )?;
+    if !content.complete {
+        return read_unobserved_file(
+            &path,
+            &target,
+            &normalized_ranges,
+            policy.policy.max_read_bytes,
+            observation_limit,
+            &control,
+        );
+    }
+    let total_bytes = content.total_bytes;
+    let text = NormalizedText::decode(content.bytes)?;
+    let total_lines = text.total_lines();
+    let normalized_ranges = normalize_read_ranges(ranges, total_lines)?;
+    let lines = bounded_render(&text, &normalized_ranges, policy.policy.max_read_bytes);
+    let visible_ranges = ranges_from_rendered(&lines);
+    let complete_presentation = total_lines == lines.len()
+        && (total_lines == 0
+            || visible_ranges
+                == vec![LineRange {
+                    start: 1,
+                    end: total_lines,
+                }]);
+    let generation = workspace.file_generation(&path)?;
+    let observation = Some(workspace.observations()?.record(
+        &path,
+        &text,
+        generation,
+        &lines,
+        complete_presentation,
+        (
+            policy.policy.max_observation_entries,
+            policy.policy.max_observation_store_bytes,
+        ),
+    )?);
+    let serialization = Some(WorkspaceTextSerialization {
+        bom: text.serialization.bom,
+        line_ending: text.serialization.line_ending,
+        terminal_newline: text.source.ends_with('\n'),
+    });
+
+    Ok(WorkspaceFileRead {
+        path: path.to_owned(),
+        observation,
+        lines,
+        total_lines,
+        complete_presentation,
+        editable: true,
+        total_bytes,
+        observation_limit,
+        serialization,
+    })
 }
 
 fn read_unobserved_file(

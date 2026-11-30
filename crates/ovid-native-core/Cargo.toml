@@ -1,0 +1,25 @@
+[package]
+name = "ovid-native-core"
+description = "Workspace handle, path containment and observation ledger for Ovid native extensions"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = false
+keywords = ["workspace", "filesystem", "agent", "ovid"]
+categories = ["filesystem"]
+
+[dependencies]
+fs2 = "=0.4.3"
+globset = { workspace = true }
+ignore = { workspace = true }
+ovid-native-process = { workspace = true }
+sha2 = "=0.11.0"
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

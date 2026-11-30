@@ -1,95 +1,96 @@
 use std::collections::HashSet;
 use std::ops::Range;
 
-use crate::workspace::content::NormalizedText;
-use crate::workspace::path::normalize_relative;
+use ovid_native_core::{LineRange, NormalizedText, Workspace, normalize_relative, sha256};
+
+use crate::files::{EditPolicy, MutationContext};
 use crate::workspace::text_similarity::similarity;
-use crate::workspace::workflows::{edit_result, load_current};
-use crate::workspace::{
-    EditPolicy, EditResult, LineRange, MutationContext, Workspace, WorkspaceError,
-    atomic_replace_path, sha256,
-};
+use crate::workspace::workflows::{edit_result, load_current, record_edit};
+use crate::workspace::{EditResult, WorkspaceError, atomic_replace_path};
 
-impl Workspace {
-    pub(crate) fn replace_text(
-        &self,
-        path: &str,
-        old_string: &str,
-        new_string: &str,
-        replace_all: bool,
-        context: &MutationContext,
-    ) -> Result<EditResult, WorkspaceError> {
-        if old_string.is_empty() {
-            return Err(WorkspaceError::Patch(
-                "replace old string must be non-empty".to_owned(),
-            ));
-        }
-        let path = normalize_relative(path)?;
-        let _coordinator = self.write_guard()?;
-        self.validate_mutation(context, "replace")?;
-
-        let (target, current) = load_current(self, &path, &context.policy)?;
-        let before = sha256(current.source.as_bytes());
-        let authorization = self.observations()?.current(&path, &before)?;
-        let old = NormalizedText::from_replacement(old_string).source;
-        let new = NormalizedText::from_replacement(new_string).source;
-        let exact = current
-            .source
-            .match_indices(&old)
-            .map(|(start, _)| start..start + old.len())
-            .collect::<Vec<_>>();
-        let (matches, strategy, confidence) = if exact.is_empty() {
-            fuzzy_matches(&current, &old, &context.edit_policy)?
-        } else {
-            (exact, "exact".to_owned(), 1.0)
-        };
-        if !replace_all && matches.len() != 1 {
-            return Err(WorkspaceError::Patch(if matches.is_empty() {
-                format!("replace text was not found: {path}")
-            } else {
-                format!("replace text is ambiguous: {path}")
-            }));
-        }
-        if matches.is_empty() {
-            return Err(WorkspaceError::Patch(format!(
-                "replace text was not found: {path}"
-            )));
-        }
-        let selected = if replace_all {
-            &matches[..]
-        } else {
-            &matches[..1]
-        };
-        let required = selected
-            .iter()
-            .flat_map(|range| source_lines(&current.source, range.clone()))
-            .collect::<HashSet<_>>();
-        authorization.require_lines(&path, &current, &required)?;
-        let source = apply_replacements(&current.source, selected, &new);
-        let replacement = NormalizedText::from_replacement(&source);
-        context.ensure_active()?;
-
-        atomic_replace_path(
-            &target,
-            &path,
-            &before,
-            &current.serialize_with_current(&replacement.source),
-        )?;
-        let after = sha256(replacement.source.as_bytes());
-        let changed_lines =
-            changed_line_range(&current.source, selected, &new, replacement.total_lines());
-        let (change, post) = self
-            .record_edit(&path, &replacement, changed_lines, &context.policy)?
-            .into_change(path, "update", None, Some(before), after);
-
-        Ok(edit_result(
-            context,
-            vec![change],
-            post.into_iter().collect(),
-            Some(strategy),
-            Some(confidence),
-        ))
+pub(crate) fn replace_text(
+    workspace: &Workspace,
+    path: &str,
+    old_string: &str,
+    new_string: &str,
+    replace_all: bool,
+    context: &MutationContext,
+) -> Result<EditResult, WorkspaceError> {
+    if old_string.is_empty() {
+        return Err(WorkspaceError::Patch(
+            "replace old string must be non-empty".to_owned(),
+        ));
     }
+    let path = normalize_relative(path)?;
+    let _coordinator = workspace.write_guard()?;
+    context.validate_mode("replace")?;
+
+    let (target, current) = load_current(workspace, &path, &context.policy)?;
+    let before = sha256(current.source.as_bytes());
+    let authorization = workspace.observations()?.current(&path, &before)?;
+    let old = NormalizedText::from_replacement(old_string).source;
+    let new = NormalizedText::from_replacement(new_string).source;
+    let exact = current
+        .source
+        .match_indices(&old)
+        .map(|(start, _)| start..start + old.len())
+        .collect::<Vec<_>>();
+    let (matches, strategy, confidence) = if exact.is_empty() {
+        fuzzy_matches(&current, &old, &context.edit_policy)?
+    } else {
+        (exact, "exact".to_owned(), 1.0)
+    };
+    if !replace_all && matches.len() != 1 {
+        return Err(WorkspaceError::Patch(if matches.is_empty() {
+            format!("replace text was not found: {path}")
+        } else {
+            format!("replace text is ambiguous: {path}")
+        }));
+    }
+    if matches.is_empty() {
+        return Err(WorkspaceError::Patch(format!(
+            "replace text was not found: {path}"
+        )));
+    }
+    let selected = if replace_all {
+        &matches[..]
+    } else {
+        &matches[..1]
+    };
+    let required = selected
+        .iter()
+        .flat_map(|range| source_lines(&current.source, range.clone()))
+        .collect::<HashSet<_>>();
+    authorization.require_lines(&path, &current, &required)?;
+    let source = apply_replacements(&current.source, selected, &new);
+    let replacement = NormalizedText::from_replacement(&source);
+    context.ensure_active()?;
+
+    atomic_replace_path(
+        &target,
+        &path,
+        &before,
+        &current.serialize_with_current(&replacement.source),
+    )?;
+    let after = sha256(replacement.source.as_bytes());
+    let changed_lines =
+        changed_line_range(&current.source, selected, &new, replacement.total_lines());
+    let (change, post) = record_edit(
+        workspace,
+        &path,
+        &replacement,
+        changed_lines,
+        &context.policy,
+    )?
+    .into_change(path, "update", None, Some(before), after);
+
+    Ok(edit_result(
+        context,
+        vec![change],
+        post.into_iter().collect(),
+        Some(strategy),
+        Some(confidence),
+    ))
 }
 
 fn source_lines(source: &str, range: Range<usize>) -> HashSet<usize> {

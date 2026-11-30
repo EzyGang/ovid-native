@@ -43,6 +43,12 @@ impl From<crate::workspace::WorkspaceError> for AstError {
     }
 }
 
+impl From<ovid_native_core::WorkspaceError> for AstError {
+    fn from(error: ovid_native_core::WorkspaceError) -> Self {
+        crate::workspace::WorkspaceError::from(error).into()
+    }
+}
+
 pub fn source_range(source: &str, range: std::ops::Range<usize>) -> types::Range {
     (position(source, range.start), position(source, range.end))
 }

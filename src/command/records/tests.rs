@@ -4,7 +4,8 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ovid_command_process::{ProcessIdentity, ProcessScope, boot_id, stop_orphans};
+use ovid_native_core::{Workspace, sha256};
+use ovid_native_process::{ProcessIdentity, ProcessScope, boot_id, stop_orphans};
 use tempfile::TempDir;
 
 use super::reap::ReapedProcess;
@@ -12,7 +13,6 @@ use super::{
     HOST, HostRecord, ScopeEntry, ScopeKind, reap_orphans, terminate, track, write_record,
 };
 use crate::command::COMMAND_RUNTIME;
-use crate::workspace::{Workspace, sha256};
 
 #[test]
 fn host_record_round_trips_through_its_encoding() {

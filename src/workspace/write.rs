@@ -2,13 +2,12 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use sha2::{Digest, Sha256};
-
-use crate::workspace::content::NormalizedText;
+use ovid_native_core::{
+    Cancellation, NormalizedText, ObservationReceipt, RenderedLine, resolve_contained_file,
+    resolve_new_file, sha256,
+};
 
 use crate::workspace::WorkspaceError;
-use crate::workspace::control::Cancellation;
-use crate::workspace::path::resolve_contained_file;
 
 struct PreparedWrite {
     target: PathBuf,
@@ -22,7 +21,7 @@ pub(crate) struct FileChange {
     pub destination: Option<String>,
     pub before_sha256: Option<String>,
     pub after_sha256: Option<String>,
-    pub observation: Option<crate::workspace::ObservationReceipt>,
+    pub observation: Option<ObservationReceipt>,
     pub file_generation: u64,
     pub revision: u64,
 }
@@ -33,8 +32,8 @@ pub(crate) struct FileIdentity(same_file::Handle);
 #[derive(Clone, Debug)]
 pub(crate) struct PostEditSource {
     pub path: String,
-    pub observation: crate::workspace::ObservationReceipt,
-    pub lines: Vec<crate::workspace::RenderedLine>,
+    pub observation: ObservationReceipt,
+    pub lines: Vec<RenderedLine>,
     pub complete_presentation: bool,
 }
 
@@ -75,19 +74,6 @@ pub(crate) fn ensure_current_file(
     ensure_current_path(target, relative, expected_sha256)
 }
 
-pub(crate) fn sha256(contents: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-
-    let digest = Sha256::digest(contents);
-    let mut encoded = String::with_capacity(digest.len() * 2);
-    for byte in digest {
-        encoded.push(HEX[usize::from(byte >> 4)] as char);
-        encoded.push(HEX[usize::from(byte & 0x0f)] as char);
-    }
-
-    encoded
-}
-
 pub(crate) fn preflight_write(
     root: &Path,
     relative: &str,
@@ -120,7 +106,7 @@ pub(crate) fn create_file(
     contents: &[u8],
     create_parents: bool,
 ) -> Result<PathBuf, WorkspaceError> {
-    let target = crate::workspace::path::resolve_new_file(root, relative, create_parents)?;
+    let target = resolve_new_file(root, relative, create_parents)?;
     let parent = target
         .parent()
         .ok_or_else(|| WorkspaceError::Write(format!("path has no parent: {relative}")))?;

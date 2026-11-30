@@ -2,7 +2,7 @@ use std::{collections::HashSet, fs, path::Path};
 
 use globset::{GlobBuilder, GlobMatcher};
 
-use crate::workspace::{WorkspaceError, path::validate_relative};
+use crate::{WorkspaceError, path::validate_relative};
 
 #[derive(Clone)]
 pub(crate) enum Selection {

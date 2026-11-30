@@ -1,47 +1,65 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::workspace::WorkspaceError;
-use crate::workspace::content::NormalizedText;
-use crate::workspace::write::sha256;
+use crate::{NormalizedText, WorkspaceError, sha256};
 
+/// An inclusive range of one-based line numbers.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct LineRange {
+pub struct LineRange {
+    /// The first line of the range.
     pub start: usize,
+    /// The last line of the range.
     pub end: usize,
 }
 
+/// One line that a reader saw.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct RenderedLine {
+pub struct RenderedLine {
+    /// The one-based line number.
     pub number: usize,
+    /// The short line hash that the reader saw next to the line.
     pub short_hash: String,
+    /// The line text without its line ending.
     pub text: String,
 }
 
+/// The ledger record of one observed file content.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct ObservationReceipt {
+pub struct ObservationReceipt {
+    /// The normalized workspace-relative path.
     pub path: String,
+    /// The first four characters of `content_sha256` in uppercase.
     pub tag: String,
+    /// The [`sha256`] digest of the normalized file text.
     pub content_sha256: String,
+    /// The file generation at the time of the observation.
     pub generation: u64,
+    /// The observed lines, as sorted ranges that do not touch.
     pub visible_ranges: Vec<LineRange>,
+    /// The reader saw every line of the file.
     pub complete_presentation: bool,
 }
 
+/// The permission that the ledger gives for the current content of one file.
 #[derive(Clone, Debug)]
-pub(crate) struct Authorization {
+pub struct Authorization {
+    /// The receipt of the observed content.
     pub receipt: ObservationReceipt,
     line_digests: HashMap<usize, String>,
 }
 
 impl Authorization {
-    pub(super) fn new(receipt: ObservationReceipt, line_digests: HashMap<usize, String>) -> Self {
+    pub(crate) fn new(receipt: ObservationReceipt, line_digests: HashMap<usize, String>) -> Self {
         Self {
             receipt,
             line_digests,
         }
     }
 
-    pub(crate) fn require_lines(
+    /// Checks that the reader saw each of `lines` and that each line in `text` is unchanged.
+    ///
+    /// Returns [`WorkspaceError::UnseenLine`] for a line that the reader did not see, and
+    /// [`WorkspaceError::ObservedLineChanged`] for a line that changed or no longer exists.
+    pub fn require_lines(
         &self,
         path: &str,
         text: &NormalizedText,
@@ -68,7 +86,10 @@ impl Authorization {
         Ok(())
     }
 
-    pub(crate) fn require_complete(&self, path: &str) -> Result<(), WorkspaceError> {
+    /// Checks that the reader saw every line of the file.
+    ///
+    /// Returns [`WorkspaceError::UnseenLine`] when the observation is not complete.
+    pub fn require_complete(&self, path: &str) -> Result<(), WorkspaceError> {
         if !self.receipt.complete_presentation {
             return Err(WorkspaceError::UnseenLine(format!(
                 "complete workspace file observation is required: {path}"
@@ -79,7 +100,7 @@ impl Authorization {
     }
 }
 
-pub(super) fn ranges_from_lines(lines: impl Iterator<Item = usize>) -> Vec<LineRange> {
+pub(crate) fn ranges_from_lines(lines: impl Iterator<Item = usize>) -> Vec<LineRange> {
     let mut lines = lines.collect::<Vec<_>>();
     lines.sort_unstable();
     let mut ranges: Vec<LineRange> = Vec::new();

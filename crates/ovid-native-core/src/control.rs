@@ -2,53 +2,74 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-#[derive(Clone, Debug)]
-pub(crate) struct Cancellation {
+/// A cancellation flag that all clones share.
+///
+/// A new flag is not cancelled. After [`Cancellation::cancel`], every clone reports the
+/// cancellation.
+#[derive(Clone, Debug, Default)]
+pub struct Cancellation {
     cancelled: Arc<AtomicBool>,
 }
 
+/// The reason that a [`WorkControl`] checkpoint stops work.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum WorkStopped {
+pub enum WorkStopped {
+    /// The shared [`Cancellation`] is cancelled.
     Cancelled,
+    /// The deadline is reached.
     Deadline,
 }
 
+/// Cooperative cancellation and an optional deadline for one operation.
 #[derive(Clone, Debug)]
-pub(crate) struct WorkControl {
+pub struct WorkControl {
     deadline: Option<Instant>,
     cancellation: Cancellation,
 }
 
 impl Cancellation {
-    pub(crate) fn new() -> Self {
+    /// Returns a flag that is not cancelled.
+    #[must_use]
+    pub fn new() -> Self {
         Self {
             cancelled: Arc::new(AtomicBool::new(false)),
         }
     }
 
-    pub(crate) fn cancel(&self) {
+    /// Cancels the flag for every clone.
+    pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Relaxed);
     }
 
-    pub(crate) fn is_cancelled(&self) -> bool {
+    /// Returns `true` after a clone calls [`Cancellation::cancel`].
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Relaxed)
     }
 }
 
 impl WorkControl {
-    pub(crate) fn new(cancellation: Cancellation, timeout: Option<Duration>) -> Self {
+    /// Returns a control that stops at `cancellation` or after `timeout`.
+    ///
+    /// A `None` timeout, or a timeout that the clock cannot add, sets no deadline.
+    #[must_use]
+    pub fn new(cancellation: Cancellation, timeout: Option<Duration>) -> Self {
         Self {
             deadline: timeout.and_then(|duration| Instant::now().checked_add(duration)),
             cancellation,
         }
     }
 
-    pub(crate) fn checkpoint(&self) -> Result<(), WorkStopped> {
+    /// Checks the cancellation first, then the deadline.
+    pub fn checkpoint(&self) -> Result<(), WorkStopped> {
         self.check_cancellation()?;
         self.check_deadline()
     }
 
-    pub(crate) fn checkpoint_periodic(
+    /// Checks the cancellation at each call and the deadline once in each `interval` iterations.
+    ///
+    /// The deadline check runs when `iteration` is a multiple of `interval`.
+    pub fn checkpoint_periodic(
         &self,
         iteration: usize,
         interval: usize,

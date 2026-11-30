@@ -1,12 +1,33 @@
-[package]
-name = "ovid-native"
+[workspace]
+members = [".", "crates/ovid-native-core", "crates/ovid-native-process"]
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.97"
-description = "Complete native Rust operations for Ovid applications"
 license = "MIT"
 repository = "https://github.com/EzyGang/ovid-native"
 homepage = "https://github.com/EzyGang/ovid-native"
+
+[workspace.dependencies]
+globset = "=0.4.18"
+ignore = "=0.4.33"
+ovid-native-process = { path = "crates/ovid-native-process", version = "=0.1.0" }
+tempfile = "=3.23.0"
+tokio = "=1.53.1"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[package]
+name = "ovid-native"
+description = "Complete native Rust operations for Ovid applications"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
 readme = "README.md"
 publish = false
 
@@ -19,26 +40,25 @@ pyo3 = { version = "0.29.0", features = ["abi3-py314"] }
 dunce = "=1.0.5"
 brush-builtins = "=0.3.0"
 brush-core = "=0.6.0"
-ovid-command-process = { path = "src/command/process_runtime" }
+ovid-native-core = { path = "crates/ovid-native-core", version = "=0.1.0" }
+ovid-native-process = { workspace = true }
 ast-grep-core = "=0.45.1"
 ast-grep-language = "=0.45.1"
 fff-search = { version = "=0.10.3", default-features = false, features = ["ripgrep", "definitions"] }
-globset = "=0.4.18"
-ignore = "=0.4.33"
+globset = { workspace = true }
+ignore = { workspace = true }
 grep-matcher = "=0.1.9"
 grep-pcre2 = "=0.1.10"
 grep-regex = "=0.1.14"
 regex = "=1.13.1"
 grep-searcher = "=0.1.17"
-sha2 = "=0.11.0"
-tempfile = "=3.23.0"
-fs2 = "=0.4.3"
-tokio = { version = "=1.53.1", features = ["rt-multi-thread", "time"] }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
 same-file = "=1.0.6"
 
 [patch.crates-io]
 brush-core = { git = "https://github.com/EzyGang/brush", rev = "8cbadfe94ff09c6f1ab185b91826ff4f5519457f" }
 brush-parser = { git = "https://github.com/EzyGang/brush", rev = "8cbadfe94ff09c6f1ab185b91826ff4f5519457f" }
 
-[lints.rust]
-unsafe_code = "forbid"
+[lints]
+workspace = true

@@ -7,9 +7,13 @@ use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::workspace::{Workspace, WorkspaceError, sha256};
+use ovid_native_core::{Workspace, sha256};
+
+use crate::workspace::WorkspaceError;
 
 use record::{RECORD_HEADER, encode, read_records};
+
+pub(crate) use recovery::recover;
 
 /// One file effect of a mutation, as the write-ahead record stores it.
 ///
@@ -57,48 +61,46 @@ impl JournalEntry {
     }
 }
 
-impl Workspace {
-    /// Stores every pre-image and publishes the record before the first file commit.
-    ///
-    /// Each new blob and the record are synced once. Without a state directory this does nothing.
-    pub(crate) fn begin_mutation<'a, I>(
-        &self,
-        entries: I,
-    ) -> Result<Option<MutationJournal>, WorkspaceError>
-    where
-        I: IntoIterator<Item = (JournalEntry, Option<&'a Path>)>,
-    {
-        let Some(state_dir) = self.state.state_dir.as_deref() else {
-            return Ok(None);
-        };
-        let blob_dir = state_dir.join("blobs");
-        let mutations = state_dir.join("mutations");
-        for directory in [&blob_dir, &mutations] {
-            fs::create_dir_all(directory).map_err(|error| {
-                WorkspaceError::Write(format!("cannot create the mutation journal: {error}"))
-            })?;
-        }
-        let mut record = format!("{RECORD_HEADER}\n");
-        let mut blobs = Vec::new();
-        for (mut entry, source) in entries {
-            if let Some(source) = source {
-                let blob = store_pre_image(&blob_dir, source, &entry.path)?;
-                blobs.push(blob.clone());
-                entry.blob = Some(blob);
-            }
-            record.push_str(&encode(&entry));
-        }
-        let id = mutation_id();
-        let record_path = mutations.join(format!("{id}.record"));
-        let record = write_synced(&mutations, &record_path, record.as_bytes())?;
-        Ok(Some(MutationJournal {
-            id,
-            state_dir: state_dir.to_path_buf(),
-            record_path,
-            record,
-            blobs,
-        }))
+/// Stores every pre-image and publishes the record before the first file commit.
+///
+/// Each new blob and the record are synced once. Without a state directory this does nothing.
+pub(crate) fn begin_mutation<'a, I>(
+    workspace: &Workspace,
+    entries: I,
+) -> Result<Option<MutationJournal>, WorkspaceError>
+where
+    I: IntoIterator<Item = (JournalEntry, Option<&'a Path>)>,
+{
+    let Some(state_dir) = workspace.state_dir() else {
+        return Ok(None);
+    };
+    let blob_dir = state_dir.join("blobs");
+    let mutations = state_dir.join("mutations");
+    for directory in [&blob_dir, &mutations] {
+        fs::create_dir_all(directory).map_err(|error| {
+            WorkspaceError::Write(format!("cannot create the mutation journal: {error}"))
+        })?;
     }
+    let mut record = format!("{RECORD_HEADER}\n");
+    let mut blobs = Vec::new();
+    for (mut entry, source) in entries {
+        if let Some(source) = source {
+            let blob = store_pre_image(&blob_dir, source, &entry.path)?;
+            blobs.push(blob.clone());
+            entry.blob = Some(blob);
+        }
+        record.push_str(&encode(&entry));
+    }
+    let id = mutation_id();
+    let record_path = mutations.join(format!("{id}.record"));
+    let record = write_synced(&mutations, &record_path, record.as_bytes())?;
+    Ok(Some(MutationJournal {
+        id,
+        state_dir: state_dir.to_path_buf(),
+        record_path,
+        record,
+        blobs,
+    }))
 }
 
 impl MutationJournal {

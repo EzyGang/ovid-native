@@ -1,4 +1,4 @@
-use crate::workspace::WorkCompletion;
+use ovid_native_core::WorkCompletion;
 
 pub(crate) const MAX_DEPTH: usize = 64;
 pub(crate) const MAX_RESULTS: usize = 10_000;

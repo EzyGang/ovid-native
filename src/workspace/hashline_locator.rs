@@ -1,12 +1,13 @@
 use std::collections::HashSet;
 
+use ovid_native_core::{Authorization, NormalizedText};
+
+use crate::workspace::WorkspaceError;
 use crate::workspace::hashline_block::resolve_syntax_block;
 use crate::workspace::hashline_types::{
     HashlineContent, HashlineOperation, ResolvedHashlineOperation,
 };
 use crate::workspace::line_hash::short_line_hash;
-use crate::workspace::observation_types::Authorization;
-use crate::workspace::{NormalizedText, WorkspaceError};
 
 pub(crate) fn resolve_operations(
     path: &str,
@@ -175,7 +176,7 @@ fn require_lines(
     start: usize,
     end: usize,
 ) -> Result<(), WorkspaceError> {
-    authorization.require_lines(path, text, &(start..=end).collect::<HashSet<_>>())
+    Ok(authorization.require_lines(path, text, &(start..=end).collect::<HashSet<_>>())?)
 }
 
 fn required_line(value: Option<usize>, path: &str) -> Result<usize, WorkspaceError> {

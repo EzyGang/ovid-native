@@ -1,11 +1,12 @@
 use std::time::{Duration, UNIX_EPOCH};
 
-use crate::search::SearchError;
-use crate::search::types::{GlobRequest, NativeGlobMatch, NativeGlobResult};
-use crate::workspace::{
+use ovid_native_core::{
     MetadataLevel, ScanFileKind, ScanOrder, ScanRequest, WorkCompletion, WorkControl, Workspace,
     WorkspaceFileType,
 };
+
+use crate::search::SearchError;
+use crate::search::types::{GlobRequest, NativeGlobMatch, NativeGlobResult};
 
 pub(crate) fn glob(
     workspace: &Workspace,
