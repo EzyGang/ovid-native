@@ -3,11 +3,12 @@ mod lifecycle;
 mod reads;
 pub(crate) mod results;
 
+use ovid_native_core::{Cancellation, Workspace};
 use pyo3::prelude::*;
 
 use crate::python_boundary::register_exports;
+use crate::workspace::WorkspaceError;
 use crate::workspace::python::errors::to_python_error;
-use crate::workspace::{Cancellation, Workspace, WorkspaceError};
 
 #[pyclass(frozen, skip_from_py_object)]
 #[derive(Clone, Debug)]

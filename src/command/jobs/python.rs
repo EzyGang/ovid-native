@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use ovid_command_process::TerminalSize;
+use ovid_native_process::TerminalSize;
 use pyo3::prelude::*;
 
 use crate::command::CommandError;

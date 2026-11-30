@@ -3,14 +3,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use ovid_native_core::{LineRange, NormalizedText, Workspace, resolve_new_file, sha256};
+
+use crate::files::MutationContext;
+use crate::workspace::WorkspaceError;
 use crate::workspace::journal::JournalEntry;
 use crate::workspace::patch::{PatchOperation, PatchOperationKind};
-use crate::workspace::path::resolve_new_file;
 use crate::workspace::unified_diff::apply_unified_diff;
-use crate::workspace::workflows::load_current;
-use crate::workspace::{
-    LineRange, MutationContext, NormalizedText, Workspace, WorkspaceError, sha256,
-};
+use crate::workspace::workflows::{load_complete_file, load_current};
 
 #[derive(Debug)]
 pub(super) enum PreparedOperation {
@@ -88,37 +88,35 @@ impl PreparedOperation {
     }
 }
 
-impl Workspace {
-    pub(super) fn preflight_patch(
-        &self,
-        operations: &[PatchOperation],
-        context: &MutationContext,
-    ) -> Result<Vec<PreparedOperation>, WorkspaceError> {
-        let mut prepared = Vec::with_capacity(operations.len());
-        let mut paths = HashSet::new();
-        for operation in operations {
-            if !paths.insert(operation.path.clone()) {
-                return Err(WorkspaceError::Patch(format!(
-                    "workspace patch contains duplicate source path: {}",
-                    operation.path
-                )));
-            }
-            if operation.kind != PatchOperationKind::Update && operation.destination.is_some() {
-                return Err(WorkspaceError::Patch(format!(
-                    "only update patches accept a destination: {}",
-                    operation.path
-                )));
-            }
-            prepared.push(match operation.kind {
-                PatchOperationKind::Create => operation.prepare_create(self, context)?,
-                PatchOperationKind::Update => {
-                    operation.prepare_update(self, context, &mut paths)?
-                }
-                PatchOperationKind::Delete => operation.prepare_delete(self, context)?,
-            });
+pub(super) fn preflight_patch(
+    workspace: &Workspace,
+    operations: &[PatchOperation],
+    context: &MutationContext,
+) -> Result<Vec<PreparedOperation>, WorkspaceError> {
+    let mut prepared = Vec::with_capacity(operations.len());
+    let mut paths = HashSet::new();
+    for operation in operations {
+        if !paths.insert(operation.path.clone()) {
+            return Err(WorkspaceError::Patch(format!(
+                "workspace patch contains duplicate source path: {}",
+                operation.path
+            )));
         }
-        Ok(prepared)
+        if operation.kind != PatchOperationKind::Update && operation.destination.is_some() {
+            return Err(WorkspaceError::Patch(format!(
+                "only update patches accept a destination: {}",
+                operation.path
+            )));
+        }
+        prepared.push(match operation.kind {
+            PatchOperationKind::Create => operation.prepare_create(workspace, context)?,
+            PatchOperationKind::Update => {
+                operation.prepare_update(workspace, context, &mut paths)?
+            }
+            PatchOperationKind::Delete => operation.prepare_delete(workspace, context)?,
+        });
     }
+    Ok(prepared)
 }
 
 impl PatchOperation {
@@ -172,8 +170,10 @@ impl PatchOperation {
                         "workspace patch contains a duplicate path: {path}"
                     )));
                 }
-                resolve_new_file(workspace.root(), path, false)
-                    .map(|target| (path.to_owned(), target))
+                Ok((
+                    path.to_owned(),
+                    resolve_new_file(workspace.root(), path, false)?,
+                ))
             })
             .transpose()?;
         Ok(PreparedOperation::Update {
@@ -198,7 +198,7 @@ impl PatchOperation {
                 self.path
             )));
         }
-        let (target, _, before) = workspace.load_complete_file(&self.path, &context.policy)?;
+        let (target, _, before) = load_complete_file(workspace, &self.path, &context.policy)?;
         Ok(PreparedOperation::Delete {
             path: self.path.clone(),
             target,

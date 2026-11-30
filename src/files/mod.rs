@@ -5,11 +5,28 @@ mod tests;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard};
 
+use ovid_native_core::{Cancellation, PolicyGeneration, Workspace, WorkspacePolicy};
+
 use crate::workspace::hashline_types::{HashlineRegister, HashlineSection};
-use crate::workspace::{
-    Cancellation, EditPolicy, EditResult, MutationContext, PolicyGeneration, Workspace,
-    WorkspaceError,
-};
+use crate::workspace::{EditResult, WorkspaceError, apply_hashline};
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct EditPolicy {
+    pub allow_fuzzy_replace: bool,
+    pub fuzzy_replace_threshold: f64,
+    pub create_parent_directories: bool,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct MutationContext {
+    pub mode: String,
+    pub mode_generation: u64,
+    pub policy_generation: u64,
+    pub policy: WorkspacePolicy,
+    pub edit_policy_generation: u64,
+    pub edit_policy: EditPolicy,
+    pub cancellation: Cancellation,
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct EditModeSelection {
@@ -138,8 +155,55 @@ impl FilesState {
         context: &MutationContext,
     ) -> Result<EditResult, WorkspaceError> {
         let mut registers = lock(&self.named_registers)?;
-        self.workspace
-            .apply_hashline(sections, context, &mut registers)
+        apply_hashline(&self.workspace, sections, context, &mut registers)
+    }
+}
+
+impl Default for EditPolicy {
+    fn default() -> Self {
+        Self {
+            allow_fuzzy_replace: false,
+            fuzzy_replace_threshold: 0.9,
+            create_parent_directories: false,
+        }
+    }
+}
+
+impl MutationContext {
+    pub(crate) fn write(
+        policy: PolicyGeneration<WorkspacePolicy>,
+        edit_policy: PolicyGeneration<EditPolicy>,
+        cancellation: Cancellation,
+    ) -> Self {
+        Self {
+            mode: "write".to_owned(),
+            mode_generation: 1,
+            policy_generation: policy.generation,
+            policy: policy.policy,
+            edit_policy_generation: edit_policy.generation,
+            edit_policy: edit_policy.policy,
+            cancellation,
+        }
+    }
+
+    pub(crate) fn ensure_active(&self) -> Result<(), WorkspaceError> {
+        if self.cancellation.is_cancelled() {
+            return Err(WorkspaceError::Cancelled);
+        }
+
+        Ok(())
+    }
+
+    /// Checks that the captured edit mode is `expected_mode` and that the mutation is active.
+    pub(crate) fn validate_mode(&self, expected_mode: &str) -> Result<(), WorkspaceError> {
+        if self.mode != expected_mode {
+            return Err(WorkspaceError::EditMode(format!(
+                "captured edit mode does not match mutation: {} != {expected_mode}",
+                self.mode
+            )));
+        }
+
+        self.ensure_active()
     }
 }
 

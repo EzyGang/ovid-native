@@ -1,10 +1,13 @@
 use std::fs;
 
-use crate::files::FilesState;
+use ovid_native_core::{Cancellation, LineEnding, LineRange, Workspace};
+
+use crate::files::{EditPolicy, FilesState, MutationContext};
 use crate::workspace::patch::{PatchOperation, PatchOperationKind};
 use crate::workspace::{
-    Cancellation, EditPolicy, LineEnding, LineRange, MutationContext, Workspace, WorkspaceError,
-    WorkspaceTextSerialization, parse_apply_patch, parse_structured_patch,
+    EditResult, WorkspaceError, WorkspaceTextSerialization, apply_patch_operations,
+    create_text_file, parse_apply_patch, parse_structured_patch, read_file, replace_text,
+    replace_text_file,
 };
 
 fn context(files: &FilesState, mode: &str) -> MutationContext {
@@ -19,6 +22,15 @@ fn write_context(files: &FilesState) -> MutationContext {
     MutationContext::write(policy, edit_policy, Cancellation::new())
 }
 
+fn replace_source(
+    workspace: &Workspace,
+    old: &str,
+    new: &str,
+    context: &MutationContext,
+) -> Result<EditResult, WorkspaceError> {
+    replace_text(workspace, "source.txt", old, new, false, context)
+}
+
 #[test]
 fn workspace_reads_normalized_source_and_guards_whole_file_writes() {
     let root = tempfile::tempdir().expect("workspace");
@@ -29,8 +41,7 @@ fn workspace_reads_normalized_source_and_guards_whole_file_writes() {
     .expect("source");
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
 
-    let partial = workspace
-        .read_file("source.txt", &[LineRange { start: 1, end: 1 }])
+    let partial = read_file(&workspace, "source.txt", &[LineRange { start: 1, end: 1 }])
         .expect("partial read");
     assert_eq!(partial.lines.len(), 1);
     assert_eq!(partial.lines[0].text, "one");
@@ -44,7 +55,8 @@ fn workspace_reads_normalized_source_and_guards_whole_file_writes() {
         })
     );
     let partial_tag = partial.observation.expect("partial observation").tag;
-    let replacement = workspace.replace_text_file(
+    let replacement = replace_text_file(
+        &workspace,
         "source.txt",
         "replacement",
         &partial_tag,
@@ -52,18 +64,16 @@ fn workspace_reads_normalized_source_and_guards_whole_file_writes() {
     );
     assert!(matches!(replacement, Err(WorkspaceError::UnseenLine(_))));
 
-    let complete = workspace
-        .read_file("source.txt", &[])
-        .expect("complete read");
+    let complete = read_file(&workspace, "source.txt", &[]).expect("complete read");
     let tag = complete.observation.expect("complete observation").tag;
-    let result = workspace
-        .replace_text_file(
-            "source.txt",
-            "replacement\n",
-            &tag,
-            &write_context(&FilesState::new(workspace.clone())),
-        )
-        .expect("replace");
+    let result = replace_text_file(
+        &workspace,
+        "source.txt",
+        "replacement\n",
+        &tag,
+        &write_context(&FilesState::new(workspace.clone())),
+    )
+    .expect("replace");
     assert_eq!(
         fs::read(root.path().join("source.txt")).expect("source"),
         b"replacement\n"
@@ -71,15 +81,16 @@ fn workspace_reads_normalized_source_and_guards_whole_file_writes() {
     assert_eq!(result.changes[0].operation, "update");
     assert_eq!(result.post_edit_sources[0].lines[0].text, "replacement");
 
-    workspace
-        .create_text_file(
-            "created.txt",
-            "created",
-            false,
-            &write_context(&FilesState::new(workspace.clone())),
-        )
-        .expect("create");
-    let duplicate = workspace.create_text_file(
+    create_text_file(
+        &workspace,
+        "created.txt",
+        "created",
+        false,
+        &write_context(&FilesState::new(workspace.clone())),
+    )
+    .expect("create");
+    let duplicate = create_text_file(
+        &workspace,
         "created.txt",
         "duplicate",
         false,
@@ -94,29 +105,13 @@ fn replace_requires_current_seen_lines_and_respects_fuzzy_policy() {
     fs::write(root.path().join("source.txt"), "alpha\nbeta\ngamma\n").expect("source");
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
     let files = FilesState::new(workspace.clone());
-    workspace
-        .read_file("source.txt", &[LineRange { start: 1, end: 1 }])
-        .expect("partial read");
+    read_file(&workspace, "source.txt", &[LineRange { start: 1, end: 1 }]).expect("partial read");
 
-    let unseen = workspace.replace_text(
-        "source.txt",
-        "beta",
-        "changed",
-        false,
-        &context(&files, "replace"),
-    );
+    let unseen = replace_source(&workspace, "beta", "changed", &context(&files, "replace"));
     assert!(matches!(unseen, Err(WorkspaceError::UnseenLine(_))));
 
-    workspace
-        .read_file("source.txt", &[])
-        .expect("complete read");
-    let missing = workspace.replace_text(
-        "source.txt",
-        "betx",
-        "changed",
-        false,
-        &context(&files, "replace"),
-    );
+    read_file(&workspace, "source.txt", &[]).expect("complete read");
+    let missing = replace_source(&workspace, "betx", "changed", &context(&files, "replace"));
     assert!(matches!(missing, Err(WorkspaceError::Patch(_))));
 
     let policy = EditPolicy {
@@ -125,14 +120,7 @@ fn replace_requires_current_seen_lines_and_respects_fuzzy_policy() {
         ..EditPolicy::default()
     };
     files.set_edit_policy(policy).expect("fuzzy policy");
-    let fuzzy = workspace
-        .replace_text(
-            "source.txt",
-            "betx",
-            "changed",
-            false,
-            &context(&files, "replace"),
-        )
+    let fuzzy = replace_source(&workspace, "betx", "changed", &context(&files, "replace"))
         .expect("fuzzy replace");
     assert_eq!(fuzzy.matching_strategy.as_deref(), Some("fuzzy"));
     assert_eq!(
@@ -147,13 +135,12 @@ fn mutations_retain_captured_mode_and_policy_contexts() {
     fs::write(root.path().join("source.txt"), "source\n").expect("source");
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
     let files = FilesState::new(workspace.clone());
-    workspace.read_file("source.txt", &[]).expect("observation");
+    read_file(&workspace, "source.txt", &[]).expect("observation");
     let captured_mode = context(&files, "replace");
     files.set_edit_mode("patch").expect("mode change");
 
-    let mode_result = workspace
-        .replace_text("source.txt", "source", "changed", false, &captured_mode)
-        .expect("captured mode");
+    let mode_result =
+        replace_source(&workspace, "source", "changed", &captured_mode).expect("captured mode");
     assert_eq!(mode_result.mode, "replace");
     assert_eq!(mode_result.mode_generation, captured_mode.mode_generation);
 
@@ -164,11 +151,9 @@ fn mutations_retain_captured_mode_and_policy_contexts() {
     };
     files.set_edit_policy(fuzzy).expect("policy change");
 
-    let captured = workspace.replace_text("source.txt", "chnged", "new", false, &captured_mode);
+    let captured = replace_source(&workspace, "chnged", "new", &captured_mode);
     let current = context(&files, "replace");
-    let updated = workspace
-        .replace_text("source.txt", "chnged", "new", false, &current)
-        .expect("current policy");
+    let updated = replace_source(&workspace, "chnged", "new", &current).expect("current policy");
     assert!(matches!(captured, Err(WorkspaceError::Patch(_))));
     assert_eq!(updated.matching_strategy.as_deref(), Some("fuzzy"));
 
@@ -182,14 +167,14 @@ fn mutations_retain_captured_mode_and_policy_contexts() {
         .set_edit_policy(EditPolicy::default())
         .expect("policy revocation");
 
-    workspace
-        .create_text_file(
-            "nested/created.txt",
-            "created",
-            true,
-            &captured_direct_policy,
-        )
-        .expect("captured direct policy");
+    create_text_file(
+        &workspace,
+        "nested/created.txt",
+        "created",
+        true,
+        &captured_direct_policy,
+    )
+    .expect("captured direct policy");
     assert!(root.path().join("nested/created.txt").exists());
 }
 
@@ -201,7 +186,7 @@ fn cancelled_mutation_does_not_create_a_file() {
     mutation.cancellation.cancel();
 
     assert!(matches!(
-        workspace.create_text_file("cancelled.txt", "content", false, &mutation),
+        create_text_file(&workspace, "cancelled.txt", "content", false, &mutation),
         Err(WorkspaceError::Cancelled)
     ));
     assert!(!root.path().join("cancelled.txt").exists());
@@ -213,16 +198,14 @@ fn structured_patch_preflights_every_operation_before_commit() {
     fs::write(root.path().join("source.txt"), "one\ntwo\n").expect("source");
     fs::write(root.path().join("existing.txt"), "existing\n").expect("existing");
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
-    workspace
-        .read_file("source.txt", &[])
-        .expect("source observation");
+    read_file(&workspace, "source.txt", &[]).expect("source observation");
     let mutation = context(&FilesState::new(workspace.clone()), "patch");
     let invalid = parse_apply_patch(
         "*** Begin Patch\n*** Update File: source.txt\n@@\n-one\n+changed\n*** Add File: existing.txt\n+duplicate\n*** End Patch",
     )
     .expect("parsed patch");
 
-    let failure = workspace.apply_patch_operations(&invalid, &mutation, "patch");
+    let failure = apply_patch_operations(&workspace, &invalid, &mutation, "patch");
     assert!(matches!(failure, Err(WorkspaceError::Write(_))));
     assert_eq!(
         fs::read_to_string(root.path().join("source.txt")).expect("source"),
@@ -238,9 +221,8 @@ fn structured_patch_preflights_every_operation_before_commit() {
         )],
     )
     .expect("structured patch");
-    let result = workspace
-        .apply_patch_operations(&valid, &mutation, "patch")
-        .expect("move patch");
+    let result =
+        apply_patch_operations(&workspace, &valid, &mutation, "patch").expect("move patch");
     assert_eq!(result.changes[0].operation, "move");
     assert!(!root.path().join("source.txt").exists());
     assert_eq!(
@@ -257,13 +239,13 @@ fn apply_patch_preserves_authored_order_and_requires_valid_envelope() {
         "*** Begin Patch\n*** Add File: first.txt\n+first\n*** Add File: second.txt\n+second\n*** End Patch",
     )
     .expect("apply patch");
-    let result = workspace
-        .apply_patch_operations(
-            &operations,
-            &context(&FilesState::new(workspace.clone()), "apply_patch"),
-            "apply_patch",
-        )
-        .expect("apply operations");
+    let result = apply_patch_operations(
+        &workspace,
+        &operations,
+        &context(&FilesState::new(workspace.clone()), "apply_patch"),
+        "apply_patch",
+    )
+    .expect("apply operations");
 
     assert_eq!(result.changes[0].path, "first.txt");
     assert_eq!(result.changes[1].path, "second.txt");
@@ -280,9 +262,7 @@ fn patch_limits_and_destination_conflicts_fail_before_commit() {
     let root = tempfile::tempdir().expect("workspace");
     fs::write(root.path().join("source.txt"), "one\n").expect("source");
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
-    workspace
-        .read_file("source.txt", &[])
-        .expect("source observation");
+    read_file(&workspace, "source.txt", &[]).expect("source observation");
     let mutation = context(&FilesState::new(workspace.clone()), "apply_patch");
 
     let too_many = (0..257)
@@ -294,7 +274,7 @@ fn patch_limits_and_destination_conflicts_fail_before_commit() {
         })
         .collect::<Vec<_>>();
     assert!(matches!(
-        workspace.apply_patch_operations(&too_many, &mutation, "apply_patch"),
+        apply_patch_operations(&workspace, &too_many, &mutation, "apply_patch"),
         Err(WorkspaceError::Limit(_))
     ));
     let too_large = [PatchOperation {
@@ -304,7 +284,7 @@ fn patch_limits_and_destination_conflicts_fail_before_commit() {
         body: Some("x".repeat(4 * 1024 * 1024 + 1)),
     }];
     assert!(matches!(
-        workspace.apply_patch_operations(&too_large, &mutation, "apply_patch"),
+        apply_patch_operations(&workspace, &too_large, &mutation, "apply_patch"),
         Err(WorkspaceError::Limit(_))
     ));
 
@@ -313,7 +293,7 @@ fn patch_limits_and_destination_conflicts_fail_before_commit() {
     )
     .expect("conflicting patch");
     assert!(matches!(
-        workspace.apply_patch_operations(&conflicting, &mutation, "apply_patch"),
+        apply_patch_operations(&workspace, &conflicting, &mutation, "apply_patch"),
         Err(WorkspaceError::Patch(_))
     ));
     assert!(!root.path().join("moved.txt").exists());
@@ -336,7 +316,7 @@ fn patch_limits_and_destination_conflicts_fail_before_commit() {
         },
     ];
     assert!(matches!(
-        workspace.apply_patch_operations(&alias_conflict, &mutation, "apply_patch"),
+        apply_patch_operations(&workspace, &alias_conflict, &mutation, "apply_patch"),
         Err(WorkspaceError::Patch(_))
     ));
     assert!(!root.path().join("created.txt").exists());
@@ -351,7 +331,7 @@ fn patch_limits_and_destination_conflicts_fail_before_commit() {
     )
     .expect("structured patch");
     assert!(matches!(
-        workspace.apply_patch_operations(&invalid_destination, &mutation, "apply_patch"),
+        apply_patch_operations(&workspace, &invalid_destination, &mutation, "apply_patch"),
         Err(WorkspaceError::Patch(_))
     ));
 }

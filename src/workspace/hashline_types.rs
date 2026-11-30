@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::workspace::content::NormalizedText;
+use ovid_native_core::{LineRange, NormalizedText};
 
 #[derive(Clone, Debug)]
 pub(crate) struct HashlineOperation {
@@ -64,7 +64,7 @@ pub(crate) struct HashlineFilePlan {
     pub target: std::path::PathBuf,
     pub current: NormalizedText,
     pub final_source: String,
-    pub changed_range: Option<crate::workspace::LineRange>,
+    pub changed_range: Option<LineRange>,
 }
 
 #[derive(Debug)]

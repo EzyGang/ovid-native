@@ -10,14 +10,14 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use ovid_command_process::TerminalSize;
+use ovid_native_core::Workspace;
+use ovid_native_process::TerminalSize;
 
 use crate::command::jobs::job::CommandJob;
 use crate::command::jobs::launch::launch;
 use crate::command::jobs::ring::{BufferBudget, OutputRing};
 use crate::command::jobs::types::JOB_HEAD_BYTES;
 use crate::command::{CommandCancellation, CommandError, resolve_cwd};
-use crate::workspace::Workspace;
 
 pub(super) use python::{NativeCommandJobRequest, NativeCommandJobs};
 pub(crate) use types::{

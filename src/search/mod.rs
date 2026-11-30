@@ -34,6 +34,12 @@ impl From<crate::workspace::WorkspaceError> for SearchError {
     }
 }
 
+impl From<ovid_native_core::WorkspaceError> for SearchError {
+    fn from(error: ovid_native_core::WorkspaceError) -> Self {
+        crate::workspace::WorkspaceError::from(error).into()
+    }
+}
+
 pub(crate) fn register_module(module: &Bound<'_, PyModule>) -> PyResult<()> {
     python::register(module)
 }

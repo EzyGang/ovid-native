@@ -6,7 +6,8 @@ use std::sync::mpsc::{self, SyncSender};
 use std::time::Instant;
 
 use brush_core::{SourceInfo, openfiles::OpenFile};
-use ovid_command_process::{TerminalOutput, TerminalProcess, TerminalSize};
+use ovid_native_core::Workspace;
+use ovid_native_process::{TerminalOutput, TerminalProcess, TerminalSize};
 use tokio::runtime::Runtime;
 use tokio::time;
 
@@ -19,7 +20,6 @@ use crate::command::{
     COMMAND_RUNTIME, CommandError, create_shell, execution_parameters, exit_code,
     wait_for_cancellation,
 };
-use crate::workspace::Workspace;
 
 /// How the first process or the shell of a job ended.
 pub(super) enum JobEnd {

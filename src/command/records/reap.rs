@@ -2,10 +2,10 @@ use std::fs;
 use std::io::ErrorKind;
 use std::time::Duration;
 
-use ovid_command_process::{ProcessIdentity, boot_id, stop_orphans};
+use ovid_native_core::Workspace;
+use ovid_native_process::{ProcessIdentity, boot_id, stop_orphans};
 
 use crate::command::CommandError;
-use crate::workspace::Workspace;
 
 use super::{HOST, HostRecord, remove_record};
 

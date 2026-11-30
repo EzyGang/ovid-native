@@ -1,9 +1,11 @@
 use std::collections::HashMap;
 
+use ovid_native_core::{LineRange, NormalizedText};
+
+use crate::workspace::WorkspaceError;
 use crate::workspace::hashline_types::{
     HashlineContent, HashlineRegister, PreparedHashlineSection, ResolvedHashlineOperation,
 };
-use crate::workspace::{LineRange, WorkspaceError};
 
 pub(crate) fn apply_operations(
     section: &mut PreparedHashlineSection,
@@ -107,7 +109,7 @@ fn resolve_content(
     }
 }
 
-fn source_lines(text: &crate::workspace::NormalizedText) -> Vec<String> {
+fn source_lines(text: &NormalizedText) -> Vec<String> {
     (1..=text.total_lines())
         .filter_map(|line| text.line(line).map(str::to_owned))
         .collect()

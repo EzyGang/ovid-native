@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use ovid_native_core::{Cancellation, WorkCompletion, WorkControl};
 use pyo3::create_exception;
 use pyo3::exceptions::PyException;
 use pyo3::prelude::*;
@@ -10,7 +11,6 @@ use crate::discovery::{
     read_text_files,
 };
 use crate::python_boundary::{add_exceptions, register_exports};
-use crate::workspace::{Cancellation, WorkCompletion, WorkControl};
 
 create_exception!(_native, NativeDiscoveryError, PyException);
 create_exception!(

@@ -1,6 +1,6 @@
 use std::fs;
 
-use crate::workspace::parse_apply_patch;
+use crate::workspace::{apply_patch_operations, parse_apply_patch, read_file};
 
 use super::{
     CrashPoint, context, crash_at, entries, fixture, hashline, open, paths, read, recover, section,
@@ -36,15 +36,16 @@ fn patch_crash_rolls_back_updates_creates_and_deletes_on_open() {
     ] {
         let (root, state) = fixture(&[("a.txt", "one\n"), ("c.txt", "gone\n")]);
         let workspace = open(&root, &state);
-        workspace.read_file("a.txt", &[]).expect("observation");
-        workspace.read_file("c.txt", &[]).expect("observation");
+        read_file(&workspace, "a.txt", &[]).expect("observation");
+        read_file(&workspace, "c.txt", &[]).expect("observation");
         let operations = parse_apply_patch(
             "*** Begin Patch\n*** Update File: a.txt\n@@\n-one\n+changed\n*** Add File: new.txt\n+new\n*** Delete File: c.txt\n*** End Patch",
         )
         .expect("patch");
 
         crash_at(CrashPoint::Landed(crash), || {
-            workspace.apply_patch_operations(
+            apply_patch_operations(
+                &workspace,
                 &operations,
                 &context(&workspace, "apply_patch"),
                 "apply_patch",

@@ -1,13 +1,15 @@
 use std::collections::{HashMap, HashSet};
 
+use ovid_native_core::{Workspace, normalize_relative, resolve_new_file, sha256};
+
+use crate::files::MutationContext;
 use crate::workspace::hashline_apply::apply_operations;
 use crate::workspace::hashline_locator::resolve_operations;
 use crate::workspace::hashline_types::{
     HashlineFilePlan, HashlinePlan, HashlineRegister, HashlineSection, PreparedHashlineSection,
 };
-use crate::workspace::path::{normalize_relative, resolve_new_file};
 use crate::workspace::workflows::load_current;
-use crate::workspace::{MutationContext, Workspace, WorkspaceError, file_identity, sha256};
+use crate::workspace::{WorkspaceError, file_identity};
 
 pub(crate) fn build_plan(
     workspace: &Workspace,

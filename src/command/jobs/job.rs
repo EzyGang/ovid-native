@@ -2,7 +2,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use ovid_command_process::{ProcessScope, Terminal, TerminalSize};
+use ovid_native_process::{ProcessScope, Terminal, TerminalSize};
 
 use crate::command::jobs::launch::JobEnd;
 use crate::command::jobs::ring::{OutputRing, render};

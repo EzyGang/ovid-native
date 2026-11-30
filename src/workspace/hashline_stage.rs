@@ -1,11 +1,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::workspace::content::NormalizedText;
+use ovid_native_core::{NormalizedText, sha256};
+
 use crate::workspace::hashline_types::HashlineFilePlan;
-use crate::workspace::{
-    FileIdentity, WorkspaceError, atomic_replace_path, ensure_current_file, sha256,
-};
+use crate::workspace::{FileIdentity, WorkspaceError, atomic_replace_path, ensure_current_file};
 
 pub(crate) struct StagedHashlineFile {
     directory: tempfile::TempDir,
@@ -42,7 +41,9 @@ impl StagedHashlineFile {
                 }
                 let before = fs::read(&final_source)
                     .map(|source| {
-                        NormalizedText::decode(source).map(|text| sha256(text.source.as_bytes()))
+                        NormalizedText::decode(source)
+                            .map(|text| sha256(text.source.as_bytes()))
+                            .map_err(WorkspaceError::from)
                     })
                     .map_err(|error| {
                         WorkspaceError::Write(format!(

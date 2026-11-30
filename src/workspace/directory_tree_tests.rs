@@ -1,6 +1,8 @@
+use ovid_native_core::Workspace;
+
 use crate::workspace::directory_tree::build_directory_tree;
 use crate::workspace::{
-    Workspace, WorkspaceDirectoryEntry, WorkspaceDirectoryRead, WorkspaceError,
+    WorkspaceDirectoryEntry, WorkspaceDirectoryRead, WorkspaceError, read_directory_tree,
 };
 
 #[test]
@@ -56,7 +58,7 @@ fn workspace_rejects_invalid_directory_child_limits() {
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
 
     assert!(matches!(
-        workspace.read_directory_tree(".", 1, 0),
+        read_directory_tree(&workspace, ".", 1, 0),
         Err(WorkspaceError::Limit(_))
     ));
 }

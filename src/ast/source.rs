@@ -2,16 +2,17 @@ use std::path::Path;
 
 use ast_grep_core::{AstGrep, MatchStrictness, tree_sitter::StrDoc};
 use ast_grep_language::{LanguageExt, SupportLang};
+use ovid_native_core::{
+    Cancellation, MetadataLevel, ScanFileKind, ScanOrder, ScanRequest, WorkCompletion, WorkControl,
+    Workspace, WorkspaceEntry,
+};
 
 use crate::ast::{
     AstError,
     language::{canonical_name, infer_language, resolve_language, strictness},
     types::{Issue, ScanOptions, SourceScope},
 };
-use crate::workspace::{
-    MetadataLevel, ReadExtent, ScanFileKind, ScanOrder, ScanRequest, WorkCompletion, WorkControl,
-    Workspace, WorkspaceEntry, read_content,
-};
+use crate::workspace::{ReadExtent, read_content};
 
 pub(crate) struct Selection<'a> {
     pub files: Vec<(WorkspaceEntry, SupportLang)>,
@@ -22,7 +23,7 @@ pub(crate) struct Selection<'a> {
 
 pub(crate) struct TreeReader<'a> {
     max_bytes: usize,
-    cancellation: &'a crate::workspace::Cancellation,
+    cancellation: &'a Cancellation,
     pub issues: Vec<Issue>,
     pub files_searched: usize,
 }
@@ -58,7 +59,7 @@ fn discover_files(
     root: &Path,
     options: &ScanOptions,
     max_files: usize,
-    cancellation: &crate::workspace::Cancellation,
+    cancellation: &Cancellation,
 ) -> Result<Vec<WorkspaceEntry>, AstError> {
     let workspace = Workspace::from_canonical(root);
     let control = WorkControl::new(cancellation.clone(), None);
@@ -135,7 +136,7 @@ impl TreeReader<'_> {
 pub(crate) fn read_source(
     candidate: &WorkspaceEntry,
     max_bytes: usize,
-    cancellation: &crate::workspace::Cancellation,
+    cancellation: &Cancellation,
 ) -> Result<String, Issue> {
     let control = WorkControl::new(cancellation.clone(), None);
     let content = read_content(

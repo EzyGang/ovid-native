@@ -1,11 +1,11 @@
 use std::fs;
 
+use ovid_native_core::{LineRange, Workspace, sha256};
+
 use crate::files::FilesState;
 use crate::workspace::hashline_types::{HashlineOperation, HashlineSection};
 use crate::workspace::line_hash::short_line_hash;
-use crate::workspace::{
-    EditResult, LineRange, Workspace, WorkspaceError, ensure_current_file, file_identity, sha256,
-};
+use crate::workspace::{EditResult, WorkspaceError, ensure_current_file, file_identity, read_file};
 
 fn hashline(
     workspace: &Workspace,
@@ -72,7 +72,7 @@ fn hashline_replaces_exact_observed_lines_and_returns_fresh_source() {
     let root = tempfile::tempdir().expect("workspace");
     fs::write(root.path().join("source.txt"), "one\ntwo\nthree\n").expect("source");
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
-    let read = workspace.read_file("source.txt", &[]).expect("observation");
+    let read = read_file(&workspace, "source.txt", &[]).expect("observation");
     let receipt = read.observation.expect("receipt");
     let operation = put_range(
         2,
@@ -108,8 +108,7 @@ fn hashline_rejects_unseen_and_changed_anchors_without_writing() {
     let path = root.path().join("source.txt");
     fs::write(&path, "one\ntwo\nthree\n").expect("source");
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
-    let partial = workspace
-        .read_file("source.txt", &[LineRange { start: 1, end: 1 }])
+    let partial = read_file(&workspace, "source.txt", &[LineRange { start: 1, end: 1 }])
         .expect("partial observation");
     let receipt = partial.observation.expect("receipt");
     let unseen_hash = format!("{:02X}", short_line_hash(b"two"));
@@ -123,7 +122,7 @@ fn hashline_rejects_unseen_and_changed_anchors_without_writing() {
         Err(WorkspaceError::UnseenLine(_))
     ));
 
-    let complete = workspace.read_file("source.txt", &[]).expect("observation");
+    let complete = read_file(&workspace, "source.txt", &[]).expect("observation");
     let receipt = complete.observation.expect("receipt");
     fs::write(&path, "one\nmodified\nthree\n").expect("external change");
     let stale = HashlineSection {
@@ -153,12 +152,8 @@ fn hashline_resolves_cross_file_registers_in_authored_order() {
     fs::write(root.path().join("source.txt"), "a\nmove me").expect("source");
     fs::write(root.path().join("target.txt"), "target\n").expect("target");
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
-    let source = workspace
-        .read_file("source.txt", &[])
-        .expect("source observation");
-    let target = workspace
-        .read_file("target.txt", &[])
-        .expect("target observation");
+    let source = read_file(&workspace, "source.txt", &[]).expect("source observation");
+    let target = read_file(&workspace, "target.txt", &[]).expect("target observation");
 
     hashline(
         &workspace,
@@ -199,7 +194,7 @@ fn hashline_rejects_duplicate_normalized_paths_before_committing() {
     let path = root.path().join("source.txt");
     fs::write(&path, "one\n").expect("source");
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
-    let read = workspace.read_file("source.txt", &[]).expect("observation");
+    let read = read_file(&workspace, "source.txt", &[]).expect("observation");
     let receipt = read.observation.expect("receipt");
     let operation = put_range(
         1,
@@ -238,12 +233,8 @@ fn hashline_rejects_normalized_destination_conflicts_before_committing() {
     fs::write(&source_path, "source\n").expect("source");
     fs::write(&target_path, "target\n").expect("target");
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
-    let source = workspace
-        .read_file("source.txt", &[])
-        .expect("source observation");
-    let target = workspace
-        .read_file("target.txt", &[])
-        .expect("target observation");
+    let source = read_file(&workspace, "source.txt", &[]).expect("source observation");
+    let target = read_file(&workspace, "target.txt", &[]).expect("target observation");
     let move_operation = HashlineOperation {
         kind: "move".to_owned(),
         start: None,
@@ -308,9 +299,7 @@ fn hashline_uses_normalized_observation_paths() {
     let path = root.path().join("source.txt");
     fs::write(&path, "one\n").expect("source");
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
-    let read = workspace
-        .read_file("./source.txt", &[])
-        .expect("observation");
+    let read = read_file(&workspace, "./source.txt", &[]).expect("observation");
     let receipt = read.observation.expect("receipt");
     let operation = put_range(
         1,
@@ -341,8 +330,7 @@ fn hashline_requires_complete_evidence_for_remove_and_commits_move_after_edit() 
     fs::write(&remove_path, "one\ntwo\n").expect("remove source");
     fs::write(&move_path, "before\n").expect("move source");
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
-    let partial = workspace
-        .read_file("remove.txt", &[LineRange { start: 1, end: 1 }])
+    let partial = read_file(&workspace, "remove.txt", &[LineRange { start: 1, end: 1 }])
         .expect("partial observation");
     let remove = HashlineOperation {
         kind: "remove".to_owned(),
@@ -365,9 +353,7 @@ fn hashline_requires_complete_evidence_for_remove_and_commits_move_after_edit() 
     ));
     assert!(remove_path.exists());
 
-    let complete = workspace
-        .read_file("remove.txt", &[])
-        .expect("complete observation");
+    let complete = read_file(&workspace, "remove.txt", &[]).expect("complete observation");
     let removed = hashline(
         &workspace,
         &[HashlineSection {
@@ -380,9 +366,7 @@ fn hashline_requires_complete_evidence_for_remove_and_commits_move_after_edit() 
     assert!(!remove_path.exists());
     assert_eq!(removed.changes[0].operation, "delete");
 
-    let observed = workspace
-        .read_file("move.txt", &[])
-        .expect("move observation");
+    let observed = read_file(&workspace, "move.txt", &[]).expect("move observation");
     let move_operation = HashlineOperation {
         kind: "move".to_owned(),
         start: None,

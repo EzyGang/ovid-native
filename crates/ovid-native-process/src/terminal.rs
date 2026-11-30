@@ -9,7 +9,9 @@ use crate::windows_terminal as platform;
 /// Size of a pseudoterminal in character cells.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct TerminalSize {
+    /// The number of character columns.
     pub cols: u16,
+    /// The number of character rows.
     pub rows: u16,
 }
 
@@ -19,9 +21,13 @@ pub struct TerminalSize {
 /// `output` reaches its end when no process holds the terminal any longer. On Windows, that
 /// happens only after `terminal` drops, so drop `terminal` after `child` exits.
 pub struct TerminalProcess {
+    /// The controlling side of the pseudoterminal.
     pub terminal: Terminal,
+    /// Sends bytes to the pseudoterminal.
     pub input: File,
+    /// Reads the bytes that the pseudoterminal shows.
     pub output: TerminalOutput,
+    /// The first process of the pseudoterminal.
     pub child: TerminalChild,
 }
 

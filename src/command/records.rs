@@ -8,7 +8,7 @@ use std::io::{self, ErrorKind, Write};
 use std::path::Path;
 use std::sync::LazyLock;
 
-use ovid_command_process::{ProcessIdentity, boot_id};
+use ovid_native_process::{ProcessIdentity, boot_id};
 
 pub(crate) use reap::reap_orphans;
 pub(crate) use sampler::{terminate, track};

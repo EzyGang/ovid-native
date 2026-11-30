@@ -4,6 +4,7 @@ use std::path::Path;
 
 use ast_grep_core::Pattern;
 use ast_grep_language::SupportLang;
+use ovid_native_core::{NormalizedText, WorkspaceEntry, sha256};
 
 use crate::ast::language::canonical_name;
 use crate::ast::source::{Selection, select};
@@ -11,7 +12,6 @@ use crate::ast::types::{
     FileChange, FileComputation, PreviewResult, RewriteComputation, RewriteRequest,
 };
 use crate::ast::{AstError, source_range};
-use crate::workspace::{NormalizedText, WorkspaceEntry, sha256};
 
 struct Edit {
     range: ByteRange<usize>,

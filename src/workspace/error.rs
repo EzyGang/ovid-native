@@ -57,3 +57,26 @@ impl WorkspaceError {
         }
     }
 }
+
+impl From<ovid_native_core::WorkspaceError> for WorkspaceError {
+    fn from(error: ovid_native_core::WorkspaceError) -> Self {
+        use ovid_native_core::WorkspaceError as E;
+
+        match error {
+            E::Configuration(message) => Self::Configuration(message),
+            E::Path(message) => Self::Path(message),
+            E::Read(message) => Self::Read(message),
+            E::Encoding(message) => Self::Encoding(message),
+            E::Binary(message) => Self::Binary(message),
+            E::ObservationNotFound(message) => Self::ObservationNotFound(message),
+            E::ObservationCollision(message) => Self::ObservationCollision(message),
+            E::UnseenLine(message) => Self::UnseenLine(message),
+            E::ObservedLineChanged(message) => Self::ObservedLineChanged(message),
+            E::Stale(message) => Self::Stale(message),
+            E::Write(message) => Self::Write(message),
+            E::Cancelled => Self::Cancelled,
+            E::Closed => Self::Closed,
+            E::Deadline => Self::Deadline,
+        }
+    }
+}

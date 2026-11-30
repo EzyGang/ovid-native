@@ -1,12 +1,13 @@
 use std::sync::Arc;
 
+use ovid_native_core::PolicyGeneration;
 use pyo3::prelude::*;
 
-use crate::files::FilesState;
 use crate::files::python::{NativeFilesState, NativeWorkspaceMutation};
+use crate::files::{EditPolicy, FilesState};
 use crate::python_boundary::register_exports;
+use crate::workspace::NativeWorkspace;
 use crate::workspace::python::errors::to_python_error;
-use crate::workspace::{EditPolicy, NativeWorkspace, PolicyGeneration};
 
 type NativeEditPolicy = (bool, f64, bool, u64);
 

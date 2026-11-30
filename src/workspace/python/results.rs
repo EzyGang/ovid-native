@@ -1,7 +1,9 @@
+use ovid_native_core::{LineEnding, ObservationReceipt, RenderedLine};
+
 use crate::workspace::{
-    EditResult, FileChange, LineEnding, LineRange, ObservationReceipt, PostEditSource,
-    RenderedLine, WorkspaceDirectoryEntry, WorkspaceDirectoryRead, WorkspaceDirectoryTreeLine,
-    WorkspaceDirectoryTreeRead, WorkspaceFileRead, WorkspaceTextSerialization,
+    EditResult, FileChange, PostEditSource, WorkspaceDirectoryEntry, WorkspaceDirectoryRead,
+    WorkspaceDirectoryTreeLine, WorkspaceDirectoryTreeRead, WorkspaceFileRead,
+    WorkspaceTextSerialization,
 };
 
 pub(super) type NativeObservationReceipt = (String, String, String, u64, Vec<(usize, usize)>, bool);
@@ -58,25 +60,6 @@ pub(crate) type NativeEditResult = (
 );
 pub(super) type NativeObservedSource = (NativeObservationReceipt, Vec<NativeRenderedLine>);
 
-impl From<ObservationReceipt> for NativeObservationReceipt {
-    fn from(receipt: ObservationReceipt) -> Self {
-        (
-            receipt.path,
-            receipt.tag,
-            receipt.content_sha256,
-            receipt.generation,
-            native_items(receipt.visible_ranges),
-            receipt.complete_presentation,
-        )
-    }
-}
-
-impl From<RenderedLine> for NativeRenderedLine {
-    fn from(line: RenderedLine) -> Self {
-        (line.number, line.short_hash, line.text)
-    }
-}
-
 impl From<WorkspaceTextSerialization> for NativeTextSerialization {
     fn from(value: WorkspaceTextSerialization) -> Self {
         let line_ending = match value.line_ending {
@@ -92,8 +75,8 @@ impl From<WorkspaceFileRead> for NativeFileRead {
     fn from(result: WorkspaceFileRead) -> Self {
         (
             result.path,
-            result.observation.map(Into::into),
-            native_items(result.lines),
+            result.observation.map(native_receipt),
+            native_lines(result.lines),
             result.total_lines,
             result.complete_presentation,
             result.editable,
@@ -138,7 +121,7 @@ impl From<FileChange> for NativeFileChange {
             change.destination,
             change.before_sha256,
             change.after_sha256,
-            change.observation.map(Into::into),
+            change.observation.map(native_receipt),
             change.file_generation,
             change.revision,
         )
@@ -149,8 +132,8 @@ impl From<PostEditSource> for NativePostEditSource {
     fn from(source: PostEditSource) -> Self {
         (
             source.path,
-            source.observation.into(),
-            native_items(source.lines),
+            native_receipt(source.observation),
+            native_lines(source.lines),
             source.complete_presentation,
         )
     }
@@ -172,12 +155,6 @@ impl From<EditResult> for NativeEditResult {
     }
 }
 
-impl From<LineRange> for (usize, usize) {
-    fn from(range: LineRange) -> Self {
-        (range.start, range.end)
-    }
-}
-
 impl From<WorkspaceDirectoryEntry> for (String, String, Option<u64>) {
     fn from(entry: WorkspaceDirectoryEntry) -> Self {
         (entry.path, entry.kind, entry.size)
@@ -189,4 +166,26 @@ where
     U: From<T>,
 {
     values.into_iter().map(U::from).collect()
+}
+
+pub(super) fn native_receipt(receipt: ObservationReceipt) -> NativeObservationReceipt {
+    (
+        receipt.path,
+        receipt.tag,
+        receipt.content_sha256,
+        receipt.generation,
+        receipt
+            .visible_ranges
+            .into_iter()
+            .map(|range| (range.start, range.end))
+            .collect(),
+        receipt.complete_presentation,
+    )
+}
+
+pub(super) fn native_lines(lines: Vec<RenderedLine>) -> Vec<NativeRenderedLine> {
+    lines
+        .into_iter()
+        .map(|line| (line.number, line.short_hash, line.text))
+        .collect()
 }

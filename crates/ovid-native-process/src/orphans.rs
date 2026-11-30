@@ -13,7 +13,9 @@ use crate::windows_orphans as platform;
 /// reuses a process ID has a different start time.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct ProcessIdentity {
+    /// The process ID.
     pub pid: u32,
+    /// The start time in the unit of the platform.
     pub start_time: u64,
 }
 
@@ -23,7 +25,9 @@ pub struct ProcessIdentity {
 /// sorted.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Hash)]
 pub struct ScopeMembers {
+    /// The process group of the scope.
     pub group: Option<i32>,
+    /// The live processes of the scope.
     pub members: Vec<ProcessIdentity>,
 }
 

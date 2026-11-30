@@ -4,11 +4,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use ovid_command_process::{ProcessScope, sample_scopes};
+use ovid_native_core::sha256;
+use ovid_native_process::{ProcessScope, sample_scopes};
 use tokio::time::{self, MissedTickBehavior};
 
 use crate::command::COMMAND_RUNTIME;
-use crate::workspace::sha256;
 
 use super::{HOST, HostRecord, ScopeEntry, ScopeKind, write_record};
 

@@ -1917,15 +1917,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ovid-command-process"
-version = "0.1.0"
-dependencies = [
- "libc",
- "tokio",
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "ovid-native"
 version = "0.1.0"
 dependencies = [
@@ -1935,20 +1926,40 @@ dependencies = [
  "brush-core",
  "dunce",
  "fff-search",
- "fs2",
  "globset",
  "grep-matcher",
  "grep-pcre2",
  "grep-regex",
  "grep-searcher",
  "ignore",
- "ovid-command-process",
+ "ovid-native-core",
+ "ovid-native-process",
  "pyo3",
  "regex",
  "same-file",
- "sha2",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "ovid-native-core"
+version = "0.1.0"
+dependencies = [
+ "fs2",
+ "globset",
+ "ignore",
+ "ovid-native-process",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
+name = "ovid-native-process"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

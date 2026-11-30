@@ -9,10 +9,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use ignore::{DirEntry, WalkBuilder};
+use ovid_native_core::{WorkCompletion, WorkControl, WorkStopped};
 
 use pyo3::prelude::*;
-
-use crate::workspace::{WorkCompletion, WorkControl, WorkStopped};
 
 pub(crate) use filesystem::{find_ancestor_entry, read_text_files};
 pub(crate) use types::{DiscoveryError, NamedFileRequest, NamedFileResult};

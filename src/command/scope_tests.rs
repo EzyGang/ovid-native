@@ -8,7 +8,7 @@ use brush_core::{
     extensions::ProcessLauncher,
     openfiles::{self, OpenFiles},
 };
-use ovid_command_process::ProcessScope;
+use ovid_native_process::ProcessScope;
 use tempfile::TempDir;
 use tokio::time;
 

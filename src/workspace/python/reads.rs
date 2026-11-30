@@ -1,12 +1,16 @@
+use ovid_native_core::LineRange;
 use pyo3::prelude::*;
 
 use crate::python_boundary::register_exports;
 use crate::workspace::python::NativeWorkspace;
 use crate::workspace::python::results::{
     NativeDirectoryRead, NativeDirectoryTreeRead, NativeFileRead, NativeObservationReceipt,
-    NativeObservedSource, native_items,
+    NativeObservedSource, native_lines, native_receipt,
 };
-use crate::workspace::{LineRange, RehydrationStatus};
+use crate::workspace::{
+    RehydrationStatus, list_directory, observe_source_lines, read_directory_tree, read_file,
+    rehydrate_observation, resolve_observation, validate_observed_lines,
+};
 
 #[pyfunction]
 fn workspace_read_file(
@@ -23,7 +27,7 @@ fn workspace_read_file(
                 end: end.unwrap_or(usize::MAX),
             })
             .collect::<Vec<_>>();
-        workspace.read_file(&path, &ranges)
+        read_file(&workspace, &path, &ranges)
     })
 }
 
@@ -34,7 +38,9 @@ fn workspace_list_directory(
     path: String,
     depth: usize,
 ) -> PyResult<NativeDirectoryRead> {
-    workspace.run(py, move |workspace| workspace.list_directory(&path, depth))
+    workspace.run(py, move |workspace| {
+        list_directory(&workspace, &path, depth)
+    })
 }
 
 #[pyfunction]
@@ -46,7 +52,7 @@ fn workspace_read_directory_tree(
     child_limit: usize,
 ) -> PyResult<NativeDirectoryTreeRead> {
     workspace.run(py, move |workspace| {
-        workspace.read_directory_tree(&path, depth, child_limit)
+        read_directory_tree(&workspace, &path, depth, child_limit)
     })
 }
 
@@ -58,7 +64,7 @@ fn workspace_resolve_observation(
     tag: String,
 ) -> PyResult<NativeObservationReceipt> {
     workspace.run(py, move |workspace| {
-        workspace.resolve_observation(&path, &tag)
+        resolve_observation(&workspace, &path, &tag).map(native_receipt)
     })
 }
 
@@ -71,7 +77,7 @@ fn workspace_validate_observed_lines(
     lines: Vec<usize>,
 ) -> PyResult<NativeObservationReceipt> {
     workspace.run(py, move |workspace| {
-        workspace.validate_observed_lines(&path, &tag, &lines)
+        validate_observed_lines(&workspace, &path, &tag, &lines).map(native_receipt)
     })
 }
 
@@ -85,11 +91,11 @@ fn workspace_observe_source_lines(
     complete_presentation: bool,
 ) -> PyResult<NativeObservedSource> {
     workspace.run(py, move |workspace| {
-        workspace
-            .observe_source_lines(&path, &claims, &spans, complete_presentation)
-            .map(|(receipt, lines)| -> NativeObservedSource {
-                (receipt.into(), native_items(lines))
-            })
+        observe_source_lines(&workspace, &path, &claims, &spans, complete_presentation).map(
+            |(receipt, lines)| -> NativeObservedSource {
+                (native_receipt(receipt), native_lines(lines))
+            },
+        )
     })
 }
 
@@ -103,13 +109,18 @@ fn workspace_rehydrate_observation(
     complete_presentation: bool,
 ) -> PyResult<&'static str> {
     workspace.run(py, move |workspace| {
-        workspace
-            .rehydrate_observation(&path, &content_sha256, &line_numbers, complete_presentation)
-            .map(|status| match status {
-                RehydrationStatus::Restored => "restored",
-                RehydrationStatus::Stale => "stale",
-                RehydrationStatus::Skipped => "skipped",
-            })
+        rehydrate_observation(
+            &workspace,
+            &path,
+            &content_sha256,
+            &line_numbers,
+            complete_presentation,
+        )
+        .map(|status| match status {
+            RehydrationStatus::Restored => "restored",
+            RehydrationStatus::Stale => "stale",
+            RehydrationStatus::Skipped => "skipped",
+        })
     })
 }
 

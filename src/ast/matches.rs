@@ -1,12 +1,12 @@
 use ast_grep_core::meta_var::MetaVariable;
 use ast_grep_language::SupportLang;
+use ovid_native_core::WorkspaceEntry;
 
 use crate::ast::{
     language::canonical_name,
     source_range,
     types::{Capture, Match},
 };
-use crate::workspace::WorkspaceEntry;
 
 pub(crate) fn build_match<D>(
     candidate: &WorkspaceEntry,

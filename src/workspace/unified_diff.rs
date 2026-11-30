@@ -1,7 +1,9 @@
 use std::collections::HashSet;
 
+use ovid_native_core::{LineRange, NormalizedText};
+
+use crate::workspace::WorkspaceError;
 use crate::workspace::text_similarity::similarity;
-use crate::workspace::{LineRange, NormalizedText, WorkspaceError};
 
 pub(super) fn apply_unified_diff(
     current: &NormalizedText,

@@ -1,9 +1,8 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use ovid_native_core::Cancellation;
 use pyo3::prelude::*;
-
-pub(crate) use crate::workspace::Cancellation;
 
 pub type Position = (usize, usize, usize);
 pub type Range = (Position, Position);

@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use crate::workspace::WorkspaceError;
+use crate::WorkspaceError;
 
 pub(crate) fn canonical_root(value: &str) -> Result<PathBuf, WorkspaceError> {
     if value.contains('\0') {
@@ -22,7 +22,8 @@ pub(crate) fn canonical_root(value: &str) -> Result<PathBuf, WorkspaceError> {
     Ok(root)
 }
 
-pub(crate) fn relative_path(root: &Path, path: &Path) -> Result<String, WorkspaceError> {
+/// Returns `path` relative to `root` with `/` separators, or [`WorkspaceError::Path`].
+pub fn relative_path(root: &Path, path: &Path) -> Result<String, WorkspaceError> {
     let relative = path.strip_prefix(root).map_err(|_| {
         WorkspaceError::Path("workspace scanner returned an external path".to_owned())
     })?;
@@ -34,55 +35,25 @@ pub(crate) fn relative_path(root: &Path, path: &Path) -> Result<String, Workspac
         .join("/"))
 }
 
-pub(crate) fn resolve_contained_file(
-    root: &Path,
-    relative: &str,
-) -> Result<PathBuf, WorkspaceError> {
+/// Resolves the workspace-relative path of an existing regular file below the canonical `root`.
+///
+/// The path must stay relative, no component may be a symbolic link, and the target must stay
+/// below `root`. Returns [`WorkspaceError::Path`] for each other case.
+pub fn resolve_contained_file(root: &Path, relative: &str) -> Result<PathBuf, WorkspaceError> {
     resolve_contained_type(root, relative, fs::Metadata::is_file, "regular file")
 }
 
-pub(crate) fn resolve_contained_directory(
-    root: &Path,
-    relative: &str,
-) -> Result<PathBuf, WorkspaceError> {
+/// Resolves an existing directory below `root` with the rules of [`resolve_contained_file`].
+pub fn resolve_contained_directory(root: &Path, relative: &str) -> Result<PathBuf, WorkspaceError> {
     resolve_contained_type(root, relative, fs::Metadata::is_dir, "directory")
 }
 
-fn resolve_contained_type(
-    root: &Path,
-    relative: &str,
-    matches: fn(&fs::Metadata) -> bool,
-    kind: &str,
-) -> Result<PathBuf, WorkspaceError> {
-    let target = resolve_contained_entry(root, relative)?;
-    if !fs::metadata(&target).is_ok_and(|metadata| matches(&metadata)) {
-        return Err(WorkspaceError::Path(format!(
-            "path is not a {kind}: {relative}"
-        )));
-    }
-    Ok(target)
-}
-
-pub(crate) fn resolve_contained_entry(
-    root: &Path,
-    relative: &str,
-) -> Result<PathBuf, WorkspaceError> {
-    validate_relative(relative)?;
-    let joined = root.join(relative);
-    reject_symlink_components(root, &joined, relative)?;
-    let target = joined
-        .canonicalize()
-        .map_err(|error| WorkspaceError::Path(format!("cannot resolve {relative}: {error}")))?;
-    if !target.starts_with(root) {
-        return Err(WorkspaceError::Path(format!(
-            "path resolves outside the workspace: {relative}"
-        )));
-    }
-
-    Ok(target)
-}
-
-pub(crate) fn resolve_new_file(
+/// Resolves the workspace-relative path of a file that does not exist yet.
+///
+/// Each existing parent must be a directory and not a symbolic link. A missing parent is allowed
+/// only when `create_parents` is `true`. Returns [`WorkspaceError::Write`] when the path exists
+/// and [`WorkspaceError::Path`] for each other failure.
+pub fn resolve_new_file(
     root: &Path,
     relative: &str,
     create_parents: bool,
@@ -100,6 +71,86 @@ pub(crate) fn resolve_new_file(
     validate_new_parent(root, parent, relative, create_parents)?;
     Ok(target)
 }
+
+/// Normalizes a relative file path to `/` separators, or returns [`WorkspaceError::Path`].
+pub fn normalize_relative(value: &str) -> Result<String, WorkspaceError> {
+    let normalized = normalized_components(value)?;
+    if normalized.is_empty() {
+        return Err(WorkspaceError::Path(format!(
+            "workspace paths must identify a file: {value}"
+        )));
+    }
+
+    Ok(normalized.join("/"))
+}
+
+/// Normalizes a relative directory path with `.` as the root, or returns [`WorkspaceError::Path`].
+pub fn normalize_relative_directory(value: &str) -> Result<String, WorkspaceError> {
+    let normalized = normalized_components(value)?;
+    Ok(if normalized.is_empty() {
+        ".".to_owned()
+    } else {
+        normalized.join("/")
+    })
+}
+
+pub(crate) fn validate_relative(value: &str) -> Result<(), WorkspaceError> {
+    let separators = value.replace('\\', "/");
+    if separators.is_empty() || separators.contains('\0') {
+        return Err(WorkspaceError::Path(
+            "workspace paths must be non-empty and contain no NUL bytes".to_owned(),
+        ));
+    }
+
+    let path = Path::new(&separators);
+    let bytes = separators.as_bytes();
+    let windows_prefix = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+    if path.is_absolute()
+        || windows_prefix
+        || separators.starts_with("//")
+        || path
+            .components()
+            .any(|component| matches!(component, Component::Prefix(_) | Component::ParentDir))
+    {
+        return Err(WorkspaceError::Path(format!(
+            "workspace path must remain relative: {value}"
+        )));
+    }
+
+    Ok(())
+}
+
+fn resolve_contained_type(
+    root: &Path,
+    relative: &str,
+    matches: fn(&fs::Metadata) -> bool,
+    kind: &str,
+) -> Result<PathBuf, WorkspaceError> {
+    let target = resolve_contained_entry(root, relative)?;
+    if !fs::metadata(&target).is_ok_and(|metadata| matches(&metadata)) {
+        return Err(WorkspaceError::Path(format!(
+            "path is not a {kind}: {relative}"
+        )));
+    }
+    Ok(target)
+}
+
+fn resolve_contained_entry(root: &Path, relative: &str) -> Result<PathBuf, WorkspaceError> {
+    validate_relative(relative)?;
+    let joined = root.join(relative);
+    reject_symlink_components(root, &joined, relative)?;
+    let target = joined
+        .canonicalize()
+        .map_err(|error| WorkspaceError::Path(format!("cannot resolve {relative}: {error}")))?;
+    if !target.starts_with(root) {
+        return Err(WorkspaceError::Path(format!(
+            "path resolves outside the workspace: {relative}"
+        )));
+    }
+
+    Ok(target)
+}
+
 fn reject_symlink_components(
     root: &Path,
     target: &Path,
@@ -170,52 +221,6 @@ fn validate_new_parent(
     }
 
     Ok(())
-}
-
-pub(crate) fn validate_relative(value: &str) -> Result<(), WorkspaceError> {
-    let separators = value.replace('\\', "/");
-    if separators.is_empty() || separators.contains('\0') {
-        return Err(WorkspaceError::Path(
-            "workspace paths must be non-empty and contain no NUL bytes".to_owned(),
-        ));
-    }
-
-    let path = Path::new(&separators);
-    let bytes = separators.as_bytes();
-    let windows_prefix = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
-    if path.is_absolute()
-        || windows_prefix
-        || separators.starts_with("//")
-        || path
-            .components()
-            .any(|component| matches!(component, Component::Prefix(_) | Component::ParentDir))
-    {
-        return Err(WorkspaceError::Path(format!(
-            "workspace path must remain relative: {value}"
-        )));
-    }
-
-    Ok(())
-}
-
-pub(crate) fn normalize_relative(value: &str) -> Result<String, WorkspaceError> {
-    let normalized = normalized_components(value)?;
-    if normalized.is_empty() {
-        return Err(WorkspaceError::Path(format!(
-            "workspace paths must identify a file: {value}"
-        )));
-    }
-
-    Ok(normalized.join("/"))
-}
-
-pub(crate) fn normalize_relative_directory(value: &str) -> Result<String, WorkspaceError> {
-    let normalized = normalized_components(value)?;
-    Ok(if normalized.is_empty() {
-        ".".to_owned()
-    } else {
-        normalized.join("/")
-    })
 }
 
 fn normalized_components(value: &str) -> Result<Vec<String>, WorkspaceError> {

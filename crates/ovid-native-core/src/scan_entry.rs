@@ -5,11 +5,9 @@ use std::{
 
 use ignore::DirEntry;
 
-use crate::workspace::path::relative_path;
-use crate::workspace::selection::{Selection, explicitly_selected_file, selected};
-use crate::workspace::{
-    MetadataLevel, ScanFileKind, WorkspaceEntry, WorkspaceError, WorkspaceFileType,
-};
+use crate::path::relative_path;
+use crate::selection::{Selection, explicitly_selected_file, selected};
+use crate::{MetadataLevel, ScanFileKind, WorkspaceEntry, WorkspaceError, WorkspaceFileType};
 
 pub(super) struct ScanCandidate {
     entry: DirEntry,

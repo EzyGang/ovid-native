@@ -1,12 +1,12 @@
 use std::fs;
 
+use ovid_native_core::{Cancellation, Workspace};
 use tempfile::TempDir;
 
 use crate::search::SearchError;
 use crate::search::glob::glob;
 use crate::search::grep::grep;
 use crate::search::types::{GlobRequest, GrepRequest};
-use crate::workspace::{Cancellation, Workspace};
 
 fn workspace() -> TempDir {
     let root = tempfile::tempdir().expect("temporary workspace");

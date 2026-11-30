@@ -1,10 +1,10 @@
 use std::fs;
 
-use crate::files::FilesState;
+use ovid_native_core::{Workspace, WorkspacePolicy, sha256};
+
+use crate::files::{EditPolicy, FilesState};
 use crate::workspace::hashline_types::{HashlineOperation, HashlineSection};
-use crate::workspace::{
-    EditPolicy, EditResult, Workspace, WorkspaceError, WorkspacePolicy, sha256,
-};
+use crate::workspace::{EditResult, WorkspaceError, read_file};
 
 fn register_operation(kind: &str, line: usize, hash: &str) -> HashlineOperation {
     let ranged = kind == "cut_range";
@@ -26,7 +26,7 @@ fn apply(
     kind: &str,
     line: usize,
 ) -> Result<EditResult, WorkspaceError> {
-    let read = files.workspace().read_file(path, &[])?;
+    let read = read_file(files.workspace(), path, &[])?;
     let operation = register_operation(kind, line, &read.lines[line - 1].short_hash);
     let context = files.capture_mutation(Some("hashline".to_owned()))?;
     files.apply_hashline(

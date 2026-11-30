@@ -2,10 +2,10 @@ use std::fs;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use ovid_native_core::Workspace;
 use tempfile::TempDir;
 
 use super::{CommandCancellation, CommandError, CommandRequest, execute};
-use crate::workspace::Workspace;
 
 #[test]
 fn command_runs_in_workspace_with_environment_and_merged_output() {

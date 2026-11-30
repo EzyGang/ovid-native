@@ -1,14 +1,14 @@
 use std::fs;
 use std::path::PathBuf;
 
+use ovid_native_core::Cancellation;
 use tempfile::TempDir;
 
 use crate::ast::AstError;
 use crate::ast::rewrite::{apply, preview};
 use crate::ast::search::search;
 use crate::ast::types::{
-    Cancellation, Limits, NativeAstCancellation, RewriteRequest, ScanOptions, SearchRequest,
-    SourceScope,
+    Limits, NativeAstCancellation, RewriteRequest, ScanOptions, SearchRequest, SourceScope,
 };
 
 fn cancellation() -> Cancellation {
