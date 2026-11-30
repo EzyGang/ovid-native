@@ -1,3 +1,6 @@
+// The capsule exposes the workspace through a versioned C ABI. It is the reviewed unsafe module.
+#[allow(unsafe_code)]
+mod capsule;
 pub(crate) mod errors;
 mod lifecycle;
 mod reads;

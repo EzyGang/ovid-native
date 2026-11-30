@@ -53,8 +53,8 @@ jobs:
       # `uv run` without `--no-sync` installs the project, which compiles a release build of the extension.
       - name: Check Python formatting and lint
         run: |
-          uv run --no-sync ruff format --check ./python/ovid_native ./tests ./benchmarks
-          uv run --no-sync ruff check ./python/ovid_native ./tests ./benchmarks
+          uv run --no-sync ruff format --check ./python/ovid_native ./tests ./benchmarks ./examples
+          uv run --no-sync ruff check ./python/ovid_native ./tests ./benchmarks ./examples
         working-directory: ovid-native
       - name: Check Python types
         run: uv run --no-sync task ty-lint
@@ -79,10 +79,21 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # One command packages both crates. Cargo verifies ovid-native-core against the packaged
-      # ovid-native-process, because that version is not on crates.io before its release.
+      - name: Install uv and Python
+        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          python-version: '3.14'
+          enable-cache: false
+      # The pyo3 build script of ovid-native-ext needs a Python 3.14 interpreter for `abi3-py314`.
+      - name: Select Python 3.14 for PyO3
+        run: |
+          uv python install 3.14
+          echo "PYO3_PYTHON=$(uv python find 3.14)" >> "$GITHUB_ENV"
+      # One command packages all crates in dependency order. Cargo verifies each crate against the
+      # packaged crates that it depends on, because those versions are not on crates.io before a release.
+      # The verification builds ovid-native-ext with the interpreter in PYO3_PYTHON.
       - name: Dry-run the crate publication
-        run: cargo publish --dry-run --locked -p ovid-native-process -p ovid-native-core
+        run: cargo publish --dry-run --locked -p ovid-native-process -p ovid-native-core -p ovid-native-ext
 
   tests:
     name: Tests and build (${{ matrix.os }})
@@ -125,6 +136,12 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked --no-install-project
         working-directory: ovid-native
+      # Windows Rust test binaries load python3.dll from PATH. The runner image puts an older Python first, and
+      # its python3.dll does not export the abi3-py314 symbols, such as `Py_TYPE`. Put the 3.14 base install first.
+      - name: Put the Python 3.14 DLLs on PATH
+        if: runner.os == 'Windows'
+        run: uv run --no-sync python -c "import sys; print(sys.base_prefix)" >> $env:GITHUB_PATH
+        working-directory: ovid-native
       # `uv run` without `--no-sync` installs the project, which compiles a release build of the extension.
       - name: Run Rust tests
         run: uv run --no-sync task rust-tests
@@ -152,3 +169,92 @@ jobs:
           path: ovid-native/target/wheels/*
           if-no-files-found: error
           retention-days: 7
+
+  rust-extension-example:
+    name: Rust extension example (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+          - macos-latest
+    # The main build uses the stable toolchain from rust-toolchain.toml. The example uses another
+    # rustc minor version, so the job proves that the capsule ABI does not depend on the compiler.
+    env:
+      EXAMPLE_TOOLCHAIN: '1.97'
+    steps:
+      - name: Check out ovid-native
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: ovid-native
+          persist-credentials: false
+      - name: Check out ovid-core
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: EzyGang/ovid-core
+          path: ovid-core
+          persist-credentials: false
+      - name: Install uv and Python
+        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          python-version: '3.14'
+          working-directory: ovid-native
+          enable-cache: true
+          # The test jobs save the same cache key. Two writers of one key race.
+          save-cache: false
+          cache-dependency-glob: |
+            uv.lock
+            ../ovid-core/uv.lock
+      - name: Restore Rust build cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            ovid-native
+            ovid-native/examples/rust-extension
+          shared-key: rust-extension-example
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install the example toolchain
+        run: rustup toolchain install ${{ env.EXAMPLE_TOOLCHAIN }} --profile minimal --component rustfmt --component clippy
+      - name: Check that the toolchains have different minor versions
+        shell: bash
+        run: |
+          main="$(rustc --version)"
+          example="$(rustc +"$EXAMPLE_TOOLCHAIN" --version)"
+          echo "Main build: $main"
+          echo "Example build: $example"
+          if [ "$(cut -d. -f2 <<<"$main")" = "$(cut -d. -f2 <<<"$example")" ]; then
+            echo "Set EXAMPLE_TOOLCHAIN to another minor version than the stable toolchain." >&2
+            exit 1
+          fi
+        working-directory: ovid-native
+      - name: Install dependencies
+        run: uv sync --locked --no-install-project
+        working-directory: ovid-native
+      - name: Build the ovid-native wheel with the stable toolchain
+        run: uv run --no-sync maturin build --locked --out dist
+        working-directory: ovid-native
+      - name: Install the ovid-native wheel
+        shell: bash
+        run: uv pip install --no-deps dist/*.whl
+        working-directory: ovid-native
+      - name: Check the example Rust formatting and lint
+        env:
+          RUSTUP_TOOLCHAIN: ${{ env.EXAMPLE_TOOLCHAIN }}
+        run: |
+          cargo fmt --check
+          uv run --no-sync --project ../.. cargo clippy --locked --all-targets -- -D warnings
+        working-directory: ovid-native/examples/rust-extension
+      - name: Build the example with the example toolchain
+        env:
+          RUSTUP_TOOLCHAIN: ${{ env.EXAMPLE_TOOLCHAIN }}
+        run: uv run --no-sync --project ../.. maturin develop --locked
+        working-directory: ovid-native/examples/rust-extension
+      - name: Check the example Python types
+        run: uv run --no-sync --project ../.. ty check python
+        working-directory: ovid-native/examples/rust-extension
+      - name: Run the example tests
+        run: uv run --no-sync --project ../.. pytest
+        working-directory: ovid-native/examples/rust-extension

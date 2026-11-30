@@ -278,6 +278,15 @@ Subclass `WorkspaceCapability` from `ovid_native.workspace.capability` to add yo
 
 A domain that must share the workspace session, such as git or a language server, is a workspace extension. Implement `WorkspaceExtension` from `ovid_native.workspace.extensions` with a namespaced `id`, such as `acme.git`, and an async `close()`. Register its factory with `WorkspaceSessionBuilder.with_extension(factory)`. `session.features` then contains the extension ID, and `session.extension('acme.git', GitService)` returns the instance. Override `_required_features` in your capability to require the ID. An independent domain uses its own service key and subclasses `ServiceCapability` from `ovid_core.plugins` directly.
 
+A Rust extension shares the same workspace through a versioned C ABI capsule. Build a PyO3 extension on the published `ovid-native-ext` crate:
+
+- `NativeWorkspaceSession.extension_workspace_v1()` returns the native workspace value and a change publisher. It refuses a rootless session and a session with provider overrides.
+- `BorrowedWorkspace::from_py` reads the capsule of the native workspace value. It checks the capsule name, the ABI version, and the table size.
+- The Rust code holds the shared write lock, records each change with `mark_file_changed`, and can check the lines that a reader observed.
+- The Python wrapper publishes each change with the publisher, so FFF in `watch` mode sees it.
+
+[`examples/rust-extension`](examples/rust-extension) is a complete workspace extension. Its CI job builds it with another Rust compiler version than the `ovid-native` wheel.
+
 The [extension guide](https://github.com/EzyGang/ovid-core/blob/main/docs/content/native/extend.md) lists the public modules and the versioning promise. Modules with a leading underscore are private.
 
 ## Safety and ownership

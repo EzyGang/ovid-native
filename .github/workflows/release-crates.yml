@@ -1,0 +1,51 @@
+name: Release crates
+
+on:
+  push:
+    tags:
+      - 'crates-v*'
+
+concurrency:
+  group: release-crates
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  publish:
+    name: Publish crates
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Check out ovid-native
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install uv and Python
+        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          python-version: '3.14'
+          enable-cache: false
+      # The pyo3 build script of ovid-native-ext needs a Python 3.14 interpreter for `abi3-py314`.
+      - name: Select Python 3.14 for PyO3
+        run: |
+          uv python install 3.14
+          echo "PYO3_PYTHON=$(uv python find 3.14)" >> "$GITHUB_ENV"
+      # The tag names the workspace version. Each workspace package has that version, and each internal
+      # dependency pins it exactly.
+      - name: Check the tag against the crate versions
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          cargo metadata --format-version 1 --no-deps --locked | jq --exit-status --arg version "${TAG#crates-v}" '
+            all(.packages[]; .version == $version)
+            and all(.packages[].dependencies[] | select(.name | startswith("ovid-native")); .req == "=" + $version)
+          '
+      # One command publishes the crates in dependency order. The verification builds
+      # ovid-native-ext with the interpreter in PYO3_PYTHON.
+      - name: Publish the crates
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: cargo publish --locked -p ovid-native-process -p ovid-native-core -p ovid-native-ext

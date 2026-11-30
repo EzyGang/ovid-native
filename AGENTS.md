@@ -38,11 +38,12 @@ Keep the PyO3 boundary small. Pass validated scalars or purpose-built native val
 
 ## Folder structure
 
-Mirror each domain across Rust, Python, tests, and documentation. The Cargo workspace root is the `ovid-native` extension. The published library crates in `crates/` do not use PyO3:
+Mirror each domain across Rust, Python, tests, and documentation. The Cargo workspace root is the `ovid-native` extension. The published `ovid-native-core` and `ovid-native-process` crates do not use PyO3. The published `ovid-native-ext` crate gives third-party PyO3 extensions access to the workspace capsule:
 
 ```text
 crates/
 ├── ovid-native-core/                 Published workspace handle, path containment, scan, and observation ledger
+├── ovid-native-ext/                  Published capsule ABI and safe workspace access for third-party extensions
 └── ovid-native-process/              Published process scopes, pseudoterminals, and orphan cleanup
 src/
 ├── <domain>/                         Rust algorithms and PyO3 exports
@@ -55,6 +56,7 @@ python/ovid_native/
 tests/
 └── test_<domain>_*.py                Python and installed-extension contracts
 benchmarks/                           Public end-to-end performance contracts
+examples/rust-extension/              Third-party Rust extension example, outside the Cargo workspace
 ../ovid-core/docs/content/native/     User guides
 ```
 
@@ -88,6 +90,7 @@ Generated extensions, Python caches, `target/`, `dist/`, coverage output, and do
 - Follow semantic versioning independently from `ovid-core`.
 - Declare the supported `ovid-core` range in `pyproject.toml`.
 - Increment the native API version from `_native.runtime_info()` when Python and Rust become incompatible.
+- A pushed `crates-v<version>` tag publishes `ovid-native-process`, `ovid-native-core`, and `ovid-native-ext`. The tag version must equal the workspace version and every internal version pin.
 
 ## Development commands
 
@@ -147,7 +150,7 @@ Each source distribution must contain all Rust source and workspace dependencies
 
 ## Rust rules
 
-Target stable Rust with edition 2024. `rustfmt` and Clippy control formatting and linting. Unsafe Rust is forbidden unless a reviewed native operation cannot use a safe abstraction.
+Target stable Rust with edition 2024. `rustfmt` and Clippy control formatting and linting. Unsafe Rust is forbidden unless a reviewed native operation cannot use a safe abstraction. The "Extension ABI" section names the only places that can contain unsafe Rust.
 
 ### Types and errors
 
@@ -204,11 +207,27 @@ Documentation comments state API guarantees. Do not explain private code that is
 - Do not keep borrowed Python values across an await point.
 - Long operations receive and check cooperative cancellation state.
 - Cross the boundary once per result or bounded stream item, not once per byte or AST node.
-- Do not expose pointers, Rust lifetimes, Tokio handles, Pydantic AI values, or provider SDK objects.
+- Do not expose pointers, Rust lifetimes, Tokio handles, Pydantic AI values, or provider SDK objects. A versioned C ABI capsule is the only allowed pointer exposure.
 - Start runtimes and worker pools lazily from explicit operations, not during module loading.
 - Native code is trusted in-process code, not a sandbox. Python tool wrappers must keep Ovid approval and policy checks.
 
 Free-threaded CPython support is explicit. Do not mark the module GIL-independent until every export and native handle is thread-safe and tested on Python 3.14t.
+
+## Extension ABI
+
+`NativeWorkspace.__ovid_capsule__()` returns a capsule named `ovid_native.workspace.v1`. The capsule holds the `OvidWorkspaceApiV1` function table from `ovid_native_ext::abi`. Third-party extensions call the table through `ovid_native_ext::BorrowedWorkspace`. Python code gets the capsule owner from `NativeWorkspaceSession.extension_workspace_v1()`.
+
+- Keep the table `#[repr(C)]`. Never expose a Rust layout, such as `Arc`, through the table.
+- Start each table version with the `u32` fields `abi_version` and `struct_size`.
+- Add a field only at the end of the table, and increase `struct_size`. A consumer checks that `struct_size` covers each field that it reads.
+- For a breaking change, use a new capsule name and increment the major `abi_version`.
+- Make every entry `extern "C"`. Each entry catches panics and returns an `OvidStatus`. A panic must not cross the C ABI.
+- Keep `retain` and `release` balanced. The capsule owns one handle reference and releases it when Python destroys the capsule.
+- Publish change events at the Python level with `WorkspaceChangePublisher`. The capsule never calls Python.
+- Put unsafe Rust only in `crates/ovid-native-process`, the capsule module `src/workspace/python/capsule`, and `crates/ovid-native-ext`.
+- The capsule module holds the only `#[allow(unsafe_code)]` of the `ovid-native` crate. The `ovid-native` crate denies `unsafe_code`, and `ovid-native-core` forbids it.
+- Give each unsafe block a `// SAFETY:` comment. Deny `unsafe_op_in_unsafe_fn` and `clippy::undocumented_unsafe_blocks` in each unsafe place.
+- Build `examples/rust-extension` in CI with another rustc minor version than the main build. Run its tests against the new `ovid-native` wheel.
 
 ## Capabilities and platform behavior
 

@@ -9,25 +9,22 @@ from ovid_native import _native
 from ovid_native.ast.models import AstLimits
 from ovid_native.command.engine import reap_orphans
 from ovid_native.command.models import WorkspaceReapReport
-from ovid_native.execution import run_native_translated
 from ovid_native.files.edit_modes import EditMode, EditModeId, EditModeProvider, EditModeState
 from ovid_native.files.policy import EditPolicy, EditPolicyState
+from ovid_native.workspace._extension_registry import NativeWorkspaceExtensions, validate_edit_mode_providers
 from ovid_native.workspace._native_workspace import create_native_workspace
 from ovid_native.workspace._services import (
-    NativeWorkspaceExtensions,
     NativeWorkspaceIdentity,
     NativeWorkspaceServices,
     WorkspaceProviderOverrides,
     initialize_workspace_state,
-    validate_edit_mode_providers,
 )
 from ovid_native.workspace.errors import (
-    _ERROR_TRANSLATOR,
     WorkspaceClosedError,
     WorkspaceConfigurationError,
     WorkspaceOperationUnavailableError,
 )
-from ovid_native.workspace.extensions import WorkspaceExtensionFactory
+from ovid_native.workspace.extensions import ExtensionWorkspace, WorkspaceExtensionFactory
 from ovid_native.workspace.models import (
     WorkspaceAstProvider,
     WorkspaceCommandJobsProvider,
@@ -204,14 +201,7 @@ class NativeWorkspaceSession:
 
     async def recover(self) -> tuple[WorkspaceRecoveryReport, ...]:
         """Roll back the mutations that a lost process left in the state directory. Call it once at open."""
-        reports = await run_native_translated(
-            lambda: _native.workspace_recover(self._native),
-            translator=_ERROR_TRANSLATOR,
-        )
-        return tuple(
-            WorkspaceRecoveryReport(mutation_id=mutation_id, restored=tuple(restored), conflicts=tuple(conflicts))
-            for mutation_id, restored, conflicts in reports
-        )
+        return await self._services.recover()
 
     async def reap_orphans(self) -> WorkspaceReapReport:
         """Stop the recorded processes of dead hosts in the state directory. Call it once at open, after recover()."""
@@ -237,6 +227,11 @@ class NativeWorkspaceSession:
     def extension[Extension](self, extension_id: str, type_: type[Extension]) -> Extension:
         self._require(extension_id)
         return self._extensions.get(extension_id, type_)
+
+    def extension_workspace_v1(self) -> ExtensionWorkspace:
+        """Return the capsule owner and the change publisher for a Rust extension that uses capsule ABI v1."""
+        self._require(WorkspaceOperation.CHANGE_EVENTS)
+        return self._services.extension_workspace(rootless=self._root is None)
 
     def _require_service[Service](self, operation: WorkspaceOperation, service: Service | None) -> Service:
         self._require(operation)

@@ -1,0 +1,23 @@
+[package]
+name = "acme-text-writer"
+description = "Example Rust workspace extension on the published ovid-native crates"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "MIT"
+publish = false
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+ovid-native-core = { path = "../../crates/ovid-native-core", version = "=0.1.0" }
+ovid-native-ext = { path = "../../crates/ovid-native-ext", version = "=0.1.0" }
+pyo3 = { version = "0.29.0", features = ["abi3-py314"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# The example is its own Cargo workspace. The ovid-native build and `cargo test --workspace` skip it.
+[workspace]
