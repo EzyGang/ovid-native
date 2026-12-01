@@ -1431,15 +1431,17 @@ requires-dist = [
     { name = "pydantic-ai-harness", extras = ["skills"], specifier = ">=0.71.0,<0.72.0" },
     { name = "pydantic-ai-slim", extras = ["ag-ui"], marker = "extra == 'server-ag-ui'", specifier = ">=2.71.0,<2.72.0" },
     { name = "pydantic-ai-slim", extras = ["anthropic", "bedrock", "bedrock-mantle", "cohere", "google", "groq", "huggingface", "mcp", "mistral", "openai", "openrouter", "xai", "zai"], specifier = ">=2.71.0,<3" },
+    { name = "pydantic-ai-slim", extras = ["duckduckgo"], marker = "extra == 'web-search'", specifier = ">=2.71.0,<2.72.0" },
+    { name = "pydantic-ai-slim", extras = ["web-fetch"], marker = "extra == 'web-fetch'", specifier = ">=2.71.0,<2.72.0" },
     { name = "starlette", marker = "extra == 'server'", specifier = ">=0.46.2,<2.0.0" },
     { name = "uvicorn", marker = "extra == 'server'", specifier = ">=0.38.0,<1.0.0" },
 ]
-provides-extras = ["server", "server-ag-ui"]
+provides-extras = ["server", "server-ag-ui", "web-fetch", "web-search"]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "coverage", extras = ["toml"], specifier = ">=7.15.2" },
-    { name = "pydantic-ai-slim", extras = ["ag-ui", "anthropic"], specifier = ">=2.71.0,<2.72.0" },
+    { name = "pydantic-ai-slim", extras = ["ag-ui", "anthropic", "duckduckgo", "web-fetch"], specifier = ">=2.71.0,<2.72.0" },
     { name = "pytest", specifier = ">=9.1.1" },
     { name = "pytest-asyncio", specifier = ">=1.4.0" },
     { name = "pytest-cov", specifier = ">=7.1.0" },
