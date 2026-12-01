@@ -1,3 +1,5 @@
+import sys
+
 import pytest
 from pytest_mock import MockerFixture
 
@@ -11,6 +13,13 @@ def test_runtime_info_reports_native_build() -> None:
     assert info.api_version == 22
     assert info.operating_system in {'linux', 'macos', 'windows'}
     assert info.architecture
+
+
+def test_native_import_keeps_the_gil_enabled() -> None:
+    is_gil_enabled = getattr(sys, '_is_gil_enabled', lambda: True)
+
+    assert _native.__name__ == 'ovid_native._native'
+    assert is_gil_enabled()
 
 
 def test_native_compatibility_rejects_a_mismatched_extension(mocker: MockerFixture) -> None:
