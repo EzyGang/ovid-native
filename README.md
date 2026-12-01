@@ -48,6 +48,7 @@ Every wheel contains the full native API. The same package supports direct Pytho
 | Repeated search | Long-lived FFF indexes for path and content lookup |
 | Structural code work | ast-grep search and staged rewrites |
 | Guarded file changes | Bounded reads, observations, writes, and patches |
+| Documents and tables | A `DocumentReader` contract and generic read-only tools for reader packages |
 | Workspace commands | Embedded Bash-compatible execution with bounded output, cancellation, and process-tree cleanup |
 | Typed Python API | Pydantic request and result models |
 | Agent tools | Explicit Ovid capabilities with approval metadata |
@@ -208,6 +209,29 @@ Use ast-grep patterns to find code by structure. Preview each rewrite before app
 
 [Read the AST guide](https://github.com/EzyGang/ovid-core/blob/main/docs/content/native/ast.md)
 
+### Documents and tables
+
+Ovid Native contains no document parsers. A separate reader package adds them as workspace extensions. `ovid_native.documents` gives the reader contract and three read-only tools:
+
+- `inspect_file`: size, MIME type, the readers that can open the file, and the SHA-256 digest when the file is within the input byte cap. It needs no reader.
+- `extract_document`: pages or sections as Markdown, through a reader.
+- `read_table`: the header and a window of rows and columns, through a reader.
+
+A reader implements `DocumentReader`. It declares its `formats`, for example `application/pdf` and `.pdf`, and its `operations`, `extract` and `table`. Register it with `WorkspaceSessionBuilder.with_extension()`, or from a plugin `service_configurator` with `require_workspace_builder`. When two readers declare one format, set `prefer={'.pdf': 'acme.pdf'}` on `DocumentsCapability`.
+
+The capability applies one policy to all readers:
+
+- It refuses a rootless session and a path outside the workspace root.
+- It checks the input byte cap before a reader runs.
+- Page, row, and column caps truncate each result and give the next offset.
+- A file cap bounds the original file that `extract_document` returns with `include_original=True`.
+- A `DocumentReadError` from a reader, a missing reader, and a failed cap give diagnostic text in a successful result.
+- The results never authorize edits.
+
+Readers own their cancellation. The capability adds no timeout.
+
+[Read the documents guide](https://github.com/EzyGang/ovid-core/blob/main/docs/content/native/documents.md)
+
 ## Add tools to an agent
 
 Create one workspace session and add only the capabilities the agent needs:
@@ -245,6 +269,7 @@ Pass the definition to an Ovid Core `AgentFactory`. Call `await workspace.close(
 | `SearchCapability` | `ovid_native.search` | `glob` and `grep` |
 | `FffCapability` | `ovid_native.fff` | `find_files`, indexed `grep`, `multi_grep`, and optional `glob` |
 | `AstCapability` | `ovid_native.ast` | `ast_grep`, `ast_edit_preview`, and `ast_edit_apply` |
+| `DocumentsCapability` | `ovid_native.documents` | `inspect_file`, `extract_document`, and `read_table` |
 
 Capabilities share the workspace root, native handle, observations, and lifecycle. Agent construction fails when a required service is missing.
 
@@ -302,7 +327,7 @@ The application owns:
 - workspace and index lifetime
 - user-facing errors and fallbacks
 
-Workspace file, search, and AST operations reject paths outside the workspace. Long operations support cooperative cancellation. File changes check policy and current observations.
+Workspace file, search, AST, and document operations reject paths outside the workspace. Long operations support cooperative cancellation. File changes check policy and current observations.
 
 ## Platforms
 

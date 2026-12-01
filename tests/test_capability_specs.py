@@ -15,6 +15,7 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pytest_mock import MockerFixture
 
 from ovid_native.ast import AstCapability
+from ovid_native.documents import DocumentsCapability
 from ovid_native.fff import FffCapability
 from ovid_native.files import WorkspaceFilesCapability
 from ovid_native.search import SearchCapability
@@ -26,6 +27,7 @@ NATIVE_TYPES: tuple[type[BaseCapability[Any]], ...] = (
     SearchCapability,
     FffCapability,
     AstCapability,
+    DocumentsCapability,
 )
 
 
@@ -73,7 +75,9 @@ def run_agent(agent_factory: AgentFactory, root: Path) -> tuple[tuple[str, str],
     return asyncio.run(run())
 
 
-@pytest.mark.parametrize('name', ['ovid_native.files', 'ovid_native.search', 'ovid_native.fff', 'ovid_native.ast'])
+@pytest.mark.parametrize(
+    'name', ['ovid_native.files', 'ovid_native.search', 'ovid_native.fff', 'ovid_native.ast', 'ovid_native.documents']
+)
 def test_configuration_builds_native_capability(tmp_path: Path, mocker: MockerFixture, name: str) -> None:
     specs = (CapabilitySpecConfig(type=name),)
 
