@@ -7,6 +7,7 @@ use ovid_native_core::{WorkControl, WorkStopped};
 use crate::search::{SearchError, types::GrepRequest};
 use crate::workspace::WorkspaceError;
 
+#[derive(Clone)]
 pub(crate) enum CompiledMatcher {
     Rust(grep_regex::RegexMatcher),
     Pcre2(grep_pcre2::RegexMatcher),
@@ -70,8 +71,20 @@ where
     }
 }
 
+pub(crate) fn build_searcher(request: &GrepRequest) -> Searcher {
+    SearcherBuilder::new()
+        .line_number(true)
+        .multi_line(request.multiline)
+        .before_context(request.context_before)
+        .after_context(request.context_after)
+        .binary_detection(BinaryDetection::quit(b'\0'))
+        .bom_sniffing(false)
+        .build()
+}
+
 pub(crate) fn collect_matches<M>(
     matcher: &M,
+    searcher: &mut Searcher,
     source: &[u8],
     request: &GrepRequest,
     control: &WorkControl,
@@ -79,14 +92,6 @@ pub(crate) fn collect_matches<M>(
 where
     M: Matcher,
 {
-    let mut searcher = SearcherBuilder::new()
-        .line_number(true)
-        .multi_line(request.multiline)
-        .before_context(request.context_before)
-        .after_context(request.context_after)
-        .binary_detection(BinaryDetection::quit(b'\0'))
-        .bom_sniffing(false)
-        .build();
     let mut sink = MatchSink {
         matcher,
         control,

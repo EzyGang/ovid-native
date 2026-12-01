@@ -1,0 +1,150 @@
+use std::fs;
+use std::ops::ControlFlow;
+use std::path::Path;
+
+use ovid_native_core::{
+    MetadataLevel, ScanFileKind, ScanOrder, ScanRequest, WorkCompletion, WorkControl, Workspace,
+};
+
+use crate::search::SearchError;
+use crate::search::grep::{SearchPage, grep};
+use crate::search::grep_file::search_entry;
+use crate::search::grep_matcher::{build_searcher, compile_pattern};
+use crate::search::tests::grep_request;
+use crate::search::types::{GrepRequest, NativeGrepResult};
+
+const NAMES: [&str; 7] = ["a", "a.rs", "a-b", "b.txt", "B", "z", "z.rs"];
+const LINES: [&str; 4] = ["needle", "other", "needle and needle", "need"];
+
+struct Rng(u64);
+
+#[test]
+fn streamed_grep_equals_sequential_grep_for_random_fixtures() {
+    for seed in 0..100 {
+        let mut rng = Rng(seed);
+        let root = tempfile::tempdir().expect("workspace");
+        let mut files = Vec::new();
+        populate(&mut rng, root.path(), "", 0, &mut files);
+        if !files.is_empty() && link(&root.path().join(&files[0]), &root.path().join("link.rs")) {
+            files.extend(vec!["link.rs".to_owned(); 2]);
+        }
+        let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
+        for _ in 0..4 {
+            let request = random_request(&mut rng, &files);
+
+            let streamed = grep(&workspace, request.clone());
+            let sequential = sequential_grep(&workspace, &request);
+            assert_eq!(
+                format!("{streamed:?}"),
+                format!("{sequential:?}"),
+                "seed {seed}: {:?} {:?}",
+                request.paths,
+                (
+                    request.file_offset,
+                    request.file_limit,
+                    request.max_scan_files
+                )
+            );
+        }
+    }
+}
+
+fn sequential_grep(
+    workspace: &Workspace,
+    request: &GrepRequest,
+) -> Result<NativeGrepResult, SearchError> {
+    let compiled = compile_pattern(request)?;
+    let control = WorkControl::new(request.cancellation.clone(), None);
+    let mut searcher = build_searcher(request);
+    let mut page = SearchPage::default();
+    let mut stopped = Ok(None);
+    let scan = ScanRequest {
+        selections: request.paths.clone(),
+        include_hidden: request.include_hidden,
+        respect_gitignore: request.respect_gitignore,
+        exclude_directories: request.exclude_directories.clone(),
+        file_kind: ScanFileKind::Files,
+        metadata: MetadataLevel::Minimal,
+        order: ScanOrder::Path,
+        max_files: request.max_scan_files,
+    };
+    let walked = workspace.scan_each(&scan, &control, |entry| {
+        let outcome = search_entry(&entry, request, &compiled.matcher, &mut searcher, &control);
+        stopped = page.apply(outcome, request);
+        match stopped {
+            Ok(None) => ControlFlow::Continue(()),
+            Ok(Some(_)) | Err(_) => ControlFlow::Break(()),
+        }
+    })?;
+    let completion = match (stopped?, walked) {
+        (Some(completion), _) => completion,
+        (None, ControlFlow::Continue(summary)) => summary.completion,
+        (None, ControlFlow::Break(())) => WorkCompletion::Complete,
+    };
+
+    Ok(page.finish(request, &compiled, completion))
+}
+
+fn random_request(rng: &mut Rng, files: &[String]) -> GrepRequest {
+    let mut request = grep_request(["needle", "needle", "need(?=le)", "o.h"][rng.below(4)]);
+    request.paths = vec![[".", ".", "**/*.rs", "**/*.txt"][rng.below(4)].to_owned()];
+    if !files.is_empty() && rng.below(2) == 0 {
+        request.paths.push(files[rng.below(files.len())].clone());
+    }
+    request.file_offset = rng.below(3);
+    request.file_limit = 1 + rng.below(3);
+    request.matches_per_file = 1 + rng.below(3);
+    request.max_grep_matches = 1 + rng.below(8);
+    request.max_scan_files = [1 + rng.below(3), 1 + rng.below(files.len() + 3)][rng.below(2)];
+    request.max_file_bytes = [8, 4096][rng.below(2)];
+    request.large_file_mode = ["skip", "prefix"][rng.below(2)].to_owned();
+    request.context_before = rng.below(2);
+    request
+}
+
+fn populate(rng: &mut Rng, root: &Path, prefix: &str, depth: usize, files: &mut Vec<String>) {
+    for name in NAMES {
+        if rng.below(3) != 0 {
+            continue;
+        }
+        let relative = match prefix {
+            "" => name.to_owned(),
+            _ => format!("{prefix}/{name}"),
+        };
+        if depth < 3 && rng.below(2) == 0 {
+            fs::create_dir(root.join(&relative)).expect("directory");
+            populate(rng, root, &relative, depth + 1, files);
+            continue;
+        }
+        let mut content = (0..rng.below(4))
+            .map(|_| LINES[rng.below(LINES.len())])
+            .collect::<Vec<_>>()
+            .join("\n");
+        if rng.below(10) == 0 {
+            content.push('\0');
+        }
+        fs::write(root.join(&relative), content).expect("file");
+        files.push(relative);
+    }
+}
+
+#[cfg(unix)]
+fn link(target: &Path, path: &Path) -> bool {
+    std::os::unix::fs::symlink(target, path).expect("symbolic link");
+    true
+}
+
+#[cfg(not(unix))]
+fn link(_target: &Path, _path: &Path) -> bool {
+    false
+}
+
+impl Rng {
+    fn below(&mut self, bound: usize) -> usize {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut value = self.0;
+        value = (value ^ (value >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        value = (value ^ (value >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        usize::try_from((value ^ (value >> 31)) % bound as u64).expect("bound fits usize")
+    }
+}

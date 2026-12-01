@@ -6,10 +6,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use fs2::FileExt;
 
-use crate::{
-    ObservationLedger, PolicyGeneration, ScanRequest, ScanResult, WorkControl, WorkspaceError,
-    WorkspacePolicy, path, scan, sha256,
-};
+use crate::{ObservationLedger, PolicyGeneration, WorkspaceError, WorkspacePolicy, path, sha256};
 
 /// A shared handle to one workspace root.
 ///
@@ -193,21 +190,6 @@ impl Workspace {
         let mut current = self.lock(&self.state.policy)?;
         current.replace(policy);
         Ok(current.clone())
-    }
-
-    /// Lists the workspace entries that `request` selects.
-    ///
-    /// The scan does not follow directory symbolic links. It returns a symbolic link to a file
-    /// only when a selection names that link exactly. A deadline ends the scan with
-    /// [`crate::WorkCompletion::DeadlineReached`]. A cancellation returns
-    /// [`WorkspaceError::Cancelled`].
-    pub fn scan(
-        &self,
-        request: &ScanRequest,
-        control: &WorkControl,
-    ) -> Result<ScanResult, WorkspaceError> {
-        self.ensure_open()?;
-        scan::scan(&self.state.canonical_root, request, control)
     }
 
     fn with_root(root: PathBuf, state_dir: Option<PathBuf>) -> Self {

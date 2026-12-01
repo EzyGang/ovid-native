@@ -100,3 +100,14 @@ pub struct ScanResult {
     /// The reason that the scan stopped.
     pub completion: WorkCompletion,
 }
+
+/// The counts and the completion of one walk of [`crate::Workspace::scan_each`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ScanSummary {
+    /// The number of selected entries that the walk examined.
+    pub scanned_entries: usize,
+    /// The number of walked entries that the walk did not select or that repeat an entry.
+    pub skipped_entries: usize,
+    /// The reason that the walk stopped.
+    pub completion: WorkCompletion,
+}

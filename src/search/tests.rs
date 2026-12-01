@@ -19,7 +19,7 @@ fn workspace() -> TempDir {
     root
 }
 
-fn grep_request(pattern: &str) -> GrepRequest {
+pub(super) fn grep_request(pattern: &str) -> GrepRequest {
     GrepRequest {
         pattern: pattern.to_owned(),
         paths: vec![".".to_owned()],
