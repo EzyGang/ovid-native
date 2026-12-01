@@ -29,6 +29,8 @@ class DocumentPolicy:
         self.root = root
         self.readers = readers
         self.limits = limits
+        # A `MimeTypes` instance holds only the built-in Python table, so the guess is the same on every host.
+        self._mime_types = mimetypes.MimeTypes()
 
     async def open(self, path: str) -> DocumentFile:
         return await asyncio.to_thread(self._open, path)
@@ -101,7 +103,7 @@ class DocumentPolicy:
             path=target.relative_to(root).as_posix(),
             absolute=target,
             size=size,
-            mime_type=mimetypes.guess_file_type(target)[0] or sniffed,
+            mime_type=self._mime_types.guess_file_type(target)[0] or sniffed,
         )
 
     def _sha256(self, path: Path, stop: threading.Event) -> str | None:

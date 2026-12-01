@@ -1,4 +1,5 @@
 import asyncio
+import mimetypes
 import threading
 from pathlib import Path
 from types import TracebackType
@@ -11,6 +12,7 @@ from pytest_mock import MockerFixture
 from ovid_native.documents import DocumentLimits
 from ovid_native.documents.policy import DocumentFile, DocumentPolicy
 from ovid_native.documents.readers import DocumentReaders
+from ovid_native.workspace.service import NativeWorkspaceSession
 
 
 class BlockingStream:
@@ -82,3 +84,19 @@ def test_cancelled_inspect_stops_hashing_at_the_next_chunk(tmp_path: Path, mocke
     asyncio.run(run())
 
     assert stream.reads == 1
+
+
+def test_mime_guess_ignores_host_tables(tmp_path: Path, mocker: MockerFixture) -> None:
+    (tmp_path / 'scan.raw').write_bytes(b'\x00raw')
+    (tmp_path / 'report.qqq').write_bytes(b'%PDF-1.7')
+    session = NativeWorkspaceSession(root=tmp_path)
+    tools = document_tools(session)
+    mocker.patch.dict(mimetypes.types_map, {'.raw': 'image/RAW', '.qqq': 'application/x-host'})
+    mocker.patch.object(mimetypes, 'guess_file_type', return_value=('image/RAW', None))
+
+    scan = asyncio.run(call(tools, 'inspect_file', path='scan.raw'))
+    report = asyncio.run(call(tools, 'inspect_file', path='report.qqq'))
+
+    assert scan.metadata['mime_type'] is None
+    assert report.metadata['mime_type'] == 'application/pdf'
+    asyncio.run(session.close())
