@@ -211,7 +211,7 @@ Documentation comments state API guarantees. Do not explain private code that is
 - Start runtimes and worker pools lazily from explicit operations, not during module loading.
 - Native code is trusted in-process code, not a sandbox. Python tool wrappers must keep Ovid approval and policy checks.
 
-Free-threaded CPython support is explicit. Do not mark the module GIL-independent until every export and native handle is thread-safe and tested on Python 3.14t.
+Free-threaded CPython support is explicit. Declare the module with `#[pymodule(gil_used = true)]` until every export and native handle is thread-safe and tested on Python 3.14t. PyO3 0.28 and later treat a plain `#[pymodule]` as GIL-independent.
 
 ## Extension ABI
 

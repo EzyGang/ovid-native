@@ -65,6 +65,11 @@ jobs:
       - name: Check duplicates, complexity and file length
         run: uv run --no-sync task aposlop
         working-directory: ovid-native
+      # The module must declare that it uses the GIL.
+      # A future Python 3.14t job removes this step.
+      - name: Check the GIL declaration
+        run: grep -F -q '#[pymodule(gil_used = true)]' src/lib.rs
+        working-directory: ovid-native
 
   crates:
     name: Crate packages

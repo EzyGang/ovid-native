@@ -66,7 +66,7 @@ fn hold_write_lock(py: Python<'_>, workspace: &Bound<'_, PyAny>) -> PyResult<Hel
     })
 }
 
-#[pymodule(gil_used = false)]
+#[pymodule(gil_used = true)]
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<HeldWriteLock>()?;
     module.add_function(wrap_pyfunction!(write_text, module)?)?;
