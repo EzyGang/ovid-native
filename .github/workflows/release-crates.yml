@@ -3,7 +3,7 @@ name: Release crates
 on:
   push:
     tags:
-      - 'crates-v*'
+      - 'ovid-crates-v*'
 
 concurrency:
   group: release-crates
@@ -39,7 +39,7 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          cargo metadata --format-version 1 --no-deps --locked | jq --exit-status --arg version "${TAG#crates-v}" '
+          cargo metadata --format-version 1 --no-deps --locked | jq --exit-status --arg version "${TAG#ovid-crates-v}" '
             all(.packages[]; .version == $version)
             and all(.packages[].dependencies[] | select(.name | startswith("ovid-native")); .req == "=" + $version)
           '
