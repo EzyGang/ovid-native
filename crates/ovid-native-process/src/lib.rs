@@ -23,6 +23,8 @@ mod unix;
 mod unix_orphans;
 #[cfg(unix)]
 mod unix_terminal;
+#[cfg(all(test, unix))]
+mod unix_tests;
 #[cfg(unix)]
 use unix as platform;
 #[cfg(windows)]
@@ -96,7 +98,8 @@ impl ProcessScope {
     /// Stops every process in the scope and refuses later spawns.
     ///
     /// On Unix, the scope sends `SIGTERM` to its process group, then `SIGKILL` if the group still
-    /// exists after `grace`. On Windows, the scope stops the job at once. This call blocks the
+    /// exists after `grace`. A group whose members all exited counts as stopped, also when the
+    /// members are not reaped. On Windows, the scope stops the job at once. This call blocks the
     /// thread for at most `grace`.
     pub fn terminate(&self, grace: Duration) -> io::Result<()> {
         let mut state = self.state()?;
