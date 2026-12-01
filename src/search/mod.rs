@@ -2,6 +2,11 @@ mod glob;
 mod grep;
 mod grep_file;
 mod grep_matcher;
+mod grep_stream;
+#[cfg(test)]
+mod grep_stream_tests;
+#[cfg(test)]
+mod grep_tests;
 mod python;
 #[cfg(test)]
 mod tests;

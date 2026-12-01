@@ -19,7 +19,13 @@ mod observations;
 mod path;
 mod policy;
 mod scan;
+#[cfg(test)]
+mod scan_deadline_tests;
 mod scan_entry;
+mod scan_found;
+mod scan_parallel;
+#[cfg(test)]
+mod scan_tests;
 mod selection;
 #[cfg(test)]
 mod tests;
@@ -42,7 +48,7 @@ pub use path::{
 pub use policy::{PolicyGeneration, WorkspacePolicy};
 pub use text::{LineEnding, NormalizedText, TextSerialization};
 pub use types::{
-    MetadataLevel, ScanFileKind, ScanOrder, ScanRequest, ScanResult, WorkCompletion,
+    MetadataLevel, ScanFileKind, ScanOrder, ScanRequest, ScanResult, ScanSummary, WorkCompletion,
     WorkspaceEntry, WorkspaceFileType,
 };
 pub use workspace::{Workspace, WorkspaceWriteGuard};

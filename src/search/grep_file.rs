@@ -1,9 +1,11 @@
-use std::ops::Range;
+use std::{fs, ops::Range};
 
-use ovid_native_core::{WorkControl, WorkspaceEntry};
+use grep_searcher::Searcher;
+use ovid_native_core::{WorkControl, WorkStopped, WorkspaceEntry};
 
 use crate::search::{
-    grep_matcher::{CompiledMatcher, CompiledPattern, collect_matches},
+    SearchError,
+    grep_matcher::{CompiledMatcher, collect_matches},
     types::{
         GrepRequest, NativeGrepContextLine, NativeGrepFileMatches, NativeGrepMatch,
         NativeGrepPosition, NativeGrepRange,
@@ -17,10 +19,59 @@ pub(crate) enum FileSearch {
     Searched(NativeGrepFileMatches),
 }
 
-pub(crate) fn search_file(
+/// The result of the search of one walked entry.
+pub(crate) enum Outcome {
+    Searched(FileSearch),
+    LargeSkipped,
+    Deadline,
+    Failed(SearchError),
+}
+
+/// Searches one entry with the matcher and the searcher of the calling worker.
+pub(crate) fn search_entry(
     entry: &WorkspaceEntry,
     request: &GrepRequest,
-    compiled: &CompiledPattern,
+    matcher: &CompiledMatcher,
+    searcher: &mut Searcher,
+    control: &WorkControl,
+) -> Outcome {
+    match control.checkpoint() {
+        Ok(()) => (),
+        Err(WorkStopped::Cancelled) => return Outcome::Failed(SearchError::Cancelled),
+        Err(WorkStopped::Deadline) => return Outcome::Deadline,
+    }
+    if request.large_file_mode == "skip" {
+        match fs::metadata(&entry.path) {
+            Ok(metadata) if metadata.len() > request.max_file_bytes as u64 => {
+                return Outcome::LargeSkipped;
+            }
+            Ok(_) => (),
+            Err(error) => {
+                return Outcome::Failed(SearchError::Path(format!(
+                    "cannot inspect workspace path {}: {error}",
+                    entry.relative
+                )));
+            }
+        }
+    }
+
+    match search_file(entry, request, matcher, searcher, control) {
+        Ok(searched) => Outcome::Searched(searched),
+        Err(WorkspaceError::Cancelled) => Outcome::Failed(SearchError::Cancelled),
+        Err(WorkspaceError::Deadline) => Outcome::Deadline,
+        Err(WorkspaceError::Read(message)) => Outcome::Failed(SearchError::Read(format!(
+            "cannot read {}: {message}",
+            entry.relative
+        ))),
+        Err(error) => Outcome::Failed(error.into()),
+    }
+}
+
+fn search_file(
+    entry: &WorkspaceEntry,
+    request: &GrepRequest,
+    matcher: &CompiledMatcher,
+    searcher: &mut Searcher,
     control: &WorkControl,
 ) -> Result<FileSearch, WorkspaceError> {
     let extent = ReadExtent::Prefix {
@@ -41,12 +92,12 @@ pub(crate) fn search_file(
         Err(_) => return Ok(FileSearch::Encoding),
     };
     let line_starts = line_starts(source);
-    let collected = match &compiled.matcher {
+    let collected = match matcher {
         CompiledMatcher::Rust(matcher) => {
-            collect_matches(matcher, source.as_bytes(), request, control)?
+            collect_matches(matcher, searcher, source.as_bytes(), request, control)?
         }
         CompiledMatcher::Pcre2(matcher) => {
-            collect_matches(matcher, source.as_bytes(), request, control)?
+            collect_matches(matcher, searcher, source.as_bytes(), request, control)?
         }
     };
     let retained = collected

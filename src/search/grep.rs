@@ -1,21 +1,20 @@
 use std::time::Duration;
 
 use ovid_native_core::{
-    MetadataLevel, ScanFileKind, ScanOrder, ScanRequest, ScanResult, WorkCompletion, WorkControl,
-    WorkStopped, Workspace,
+    MetadataLevel, ScanFileKind, ScanOrder, ScanRequest, WorkCompletion, WorkControl, Workspace,
 };
 
 use crate::search::{
     SearchError,
     glob::completion,
-    grep_file::{FileSearch, search_file},
+    grep_file::{FileSearch, Outcome},
     grep_matcher::{CompiledPattern, compile_pattern},
+    grep_stream::search_stream,
     types::{GrepRequest, NativeGrepFileMatches, NativeGrepResult},
 };
-use crate::workspace::WorkspaceError;
 
 #[derive(Default)]
-struct SearchPage {
+pub(crate) struct SearchPage {
     files: Vec<NativeGrepFileMatches>,
     files_searched: usize,
     files_with_matches: usize,
@@ -36,76 +35,51 @@ pub(crate) fn grep(
         request.cancellation.clone(),
         Some(Duration::from_secs_f64(request.timeout_seconds)),
     );
-    let scan = workspace.scan(
-        &ScanRequest {
-            selections: request.paths.clone(),
-            include_hidden: request.include_hidden,
-            respect_gitignore: request.respect_gitignore,
-            exclude_directories: request.exclude_directories.clone(),
-            file_kind: ScanFileKind::Files,
-            metadata: MetadataLevel::Size,
-            order: ScanOrder::Path,
-            max_files: request.max_scan_files,
-        },
+    let scan = ScanRequest {
+        selections: request.paths.clone(),
+        include_hidden: request.include_hidden,
+        respect_gitignore: request.respect_gitignore,
+        exclude_directories: request.exclude_directories.clone(),
+        file_kind: ScanFileKind::Files,
+        metadata: MetadataLevel::Minimal,
+        order: ScanOrder::Path,
+        max_files: request.max_scan_files,
+    };
+
+    let (page, operation_completion) = search_stream(
+        |visit| workspace.scan_each(&scan, &control, visit),
+        &request,
+        &compiled.matcher,
         &control,
     )?;
-
-    search_entries(scan, &request, &compiled, &control)
-}
-
-fn search_entries(
-    scan: ScanResult,
-    request: &GrepRequest,
-    compiled: &CompiledPattern,
-    control: &WorkControl,
-) -> Result<NativeGrepResult, SearchError> {
-    let mut page = SearchPage::default();
-    let mut operation_completion = scan.completion;
-
-    for entry in scan.entries {
-        match control.checkpoint() {
-            Ok(()) => (),
-            Err(WorkStopped::Cancelled) => return Err(SearchError::Cancelled),
-            Err(WorkStopped::Deadline) => {
-                operation_completion = WorkCompletion::DeadlineReached;
-                page.stopped_early = true;
-                break;
-            }
-        }
-        if entry
-            .size
-            .is_some_and(|size| size > request.max_file_bytes as u64)
-            && request.large_file_mode == "skip"
-        {
-            page.skipped_large_files += 1;
-            continue;
-        }
-
-        let searched = match search_file(&entry, request, compiled, control) {
-            Ok(value) => value,
-            Err(WorkspaceError::Cancelled) => return Err(SearchError::Cancelled),
-            Err(WorkspaceError::Deadline) => {
-                operation_completion = WorkCompletion::DeadlineReached;
-                page.stopped_early = true;
-                break;
-            }
-            Err(WorkspaceError::Read(message)) => {
-                return Err(SearchError::Read(format!(
-                    "cannot read {}: {message}",
-                    entry.relative
-                )));
-            }
-            Err(error) => return Err(error.into()),
-        };
-        if !page.collect(searched, request) {
-            break;
-        }
-    }
-
-    Ok(page.finish(request, compiled, operation_completion))
+    Ok(page.finish(&request, &compiled, operation_completion))
 }
 
 impl SearchPage {
+    /// Applies the outcome of the next entry in path order.
+    ///
+    /// Returns the completion of the search when the page stops.
+    pub(crate) fn apply(
+        &mut self,
+        outcome: Outcome,
+        request: &GrepRequest,
+    ) -> Result<Option<WorkCompletion>, SearchError> {
+        match outcome {
+            Outcome::Searched(searched) => {
+                Ok((!self.collect(searched, request)).then_some(WorkCompletion::Complete))
+            }
+            Outcome::LargeSkipped => {
+                self.skipped_large_files += 1;
+                Ok(None)
+            }
+            Outcome::Deadline => {
+                self.stopped_early = true;
+                Ok(Some(WorkCompletion::DeadlineReached))
+            }
+            Outcome::Failed(error) => Err(error),
+        }
+    }
+
     fn collect(&mut self, searched: FileSearch, request: &GrepRequest) -> bool {
         let mut file = match searched {
             FileSearch::Binary => {
@@ -147,7 +121,7 @@ impl SearchPage {
         true
     }
 
-    fn finish(
+    pub(crate) fn finish(
         self,
         request: &GrepRequest,
         compiled: &CompiledPattern,

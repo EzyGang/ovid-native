@@ -1,5 +1,5 @@
 use std::{
-    fs,
+    fmt, fs,
     path::{Path, PathBuf},
 };
 
@@ -88,15 +88,23 @@ impl ScanCandidate {
             (MetadataLevel::Size | MetadataLevel::Full, WorkspaceFileType::File)
             | (MetadataLevel::Full, WorkspaceFileType::Directory) => true,
         };
-        let metadata = match (self.followed_metadata, needs_metadata) {
-            (Some(metadata), _) => Some(metadata),
-            (None, true) => Some(self.entry.metadata().map_err(|error| {
-                WorkspaceError::Path(format!(
-                    "cannot inspect workspace path {}: {error}",
-                    self.relative
-                ))
-            })?),
-            (None, false) => None,
+        let inspect = |error: &dyn fmt::Display| {
+            WorkspaceError::Path(format!(
+                "cannot inspect workspace path {}: {error}",
+                self.relative
+            ))
+        };
+        let metadata = match (self.followed_metadata, needs_metadata, self.file_type) {
+            (Some(metadata), _, _) => Some(metadata),
+            (None, false, _) => None,
+            (None, true, WorkspaceFileType::File) => {
+                Some(self.entry.metadata().map_err(|error| inspect(&error))?)
+            }
+            // On Windows, a directory listing can keep older metadata for a directory whose
+            // children changed. The scan thus reads directory metadata from the directory.
+            (None, true, WorkspaceFileType::Directory) => {
+                Some(fs::symlink_metadata(self.entry.path()).map_err(|error| inspect(&error))?)
+            }
         };
         let size = if level != MetadataLevel::Minimal && self.file_type == WorkspaceFileType::File {
             metadata.as_ref().map(fs::Metadata::len)
