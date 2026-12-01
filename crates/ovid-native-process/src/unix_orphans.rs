@@ -20,6 +20,13 @@ pub(crate) fn boot_id() -> Option<String> {
     processes::boot_id()
 }
 
+/// Reads the process list, which skips zombies, so a group of zombies has no live member.
+pub(crate) fn group_has_live_member(group: i32) -> bool {
+    processes::group_members(&[group])
+        .get(&group)
+        .is_some_and(|members| !members.is_empty())
+}
+
 pub(crate) fn sample(scopes: &[&ProcessScope]) -> Vec<ScopeMembers> {
     let groups = scopes
         .iter()
