@@ -14,7 +14,7 @@
 
 ---
 
-Ovid Native gives Ovid applications fast workspace operations written in Rust. It supports guarded file access, path and text search, warm indexed search, and AST search and rewrites.
+Ovid Native gives Ovid applications fast workspace operations written in Rust. It supports guarded file access, path and text search, warm indexed search, AST search and rewrites, and read-only document and table reads.
 
 The package also provides typed tools and capabilities for [Ovid Core](https://github.com/EzyGang/ovid-core). Installing it does not add tools to an agent. Your application enables each capability.
 
@@ -48,6 +48,7 @@ Every wheel contains the full native API. The same package supports direct Pytho
 | Repeated search | Long-lived FFF indexes for path and content lookup |
 | Structural code work | ast-grep search and staged rewrites |
 | Guarded file changes | Bounded reads, observations, writes, and patches |
+| Documents and tables | Read-only PDF, DOCX, XLSX, XLS, ODS, and CSV reads, encoding detection, and byte ranges |
 | Workspace commands | Embedded Bash-compatible execution with bounded output, cancellation, and process-tree cleanup |
 | Typed Python API | Pydantic request and result models |
 | Agent tools | Explicit Ovid capabilities with approval metadata |
@@ -208,6 +209,20 @@ Use ast-grep patterns to find code by structure. Preview each rewrite before app
 
 [Read the AST guide](https://github.com/EzyGang/ovid-core/blob/main/docs/content/native/ast.md)
 
+### Documents and tables
+
+Register `documents_extension` on a rooted native session to read files that the text tools reject. The `ovid_native.documents` domain gives these read-only operations:
+
+- `inspect`: size, SHA-256 digest, detected type, and text encoding
+- `read_bytes`: one bounded byte range
+- `decode_text`: text in an explicit or detected encoding, for example UTF-16 or Latin-1
+- `extract`: PDF pages and DOCX sections as Markdown
+- `read_table`: the header and a window of rows from XLSX, XLS, ODS, and CSV files
+
+Each operation reads at most 64 MiB by default. Page, row, column, and decompressed-size limits bound each result. Each operation stops when the caller cancels it.
+
+[Read the documents guide](https://github.com/EzyGang/ovid-core/blob/main/docs/content/native/documents.md)
+
 ## Add tools to an agent
 
 Create one workspace session and add only the capabilities the agent needs:
@@ -245,6 +260,7 @@ Pass the definition to an Ovid Core `AgentFactory`. Call `await workspace.close(
 | `SearchCapability` | `ovid_native.search` | `glob` and `grep` |
 | `FffCapability` | `ovid_native.fff` | `find_files`, indexed `grep`, `multi_grep`, and optional `glob` |
 | `AstCapability` | `ovid_native.ast` | `ast_grep`, `ast_edit_preview`, and `ast_edit_apply` |
+| `DocumentsCapability` | `ovid_native.documents` | `inspect_file`, `extract_document`, and `read_table` |
 
 Capabilities share the workspace root, native handle, observations, and lifecycle. Agent construction fails when a required service is missing.
 
@@ -302,7 +318,7 @@ The application owns:
 - workspace and index lifetime
 - user-facing errors and fallbacks
 
-Workspace file, search, and AST operations reject paths outside the workspace. Long operations support cooperative cancellation. File changes check policy and current observations.
+Workspace file, search, AST, and documents operations reject paths outside the workspace. Long operations support cooperative cancellation. File changes check policy and current observations.
 
 ## Platforms
 

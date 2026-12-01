@@ -61,6 +61,9 @@ def test_every_concrete_native_tool_declares_its_effect_and_namespaced_ids() -> 
         ('ovid_native.files.edit.apply_patch', 'ApplyPatchEditTool', WRITE_UNSAFE),
         ('ovid_native.files.edit.hashline', 'HashlineEditTool', WRITE_UNSAFE),
         ('ovid_native.ast.edit_apply', 'AstEditApplyTool', WRITE_UNSAFE),
+        ('ovid_native.documents.inspect', 'InspectTool', READ_SAFE),
+        ('ovid_native.documents.extract', 'ExtractTool', READ_SAFE),
+        ('ovid_native.documents.read_table', 'ReadTableTool', READ_SAFE),
     }
     assert toolsets == {
         'ovid_native.files.edit_mode',
@@ -68,7 +71,13 @@ def test_every_concrete_native_tool_declares_its_effect_and_namespaced_ids() -> 
         'ovid_native.fff.source',
         'ovid_native.ast.source',
     }
-    assert capabilities == {'ovid_native.files', 'ovid_native.search', 'ovid_native.fff', 'ovid_native.ast'}
+    assert capabilities == {
+        'ovid_native.files',
+        'ovid_native.search',
+        'ovid_native.fff',
+        'ovid_native.ast',
+        'ovid_native.documents',
+    }
 
 
 def test_real_agent_tool_definitions_resolve_native_effects(tmp_path: Path, mocker: MockerFixture) -> None:

@@ -213,6 +213,13 @@ class NativeWorkspacePartialCommitError(Exception): ...
 class NativeWorkspaceWriteError(Exception): ...
 class NativeWorkspacePathError(Exception): ...
 class NativeWorkspaceClosedError(Exception): ...
+class NativeDocumentsConfigurationError(Exception): ...
+class NativeDocumentsPathError(Exception): ...
+class NativeDocumentsReadError(Exception): ...
+class NativeDocumentsFormatError(Exception): ...
+class NativeDocumentsLimitError(Exception): ...
+class NativeDocumentsCancelledError(Exception): ...
+class NativeDocumentsClosedError(Exception): ...
 
 
 
@@ -278,6 +285,52 @@ class NativeAstCancellation:
 class NativeWorkspace:
     def __ovid_capsule__(self) -> CapsuleType: ...
 class NativeFilesState: ...
+class NativeDocumentsState: ...
+
+class NativeDocumentInspection:
+    path: str
+    size: int
+    sha256: str
+    format: str
+    mime_type: str | None
+    encoding: tuple[str, str] | None
+    data: bytes | None
+
+class NativeDocumentBytes:
+    path: str
+    offset: int
+    total_bytes: int
+    data: bytes
+
+class NativeDecodedText:
+    path: str
+    encoding: str
+    source: str
+    text: str
+    truncated: bool
+    malformed: bool
+
+class NativeDocumentExtraction:
+    path: str
+    format: str
+    mime_type: str
+    total_units: int
+    units: list[tuple[int, str | None, str]]
+    size: int
+    data: bytes | None
+
+class NativeDocumentTable:
+    path: str
+    format: str
+    sheets: list[str]
+    sheet: str | None
+    encoding: str | None
+    header: list[str]
+    rows: list[list[str]]
+    offset: int
+    total_rows: int
+    total_columns: int
+    columns_truncated: bool
 
 class NativeWorkspaceMutation:
     @property
@@ -561,6 +614,42 @@ def files_move_file(
     destination: str,
     cancellation: NativeWorkspaceCancellation,
 ) -> NativeWorkspaceEditResult: ...
+def documents_create(
+    workspace: NativeWorkspace,
+    limits: tuple[int, int, int, int, int, int],
+) -> NativeDocumentsState: ...
+def documents_inspect(
+    documents: NativeDocumentsState,
+    path: str,
+    max_data_bytes: int,
+    cancellation: NativeWorkspaceCancellation,
+) -> NativeDocumentInspection: ...
+def documents_read_bytes(
+    documents: NativeDocumentsState,
+    path: str,
+    window: tuple[int, int],
+    cancellation: NativeWorkspaceCancellation,
+) -> NativeDocumentBytes: ...
+def documents_decode_text(
+    documents: NativeDocumentsState,
+    path: str,
+    encoding: str | None,
+    cancellation: NativeWorkspaceCancellation,
+) -> NativeDecodedText: ...
+def documents_extract(
+    documents: NativeDocumentsState,
+    path: str,
+    window: tuple[int, int],
+    max_data_bytes: int,
+    cancellation: NativeWorkspaceCancellation,
+) -> NativeDocumentExtraction: ...
+def documents_read_table(
+    documents: NativeDocumentsState,
+    path: str,
+    sheet: str | None,
+    window: tuple[int, int],
+    cancellation: NativeWorkspaceCancellation,
+) -> NativeDocumentTable: ...
 def command_execute(workspace: NativeWorkspace, request: NativeCommandRequest) -> NativeCommandResult: ...
 def command_reap_orphans(workspace: NativeWorkspace) -> NativeCommandReapReport: ...
 def search_glob(workspace: NativeWorkspace, request: NativeGlobRequest) -> NativeGlobResult: ...
