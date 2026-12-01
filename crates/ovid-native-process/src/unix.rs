@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use libc::c_int;
 use tokio::process::Child;
 
-use crate::{TerminalProcess, TerminalSize, unix_terminal};
+use crate::{TerminalProcess, TerminalSize, unix_orphans, unix_terminal};
 
 #[derive(Default)]
 pub(crate) struct Members {
@@ -77,6 +77,22 @@ pub(crate) fn stop_group(group: i32, grace: Duration) -> io::Result<()> {
     terminate(&mut Members { group: Some(group) }, grace)
 }
 
+/// Maps a failed `killpg` to the result of the signal.
+///
+/// `ESRCH` means that the group is gone. On macOS, `killpg` skips zombies and returns `EPERM` for
+/// a group whose members all exited but are not reaped. Thus `EPERM` means that the group is gone
+/// only when `group_has_live_member` returns `false`.
+pub(crate) fn signal_result<F>(error: io::Error, group_has_live_member: F) -> io::Result<()>
+where
+    F: FnOnce() -> bool,
+{
+    match error.raw_os_error() {
+        Some(libc::ESRCH) => Ok(()),
+        Some(libc::EPERM) if !group_has_live_member() => Ok(()),
+        _ => Err(error),
+    }
+}
+
 /// Makes the child get `SIGKILL` when the spawning thread exits.
 #[cfg(target_os = "linux")]
 fn die_with_host(mut command: Command) -> Command {
@@ -116,11 +132,9 @@ fn signal(group: i32, signal: c_int) -> io::Result<()> {
     if unsafe { libc::killpg(group, signal) } == 0 {
         return Ok(());
     }
-    let error = io::Error::last_os_error();
-    match error.raw_os_error() {
-        Some(libc::ESRCH) => Ok(()),
-        _ => Err(error),
-    }
+    signal_result(io::Error::last_os_error(), || {
+        unix_orphans::group_has_live_member(group)
+    })
 }
 
 fn group_exists(group: i32) -> bool {
