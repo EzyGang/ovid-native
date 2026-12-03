@@ -42,6 +42,13 @@ pub(crate) struct WorkspaceFileRead {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct WorkspaceBytesRead {
+    pub path: String,
+    pub bytes: Vec<u8>,
+    pub size: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct WorkspaceDirectoryEntry {
     pub path: String,
     pub kind: String,

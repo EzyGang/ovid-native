@@ -71,7 +71,13 @@ fn capsule_write_lock_blocks_native_writers_until_release() {
 fn capsule_validates_observed_lines_against_the_ledger() {
     let (root, workspace) = workspace();
     fs::write(root.path().join("notes.txt"), "one\ntwo\nthree\n").expect("file");
-    let read = read_file(&workspace, "notes.txt", &[LineRange { start: 1, end: 2 }]).expect("read");
+    let read = read_file(
+        &workspace,
+        "notes.txt",
+        &[LineRange { start: 1, end: 2 }],
+        None,
+    )
+    .expect("read");
     let receipt = read.observation.expect("observation");
     let table = CapsuleTable::new(&workspace);
     let borrowed = borrow(&table);

@@ -2,9 +2,18 @@ use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
-use ovid_native_core::{LineRange, WorkControl, WorkStopped};
+use ovid_native_core::{LineRange, NormalizedText, RenderedLine, WorkControl, WorkStopped};
 
-use crate::workspace::WorkspaceError;
+use crate::workspace::{WorkspaceError, line_hash};
+
+/// Remaining source bytes and rendered bytes of one read.
+///
+/// A rendered line costs its source bytes, its `N:HH|` prefix, and one line break.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct ReadBudget {
+    pub bytes: u64,
+    pub rendered: u64,
+}
 
 #[derive(Debug)]
 pub(crate) struct SelectedTextRead {
@@ -13,10 +22,48 @@ pub(crate) struct SelectedTextRead {
     pub total_bytes: u64,
 }
 
+impl ReadBudget {
+    /// Takes one line from the budget, or returns `false` when the line does not fit.
+    pub(crate) fn take(&mut self, number: usize, source_bytes: u64) -> bool {
+        let rendered = source_bytes + u64::from(number.checked_ilog10().unwrap_or(0)) + 6;
+        if source_bytes > self.bytes || rendered > self.rendered {
+            return false;
+        }
+
+        self.bytes -= source_bytes;
+        self.rendered -= rendered;
+        true
+    }
+}
+
+pub(crate) fn bounded_render(
+    text: &NormalizedText,
+    ranges: &[LineRange],
+    mut budget: ReadBudget,
+) -> Vec<RenderedLine> {
+    let mut lines = Vec::new();
+    for range in ranges {
+        for number in range.start..=range.end {
+            let Some(source) = text.line(number) else {
+                continue;
+            };
+            if !budget.take(number, source.len() as u64) {
+                return lines;
+            }
+            lines.push(RenderedLine {
+                number,
+                short_hash: format!("{:02X}", line_hash::short_line_hash(source.as_bytes())),
+                text: source.to_owned(),
+            });
+        }
+    }
+    lines
+}
+
 pub(crate) fn read_selected_text(
     path: &Path,
     ranges: &[LineRange],
-    max_bytes: u64,
+    budget: ReadBudget,
     control: &WorkControl,
 ) -> Result<SelectedTextRead, WorkspaceError> {
     control.checkpoint().map_err(stopped_error)?;
@@ -26,7 +73,7 @@ pub(crate) fn read_selected_text(
         .metadata()
         .map_err(|error| WorkspaceError::Read(format!("cannot inspect file: {error}")))?
         .len();
-    let mut scanner = SelectedTextScanner::new(ranges, max_bytes);
+    let mut scanner = SelectedTextScanner::new(ranges, budget);
     let mut validation_carry = Vec::with_capacity(4);
     let mut buffer = [0_u8; 64 * 1024];
 
@@ -67,7 +114,7 @@ struct SelectedTextScanner<'a> {
     line_number: usize,
     lines: Vec<(usize, String)>,
     current: Vec<u8>,
-    remaining_bytes: u64,
+    remaining: ReadBudget,
     output_full: bool,
     saw_any: bool,
     ends_with_break: bool,
@@ -75,14 +122,14 @@ struct SelectedTextScanner<'a> {
 }
 
 impl<'a> SelectedTextScanner<'a> {
-    fn new(ranges: &'a [LineRange], max_bytes: u64) -> Self {
+    fn new(ranges: &'a [LineRange], remaining: ReadBudget) -> Self {
         Self {
             ranges,
             range_index: 0,
             line_number: 1,
             lines: Vec::new(),
             current: Vec::new(),
-            remaining_bytes: max_bytes,
+            remaining,
             output_full: false,
             saw_any: false,
             ends_with_break: false,
@@ -136,11 +183,10 @@ impl<'a> SelectedTextScanner<'a> {
             } else {
                 source
             };
-            if source.len() as u64 > self.remaining_bytes {
-                self.output_full = true;
-            } else {
-                self.remaining_bytes = self.remaining_bytes.saturating_sub(source.len() as u64);
+            if self.remaining.take(self.line_number, source.len() as u64) {
                 self.lines.push((self.line_number, source.to_owned()));
+            } else {
+                self.output_full = true;
             }
         }
         self.current.clear();
@@ -158,7 +204,8 @@ impl<'a> SelectedTextScanner<'a> {
             return;
         }
         let bom_allowance = if self.line_number == 1 { 3 } else { 0 };
-        if self.current.len() as u64 >= self.remaining_bytes.saturating_add(bom_allowance) {
+        let limit = self.remaining.bytes.min(self.remaining.rendered);
+        if self.current.len() as u64 >= limit.saturating_add(bom_allowance) {
             self.current.clear();
             self.output_full = true;
             return;

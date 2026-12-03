@@ -27,6 +27,7 @@ def test_custom_provider_frontends_share_observations_and_hashline(
         for method in (
             'read',
             'read_file',
+            'read_bytes',
             'list_directory',
             'read_directory_tree',
             'create_file',

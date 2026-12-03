@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use ovid_native_core::LineRange;
 use pyo3::prelude::*;
 
@@ -8,8 +10,9 @@ use crate::workspace::python::results::{
     NativeObservedSource, native_lines, native_receipt,
 };
 use crate::workspace::{
-    RehydrationStatus, list_directory, observe_source_lines, read_directory_tree, read_file,
-    rehydrate_observation, resolve_observation, validate_observed_lines,
+    ReadExtent, RehydrationStatus, list_directory, observe_source_lines, read_bytes,
+    read_directory_tree, read_file, rehydrate_observation, resolve_observation,
+    validate_observed_lines,
 };
 
 #[pyfunction]
@@ -18,6 +21,7 @@ fn workspace_read_file(
     workspace: PyRef<'_, NativeWorkspace>,
     path: String,
     ranges: Vec<(usize, Option<usize>)>,
+    max_rendered: Option<u64>,
 ) -> PyResult<NativeFileRead> {
     workspace.run(py, move |workspace| {
         let ranges = ranges
@@ -27,7 +31,26 @@ fn workspace_read_file(
                 end: end.unwrap_or(usize::MAX),
             })
             .collect::<Vec<_>>();
-        read_file(&workspace, &path, &ranges)
+        read_file(&workspace, &path, &ranges, max_rendered)
+    })
+}
+
+#[pyfunction]
+fn workspace_read_bytes(
+    py: Python<'_>,
+    workspace: PyRef<'_, NativeWorkspace>,
+    path: String,
+    max_bytes: u64,
+    prefix: bool,
+) -> PyResult<(String, Cow<'static, [u8]>, u64)> {
+    workspace.run(py, move |workspace| {
+        let extent = if prefix {
+            ReadExtent::Prefix { max_bytes }
+        } else {
+            ReadExtent::Complete { max_bytes }
+        };
+        read_bytes(&workspace, &path, extent)
+            .map(|read| (read.path, Cow::Owned(read.bytes), read.size))
     })
 }
 
@@ -126,7 +149,7 @@ fn workspace_rehydrate_observation(
 
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     register_exports!(module, classes [], functions [
-        workspace_read_file, workspace_list_directory, workspace_read_directory_tree,
+        workspace_read_file, workspace_read_bytes, workspace_list_directory, workspace_read_directory_tree,
         workspace_resolve_observation, workspace_validate_observed_lines, workspace_observe_source_lines,
         workspace_rehydrate_observation,
     ]);

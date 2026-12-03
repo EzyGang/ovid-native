@@ -5,7 +5,8 @@ from ovid_core.capabilities.base import CapabilityContributions
 from ovid_core.tools.base import BaseTool
 
 from ovid_native.files.edit_tools import EDIT_MODE_TOOLS
-from ovid_native.files.tools import FILES_TOOL_INSTRUCTIONS, ReadTool, WriteTool
+from ovid_native.files.resources import WorkspaceFileSchemeHandler
+from ovid_native.files.tools import FILES_TOOL_INSTRUCTIONS, WriteTool
 from ovid_native.files.toolset import EditModeToolset
 from ovid_native.workspace.capability import WorkspaceToolCapability
 from ovid_native.workspace.models import WorkspaceSession
@@ -16,7 +17,7 @@ from ovid_native.workspace.operations import WorkspaceOperation
 class WorkspaceFilesCapability[Deps](WorkspaceToolCapability[Deps]):
     id: str = field(default='ovid_native.files', init=False)
     description: str = field(
-        default='Workspace text reading and mode-aware file mutation',
+        default='Workspace file reads for the read tool and mode-aware file mutation',
         init=False,
     )
     defer_loading: bool = False
@@ -29,16 +30,14 @@ class WorkspaceFilesCapability[Deps](WorkspaceToolCapability[Deps]):
         return frozenset((WorkspaceOperation.FILES, WorkspaceOperation.OBSERVATIONS, WorkspaceOperation.CHANGE_EVENTS))
 
     def _tool_groups(self) -> tuple[tuple[type[BaseTool[Any, Any, Any]], ...], ...]:
-        return tuple((ReadTool, WriteTool, edit_tool) for edit_tool in EDIT_MODE_TOOLS.values())
+        return tuple((WriteTool, edit_tool) for edit_tool in EDIT_MODE_TOOLS.values())
 
     def _contribute(self, session: WorkspaceSession) -> CapabilityContributions[Deps]:
         provider = session.files
         return CapabilityContributions(
             instructions=(self.instructions or FILES_TOOL_INSTRUCTIONS,),
-            tools=(
-                ReadTool(provider=provider, state=session.edit_mode, **self._tool_text(ReadTool)),
-                WriteTool(provider=provider, state=session.edit_mode, **self._tool_text(WriteTool)),
-            ),
+            tools=(WriteTool(provider=provider, state=session.edit_mode, **self._tool_text(WriteTool)),),
+            resource_schemes=(WorkspaceFileSchemeHandler(provider=provider, state=session.edit_mode),),
             toolsets=(
                 EditModeToolset(
                     provider=provider,

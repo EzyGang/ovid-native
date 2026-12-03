@@ -2,8 +2,10 @@ import asyncio
 from pathlib import Path
 from typing import cast
 
+import pytest
 from ovid_core.runtime import RunContext
 from ovid_core.tools.base import ToolExecutionContext
+from read_support import core_read
 
 from ovid_native.files import (
     EditMode,
@@ -11,16 +13,14 @@ from ovid_native.files import (
     HashlineEditRequest,
     PatchEditEntry,
     PatchEditRequest,
-    ReadLineRange,
-    ReadTool,
     WorkspaceCreateRequest,
     WorkspaceDeleteRequest,
     WorkspaceFileReadRequest,
     WorkspaceMoveRequest,
-    WorkspaceReadRequest,
     WorkspaceWriteRequest,
     WriteTool,
 )
+from ovid_native.workspace.errors import WorkspaceUnseenLineError
 from ovid_native.workspace.service import NativeWorkspaceSession
 
 
@@ -34,11 +34,10 @@ def run_context() -> RunContext[None]:
 
 def test_read_and_write_tools_execute_both_dispatch_branches(tmp_path: Path) -> None:
     workspace = NativeWorkspaceSession(root=tmp_path)
-    read_tool = ReadTool[None](provider=workspace.files, state=workspace.edit_mode)
     write_tool = WriteTool[None](provider=workspace.files, state=workspace.edit_mode)
 
-    directory = asyncio.run(read_tool.execute(tool_context(), WorkspaceReadRequest(path='.')))
-    assert directory.metadata == {
+    _, directory = asyncio.run(core_read(workspace)('.'))
+    assert directory == {
         'status': 'ok',
         'kind': 'directory',
         'requested': '.',
@@ -133,11 +132,11 @@ def test_direct_delete_and_move_use_shared_file_engine(tmp_path: Path) -> None:
 def test_read_and_hashline_tools_render_captured_source_modes(tmp_path: Path) -> None:
     async def run() -> None:
         source = tmp_path / 'source.txt'
-        source.write_text('one\ntwo\n')
+        source.write_text('one\ntwo\nthree\n')
         workspace = NativeWorkspaceSession(root=tmp_path, edit_mode=EditMode.HASHLINE)
-        read_tool = ReadTool[None](provider=workspace.files, state=workspace.edit_mode)
-        observed = await read_tool.execute(tool_context(), WorkspaceReadRequest(path='source.txt'))
-        header, first, _ = cast(str, observed.content).splitlines()
+        read = core_read(workspace)
+        observed, _ = await read('source.txt:1-2')
+        header, first, _ = observed.splitlines()
         assert header.startswith('[source.txt#')
 
         toolset = EditModeToolset[None](
@@ -150,15 +149,18 @@ def test_read_and_hashline_tools_render_captured_source_modes(tmp_path: Path) ->
         hashline = (await toolset.get_tools(run_context()))[0]
         locator = first.split('|', maxsplit=1)[0]
         patch = f'*** Begin Patch\n{header}\nPUT {locator}.={locator}:\n+changed\n*** End Patch\n'
+        other = NativeWorkspaceSession(root=tmp_path)
+        third = (await other.files.read_file(WorkspaceFileReadRequest(path='source.txt'))).lines[2].short_hash
+        await other.close()
+        unseen = patch.replace(f'PUT {locator}.={locator}', f'PUT 3:{third}.=3:{third}')
+        with pytest.raises(WorkspaceUnseenLineError, match='source.txt:3'):
+            await hashline.execute(tool_context(), HashlineEditRequest(input=unseen))
         edited = await hashline.execute(tool_context(), HashlineEditRequest(input=patch))
         assert cast(str, edited.content).startswith('[source.txt#')
 
         workspace.edit_mode.set(EditMode.APPLY_PATCH)
-        partial = await read_tool.execute(
-            tool_context(),
-            WorkspaceReadRequest(path='source.txt', ranges=(ReadLineRange(start=1, end=1),)),
-        )
-        assert cast(str, partial.content).splitlines() == ['[source.txt]', '1:changed']
+        partial, _ = await read('source.txt', offset=1, limit=1)
+        assert partial.splitlines() == ['[source.txt]', '1:changed']
         await workspace.close()
 
     asyncio.run(run())

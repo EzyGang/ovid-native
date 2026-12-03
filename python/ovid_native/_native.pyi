@@ -473,7 +473,14 @@ def workspace_read_file(
     workspace: NativeWorkspace,
     path: str,
     ranges: list[tuple[int, int | None]],
+    max_rendered: int | None,
 ) -> NativeWorkspaceFileRead: ...
+def workspace_read_bytes(
+    workspace: NativeWorkspace,
+    path: str,
+    max_bytes: int,
+    prefix: bool,
+) -> tuple[str, bytes, int]: ...
 def workspace_list_directory(
     workspace: NativeWorkspace,
     path: str,

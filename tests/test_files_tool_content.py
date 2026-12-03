@@ -4,17 +4,16 @@ from typing import cast
 
 from ovid_core.runtime import RunContext
 from ovid_core.tools.base import ToolExecutionContext
+from read_support import core_read
 
 from ovid_native.files import (
     ApplyPatchEditRequest,
     EditMode,
     EditModeToolset,
     EditPolicy,
-    ReadTool,
     ReplaceEditRequest,
     WorkspaceFileReadRequest,
     WorkspaceMoveRequest,
-    WorkspaceReadRequest,
 )
 from ovid_native.files.edit_tools import tool_edit_result
 from ovid_native.workspace.evidence import capture_source_presentation
@@ -34,22 +33,22 @@ def test_read_content_reports_uneditable_files_and_failed_targets(tmp_path: Path
         policy=WorkspacePolicy(max_observation_file_bytes=4),
         edit_mode=EditMode.HASHLINE,
     )
-    read_tool = ReadTool[None](provider=workspace.files, state=workspace.edit_mode)
+    read = core_read(workspace)
 
-    large = asyncio.run(read_tool.execute(tool_context(), WorkspaceReadRequest(path='large.txt')))
-    partial = asyncio.run(read_tool.execute(tool_context(), WorkspaceReadRequest(path='large.txt; missing.txt')))
-    complete = asyncio.run(read_tool.execute(tool_context(), WorkspaceReadRequest(path='large.txt; small.txt')))
+    large, large_metadata = asyncio.run(read('large.txt'))
+    partial, partial_metadata = asyncio.run(read('large.txt; missing.txt'))
+    complete, _ = asyncio.run(read('large.txt; small.txt'))
 
-    assert cast(str, large.content).splitlines() == [
+    assert large.splitlines() == [
         '[large.txt]',
         '1:one',
         '2:two',
         '[Not editable: 8 bytes exceeds the 4-byte edit limit]',
     ]
-    assert large.metadata['editable'] is False
-    assert cast(str, partial.content).endswith('\n\n[1 of 2 targets failed]')
-    assert partial.metadata['failed_targets'] == 1
-    assert 'targets failed' not in cast(str, complete.content)
+    assert (large_metadata['editable'], large_metadata['observations']) == (False, [])
+    assert partial.endswith('\n\n[1 of 2 targets failed]')
+    assert partial_metadata['failed_targets'] == 1
+    assert 'targets failed' not in complete
     asyncio.run(workspace.close())
 
 

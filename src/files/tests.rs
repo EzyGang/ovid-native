@@ -26,7 +26,7 @@ fn apply(
     kind: &str,
     line: usize,
 ) -> Result<EditResult, WorkspaceError> {
-    let read = read_file(files.workspace(), path, &[])?;
+    let read = read_file(files.workspace(), path, &[], None)?;
     let operation = register_operation(kind, line, &read.lines[line - 1].short_hash);
     let context = files.capture_mutation(Some("hashline".to_owned()))?;
     files.apply_hashline(

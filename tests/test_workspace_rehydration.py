@@ -4,20 +4,15 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from ovid_core.tools.base import ToolExecutionContext
 from pydantic import JsonValue
+from read_support import core_read
 
-from ovid_native.files import ReadTool, WorkspaceReadRequest
 from ovid_native.files.models import HashlineEditRequest
 from ovid_native.files.rehydration import receipts_from_tool_results
 from ovid_native.workspace.errors import WorkspaceObservationNotFoundError, WorkspaceUnseenLineError
 from ovid_native.workspace.policy import WorkspacePolicy
 from ovid_native.workspace.rehydration import WorkspaceRehydrationReport
 from ovid_native.workspace.service import NativeWorkspaceSession
-
-
-def context() -> ToolExecutionContext[None]:
-    return cast('ToolExecutionContext[None]', None)
 
 
 def replace_line(header: str, rendered: str, text: str) -> str:
@@ -30,12 +25,11 @@ async def read_tool_result(
     path: str,
     policy: WorkspacePolicy | None = None,
 ) -> tuple[str, dict[str, JsonValue]]:
+    """Return the complete tool output and the complete metadata of an Ovid Core `read` result."""
     workspace = NativeWorkspaceSession(root=root, edit_mode='hashline', policy=policy)
-    result = await ReadTool[None](provider=workspace.files, state=workspace.edit_mode).execute(
-        context(), WorkspaceReadRequest(path=path)
-    )
+    result = await core_read(workspace).result(path)
     await workspace.close()
-    return cast(str, result.content), cast('dict[str, JsonValue]', result.metadata)
+    return str(result.content), result.metadata
 
 
 def test_rehydrated_read_authorizes_the_old_anchor_after_restart(tmp_path: Path) -> None:
@@ -123,5 +117,5 @@ def test_unobserved_reads_persist_no_receipt(tmp_path: Path) -> None:
 
     _, metadata = asyncio.run(read_tool_result(tmp_path, 'large.txt', WorkspacePolicy(max_observation_file_bytes=2)))
 
-    assert metadata['observations'] == []
+    assert cast('dict[str, JsonValue]', metadata['resource'])['observations'] == []
     assert receipts_from_tool_results([metadata]) == ()

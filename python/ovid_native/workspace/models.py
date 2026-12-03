@@ -33,6 +33,7 @@ if TYPE_CHECKING:
         FffIndexStatus,
         FffMultiGrepRequest,
     )
+    from ovid_native.files.byte_reads import WorkspaceBytesReadRequest, WorkspaceBytesReadResult
     from ovid_native.files.edit_modes import EditModeProvider, EditModeState, WorkspaceMutation
     from ovid_native.files.models import (
         ApplyPatchEditRequest,
@@ -105,6 +106,8 @@ class WorkspaceCommandJobsProvider(Protocol):
 
 class WorkspaceFilesProvider(Protocol):
     async def read_file(self, request: WorkspaceFileReadRequest) -> WorkspaceReadFileResult: ...
+
+    async def read_bytes(self, request: WorkspaceBytesReadRequest) -> WorkspaceBytesReadResult: ...
 
     async def list_directory(self, request: WorkspaceDirectoryReadRequest) -> WorkspaceReadDirectoryResult: ...
     async def read_directory_tree(

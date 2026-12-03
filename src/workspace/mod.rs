@@ -41,8 +41,8 @@ mod workflows;
 mod write;
 
 pub(crate) use content::{
-    ReadExtent, WorkspaceDirectoryEntry, WorkspaceDirectoryRead, WorkspaceFileRead,
-    WorkspaceTextSerialization, read_content,
+    ReadExtent, WorkspaceBytesRead, WorkspaceDirectoryEntry, WorkspaceDirectoryRead,
+    WorkspaceFileRead, WorkspaceTextSerialization, read_content,
 };
 pub(crate) use directory_read::{list_directory, read_directory_tree};
 pub(crate) use directory_tree::{WorkspaceDirectoryTreeLine, WorkspaceDirectoryTreeRead};
@@ -51,7 +51,7 @@ pub(crate) use evidence::observe_source_lines;
 pub(crate) use file_mutations::{
     create_text_file, delete_text_file, move_text_file, replace_text_file,
 };
-pub(crate) use file_read::read_file;
+pub(crate) use file_read::{read_bytes, read_file};
 pub(crate) use hashline::apply_hashline;
 pub(crate) use journal::recover;
 pub(crate) use patch::{apply_patch_operations, parse_apply_patch, parse_structured_patch};

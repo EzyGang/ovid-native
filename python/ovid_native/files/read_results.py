@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from ovid_native.files.models import (
     ReadLineRange,
@@ -98,8 +98,10 @@ def _file_read_notices(
 def render_directory_read(
     result: WorkspaceReadDirectoryTreeResult,
     target: PlannedReadTarget,
+    max_chars: int,
 ) -> RenderedReadTarget:
     tree_lines = tuple(_format_directory_line(line) for line in result.lines)
+    target = replace(target, ranges=_fitted_ranges(tree_lines, target.ranges, max_chars))
     selected = _select_lines(tree_lines, target.ranges)
     rows = [f'[{result.path}]', *selected]
     available = len(tree_lines)
@@ -188,6 +190,22 @@ def _select_lines(lines: tuple[str, ...], ranges: tuple[ReadLineRange, ...]) -> 
         for line_range in ranges
         for number in range(line_range.start, min(line_range.end or len(lines), len(lines)) + 1)
     )
+
+
+def _fitted_ranges(lines: tuple[str, ...], ranges: tuple[ReadLineRange, ...], budget: int) -> tuple[ReadLineRange, ...]:
+    """Keep the leading lines of `ranges` whose text and line break fit in `budget` characters."""
+    fitted: list[ReadLineRange] = []
+    for line_range in ranges:
+        end = line_range.start - 1
+        for number in range(line_range.start, min(line_range.end or len(lines), len(lines)) + 1):
+            budget -= len(lines[number - 1]) + 1
+            if budget < 0:
+                if end >= line_range.start:
+                    fitted.append(ReadLineRange(start=line_range.start, end=end))
+                return tuple(fitted)
+            end = number
+        fitted.append(line_range)
+    return tuple(fitted)
 
 
 def _expected_lines(ranges: tuple[ReadLineRange, ...], total: int) -> tuple[int, ...]:

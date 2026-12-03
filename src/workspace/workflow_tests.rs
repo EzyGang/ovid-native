@@ -41,8 +41,13 @@ fn workspace_reads_normalized_source_and_guards_whole_file_writes() {
     .expect("source");
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
 
-    let partial = read_file(&workspace, "source.txt", &[LineRange { start: 1, end: 1 }])
-        .expect("partial read");
+    let partial = read_file(
+        &workspace,
+        "source.txt",
+        &[LineRange { start: 1, end: 1 }],
+        None,
+    )
+    .expect("partial read");
     assert_eq!(partial.lines.len(), 1);
     assert_eq!(partial.lines[0].text, "one");
     assert!(!partial.complete_presentation);
@@ -64,7 +69,7 @@ fn workspace_reads_normalized_source_and_guards_whole_file_writes() {
     );
     assert!(matches!(replacement, Err(WorkspaceError::UnseenLine(_))));
 
-    let complete = read_file(&workspace, "source.txt", &[]).expect("complete read");
+    let complete = read_file(&workspace, "source.txt", &[], None).expect("complete read");
     let tag = complete.observation.expect("complete observation").tag;
     let result = replace_text_file(
         &workspace,
@@ -105,12 +110,18 @@ fn replace_requires_current_seen_lines_and_respects_fuzzy_policy() {
     fs::write(root.path().join("source.txt"), "alpha\nbeta\ngamma\n").expect("source");
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
     let files = FilesState::new(workspace.clone());
-    read_file(&workspace, "source.txt", &[LineRange { start: 1, end: 1 }]).expect("partial read");
+    read_file(
+        &workspace,
+        "source.txt",
+        &[LineRange { start: 1, end: 1 }],
+        None,
+    )
+    .expect("partial read");
 
     let unseen = replace_source(&workspace, "beta", "changed", &context(&files, "replace"));
     assert!(matches!(unseen, Err(WorkspaceError::UnseenLine(_))));
 
-    read_file(&workspace, "source.txt", &[]).expect("complete read");
+    read_file(&workspace, "source.txt", &[], None).expect("complete read");
     let missing = replace_source(&workspace, "betx", "changed", &context(&files, "replace"));
     assert!(matches!(missing, Err(WorkspaceError::Patch(_))));
 
@@ -135,7 +146,7 @@ fn mutations_retain_captured_mode_and_policy_contexts() {
     fs::write(root.path().join("source.txt"), "source\n").expect("source");
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
     let files = FilesState::new(workspace.clone());
-    read_file(&workspace, "source.txt", &[]).expect("observation");
+    read_file(&workspace, "source.txt", &[], None).expect("observation");
     let captured_mode = context(&files, "replace");
     files.set_edit_mode("patch").expect("mode change");
 
@@ -198,7 +209,7 @@ fn structured_patch_preflights_every_operation_before_commit() {
     fs::write(root.path().join("source.txt"), "one\ntwo\n").expect("source");
     fs::write(root.path().join("existing.txt"), "existing\n").expect("existing");
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
-    read_file(&workspace, "source.txt", &[]).expect("source observation");
+    read_file(&workspace, "source.txt", &[], None).expect("source observation");
     let mutation = context(&FilesState::new(workspace.clone()), "patch");
     let invalid = parse_apply_patch(
         "*** Begin Patch\n*** Update File: source.txt\n@@\n-one\n+changed\n*** Add File: existing.txt\n+duplicate\n*** End Patch",
@@ -262,7 +273,7 @@ fn patch_limits_and_destination_conflicts_fail_before_commit() {
     let root = tempfile::tempdir().expect("workspace");
     fs::write(root.path().join("source.txt"), "one\n").expect("source");
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
-    read_file(&workspace, "source.txt", &[]).expect("source observation");
+    read_file(&workspace, "source.txt", &[], None).expect("source observation");
     let mutation = context(&FilesState::new(workspace.clone()), "apply_patch");
 
     let too_many = (0..257)

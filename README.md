@@ -123,6 +123,8 @@ Read the [workspace search guide](https://github.com/EzyGang/ovid-core/blob/main
 
 Read text with stable line observations. Create, replace, delete, move, and patch files under explicit policy. A change fails when its observation is stale or its path is unsafe.
 
+`WorkspaceFilesCapability` has no `read` tool. It registers the `file` scheme handler of the Ovid Core `read` tool. Add `ReadCapability` from `ovid_core.read` to the agent to read workspace files.
+
 The file layer supports plain lines, hashline edits, and exact patches. It preserves byte order marks, line endings, and final newlines when needed.
 
 Give `NativeWorkspaceSession` a `state_dir` to journal hashline and patch edits. Each edit writes its pre-images before the first file changes. Call `recover()` when the workspace opens. It returns the files of an interrupted edit to their pre-images and reports files that changed after the crash as conflicts.
@@ -241,7 +243,7 @@ Pass the definition to an Ovid Core `AgentFactory`. Call `await workspace.close(
 
 | Capability | ID | Agent tools |
 | --- | --- | --- |
-| `WorkspaceFilesCapability` | `ovid_native.files` | Bounded read, guarded write, and one selected edit mode |
+| `WorkspaceFilesCapability` | `ovid_native.files` | Guarded `write`, one selected edit mode, and the `file` handler of the Ovid Core `read` tool |
 | `SearchCapability` | `ovid_native.search` | `glob` and `grep` |
 | `FffCapability` | `ovid_native.fff` | `find_files`, indexed `grep`, `multi_grep`, and optional `glob` |
 | `AstCapability` | `ovid_native.ast` | `ast_grep`, `ast_edit_preview`, and `ast_edit_apply` |
@@ -250,7 +252,7 @@ Capabilities share the workspace root, native handle, observations, and lifecycl
 
 By default, `FffCapability` and `AstCapability` defer their tools, including the optional `glob` tool of `FffCapability`. The model cannot see or call these tools before it loads the capability. To load a capability, the model calls `load_capability` with the capability ID: `ovid_native.fff` or `ovid_native.ast`. Pass `defer_loading=False` to make the tools ready at the start of a run. `SearchCapability` and `WorkspaceFilesCapability` take the same field, with the default `False`.
 
-Each of these capabilities also takes `wire_names`, `descriptions`, and `instructions`. The `wire_names` and `descriptions` keys are the tool ID without the capability ID prefix, for example `read`, `edit.hashline`, or `grep`. The model sees the wire name. The default wire names are the names in the table. `SearchCapability` and `FffCapability` both have a `grep` tool, so rename one of them to use both in one agent:
+Each of these capabilities also takes `wire_names`, `descriptions`, and `instructions`. The `wire_names` and `descriptions` keys are the tool ID without the capability ID prefix, for example `write`, `edit.hashline`, or `grep`. The model sees the wire name. The default wire names are the names in the table. `SearchCapability` and `FffCapability` both have a `grep` tool, so rename one of them to use both in one agent:
 
 ```python
 capabilities = (
