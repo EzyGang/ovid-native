@@ -49,7 +49,7 @@ def parse_read_target(argument: str, fallback_ranges: tuple[ReadLineRange, ...] 
     if not path:
         raise WorkspaceReadError(f"Read selector '{argument}' does not include a path")
     if fallback_ranges:
-        raise WorkspaceReadError('Use either inline read selectors or the ranges field, not both')
+        raise WorkspaceReadError('Use either inline read selectors or offset and limit, not both')
     return ParsedReadTarget(
         argument=argument,
         path=path,

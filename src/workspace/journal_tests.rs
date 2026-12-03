@@ -60,7 +60,7 @@ fn context(workspace: &Workspace, mode: &str) -> MutationContext {
 }
 
 fn section(workspace: &Workspace, path: &str, kind: &str, argument: &str) -> HashlineSection {
-    let read = read_file(workspace, path, &[]).expect("observation");
+    let read = read_file(workspace, path, &[], None).expect("observation");
     let hash = read.lines[0].short_hash.clone();
     let ranged = kind == "put_range";
     HashlineSection {

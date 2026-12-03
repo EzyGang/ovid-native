@@ -1,3 +1,5 @@
+from ovid_native.files.byte_reads import WorkspaceBytesReadRequest as WorkspaceBytesReadRequest
+from ovid_native.files.byte_reads import WorkspaceBytesReadResult as WorkspaceBytesReadResult
 from ovid_native.files.capability import WorkspaceFilesCapability as WorkspaceFilesCapability
 from ovid_native.files.edit_modes import EditMode as EditMode
 from ovid_native.files.edit_modes import EditModeSelection as EditModeSelection
@@ -48,6 +50,6 @@ from ovid_native.files.models import WorkspaceWriteResult as WorkspaceWriteResul
 from ovid_native.files.policy import EditPolicy as EditPolicy
 from ovid_native.files.policy import EditPolicyGeneration as EditPolicyGeneration
 from ovid_native.files.policy import EditPolicyState as EditPolicyState
-from ovid_native.files.tools import ReadTool as ReadTool
+from ovid_native.files.resources import WorkspaceFileSchemeHandler as WorkspaceFileSchemeHandler
 from ovid_native.files.tools import WriteTool as WriteTool
 from ovid_native.files.toolset import EditModeToolset as EditModeToolset

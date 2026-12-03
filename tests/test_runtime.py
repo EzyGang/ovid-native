@@ -10,7 +10,7 @@ from ovid_native.runtime import NativeCompatibilityError, ensure_native_compatib
 def test_runtime_info_reports_native_build() -> None:
     info = runtime_info()
 
-    assert info.api_version == 22
+    assert info.api_version == 23
     assert info.operating_system in {'linux', 'macos', 'windows'}
     assert info.architecture
 
@@ -25,5 +25,5 @@ def test_native_import_keeps_the_gil_enabled() -> None:
 def test_native_compatibility_rejects_a_mismatched_extension(mocker: MockerFixture) -> None:
     mocker.patch.object(_native, 'runtime_info', return_value=('macos', 'arm64', 999))
 
-    with pytest.raises(NativeCompatibilityError, match='expects native API 22, found 999'):
+    with pytest.raises(NativeCompatibilityError, match='expects native API 23, found 999'):
         ensure_native_compatibility()

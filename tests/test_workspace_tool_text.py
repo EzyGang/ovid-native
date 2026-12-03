@@ -52,18 +52,18 @@ def test_capability_overrides_change_tool_text_and_keep_presentation(tmp_path: P
     workspace = NativeWorkspaceSession(root=tmp_path, edit_mode=EditMode.HASHLINE)
     services = AgentServices((workspace_binding(workspace),))
     files = WorkspaceFilesCapability[None](
-        descriptions={'read': 'X'},
+        descriptions={'write': 'X'},
         wire_names={'edit.hashline': 'patch_file', 'edit.replace': 'patch_file'},
         instructions='Use the files.',
     ).bind(services)
     fff = FffCapability[None](include_glob=True, wire_names={'grep': 'fff_grep', 'glob': 'fff_glob'}).bind(services)
 
-    read = files.contributions.tools[0].descriptor(source='test')
+    write = files.contributions.tools[0].descriptor(source='test')
     (edit,) = asyncio.run(files.contributions.toolsets[0].get_tools(cast('RunContext[None]', None)))
     fff_instructions = fff.contributions.instructions[0]
     asyncio.run(workspace.close())
 
-    assert (read.name, read.description) == ('read', 'X')
+    assert (write.name, write.description) == ('write', 'X')
     assert files.contributions.instructions == ('Use the files.',)
     assert edit.descriptor(source='test').name == 'patch_file'
     assert edit.presentation.input_format == 'text'
@@ -80,7 +80,7 @@ def test_capability_overrides_change_tool_text_and_keep_presentation(tmp_path: P
         pytest.param(lambda: FffCapability[None](descriptions={'glob': 'Find paths.'}), id='disabled-tool'),
         pytest.param(lambda: AstCapability[None](wire_names={'grep': 'ast grep'}), id='invalid-wire-name'),
         pytest.param(lambda: SearchCapability[None](wire_names={'glob': 'grep'}), id='duplicate-wire-name'),
-        pytest.param(lambda: WorkspaceFilesCapability[None](wire_names={'read': 'edit'}), id='duplicate-edit-name'),
+        pytest.param(lambda: WorkspaceFilesCapability[None](wire_names={'write': 'edit'}), id='duplicate-edit-name'),
         pytest.param(lambda: AstCapability[None](descriptions={'grep': ''}), id='empty-description'),
         pytest.param(lambda: SearchCapability[None](instructions=''), id='empty-instructions'),
     ],

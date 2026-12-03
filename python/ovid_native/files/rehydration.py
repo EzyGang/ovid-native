@@ -6,10 +6,14 @@ from ovid_native.workspace.rehydration import WorkspaceRehydrationRequest
 
 
 def receipts_from_tool_results(metadata: Iterable[JsonValue]) -> tuple[WorkspaceRehydrationRequest, ...]:
-    """Return requests in transcript order and ignore values without a valid `observations` list."""
+    """Return requests in transcript order and ignore values without a valid `observations` list.
+
+    The metadata of an Ovid Core `read` result keeps the list in its `resource` field.
+    """
     requests: list[WorkspaceRehydrationRequest] = []
     for value in metadata:
-        observations = value.get('observations') if isinstance(value, dict) else None
+        source = value.get('resource', value) if isinstance(value, dict) else None
+        observations = source.get('observations') if isinstance(source, dict) else None
         if not isinstance(observations, list):
             continue
         for observation in observations:

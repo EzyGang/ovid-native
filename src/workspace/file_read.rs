@@ -5,15 +5,18 @@ use ovid_native_core::{
     normalize_relative, resolve_contained_file,
 };
 
+use crate::workspace::read_ranges::{self, ReadBudget, bounded_render};
 use crate::workspace::{
-    ReadExtent, WorkspaceError, WorkspaceFileRead, WorkspaceTextSerialization, line_hash,
-    read_content, read_ranges,
+    ReadExtent, WorkspaceBytesRead, WorkspaceError, WorkspaceFileRead, WorkspaceTextSerialization,
+    line_hash, read_content,
 };
 
+/// Reads and observes one file. `max_rendered` bounds the rendered lines, as `ReadBudget` counts them.
 pub(crate) fn read_file(
     workspace: &Workspace,
     path: &str,
     ranges: &[LineRange],
+    max_rendered: Option<u64>,
 ) -> Result<WorkspaceFileRead, WorkspaceError> {
     workspace.ensure_open()?;
     let path = normalize_relative(path)?;
@@ -23,13 +26,17 @@ pub(crate) fn read_file(
         .map_err(|error| WorkspaceError::Read(format!("cannot inspect {path}: {error}")))?;
     let control = WorkControl::new(Cancellation::new(), None);
     let observation_limit = policy.policy.max_observation_file_bytes;
+    let budget = ReadBudget {
+        bytes: policy.policy.max_read_bytes,
+        rendered: max_rendered.unwrap_or(u64::MAX),
+    };
     let normalized_ranges = normalize_read_ranges(ranges, usize::MAX)?;
     if metadata.len() > observation_limit {
         return read_unobserved_file(
             &path,
             &target,
             &normalized_ranges,
-            policy.policy.max_read_bytes,
+            budget,
             observation_limit,
             &control,
         );
@@ -47,7 +54,7 @@ pub(crate) fn read_file(
             &path,
             &target,
             &normalized_ranges,
-            policy.policy.max_read_bytes,
+            budget,
             observation_limit,
             &control,
         );
@@ -56,7 +63,7 @@ pub(crate) fn read_file(
     let text = NormalizedText::decode(content.bytes)?;
     let total_lines = text.total_lines();
     let normalized_ranges = normalize_read_ranges(ranges, total_lines)?;
-    let lines = bounded_render(&text, &normalized_ranges, policy.policy.max_read_bytes);
+    let lines = bounded_render(&text, &normalized_ranges, budget);
     let visible_ranges = ranges_from_rendered(&lines);
     let complete_presentation = total_lines == lines.len()
         && (total_lines == 0
@@ -96,15 +103,44 @@ pub(crate) fn read_file(
     })
 }
 
+/// Reads a contained file and records no observation. `Complete` rejects a file over `max_bytes` before it reads.
+pub(crate) fn read_bytes(
+    workspace: &Workspace,
+    path: &str,
+    extent: ReadExtent,
+) -> Result<WorkspaceBytesRead, WorkspaceError> {
+    workspace.ensure_open()?;
+    let path = normalize_relative(path)?;
+    let target = resolve_contained_file(workspace.root(), &path)?;
+    let size = fs::metadata(&target)
+        .map_err(|error| WorkspaceError::Read(format!("cannot inspect {path}: {error}")))?
+        .len();
+    if let ReadExtent::Complete { max_bytes } = extent
+        && size > max_bytes
+    {
+        return Err(WorkspaceError::Limit(format!(
+            "{path} has {size} bytes, over the read limit of {max_bytes} bytes"
+        )));
+    }
+
+    let control = WorkControl::new(Cancellation::new(), None);
+    let content = read_content(&target, extent, &control)?;
+    Ok(WorkspaceBytesRead {
+        path: path.to_owned(),
+        bytes: content.bytes,
+        size: content.total_bytes,
+    })
+}
+
 fn read_unobserved_file(
     path: &str,
     target: &Path,
     ranges: &[LineRange],
-    max_read_bytes: u64,
+    budget: ReadBudget,
     observation_limit: u64,
     control: &WorkControl,
 ) -> Result<WorkspaceFileRead, WorkspaceError> {
-    let selected = read_ranges::read_selected_text(target, ranges, max_read_bytes, control)?;
+    let selected = read_ranges::read_selected_text(target, ranges, budget, control)?;
     let lines = selected
         .lines
         .into_iter()
@@ -174,33 +210,6 @@ fn normalize_read_ranges(
         }
     }
     Ok(merged)
-}
-
-pub(super) fn bounded_render(
-    text: &NormalizedText,
-    ranges: &[LineRange],
-    max_bytes: u64,
-) -> Vec<RenderedLine> {
-    let mut lines = Vec::new();
-    let mut used = 0_u64;
-    for range in ranges {
-        for number in range.start..=range.end {
-            let Some(source) = text.line(number) else {
-                continue;
-            };
-            let line_bytes = source.len() as u64;
-            if used.saturating_add(line_bytes) > max_bytes {
-                return lines;
-            }
-            used = used.saturating_add(line_bytes);
-            lines.push(RenderedLine {
-                number,
-                short_hash: format!("{:02X}", line_hash::short_line_hash(source.as_bytes())),
-                text: source.to_owned(),
-            });
-        }
-    }
-    lines
 }
 
 fn ranges_from_rendered(lines: &[RenderedLine]) -> Vec<LineRange> {

@@ -7,6 +7,7 @@ import pytest
 from ovid_core.adapters.pydantic_ai import PydanticAIToolsetAdapter
 from ovid_core.agents import AgentDefinition, AgentFactory
 from ovid_core.config.models import ModelConfig, OvidConfig
+from ovid_core.read import ReadCapability
 from ovid_core.routing.factory import ModelFactory
 from ovid_core.routing.models import ModelCapabilities, ModelHandle, ModelRef
 from ovid_core.services import AgentServices
@@ -67,12 +68,11 @@ def test_capability_binds_only_to_complete_workspace_and_requires_approval(tmp_p
     bound = capability.bind(AgentServices((workspace_binding(workspace),)))
 
     assert bound.contributions.instructions
-    assert [tool.id for tool in bound.contributions.tools] == ['ovid_native.files.read', 'ovid_native.files.write']
-    assert bound.contributions.tools[0].approval == ToolApproval()
-    assert bound.contributions.tools[1].approval == ToolApproval(
-        required=True,
-        reason='Create or replace a workspace file',
+    assert [tool.id for tool in bound.contributions.tools] == ['ovid_native.files.write']
+    assert bound.contributions.tools[0].approval == ToolApproval(
+        required=True, reason='Create or replace a workspace file'
     )
+    assert bound.descriptor(source='caller').resource_schemes == ('file',)
     assert len(bound.contributions.toolsets) == 1
     descriptor = bound.contributions.toolsets[0].descriptor(source='ovid_native.files')
     assert (descriptor.id, descriptor.approval) == (
@@ -159,7 +159,7 @@ def test_real_agent_sees_mode_schema_change_without_rebuild(tmp_path: Path, mock
         model=ModelRef(name='test'),
         deps_type=type(None),
         output_type=str,
-        capabilities=(WorkspaceFilesCapability[None](),),
+        capabilities=(WorkspaceFilesCapability[None](), ReadCapability[None]()),
         services=AgentServices((workspace_binding(workspace),)),
     )
 
@@ -184,17 +184,18 @@ def test_real_agent_recovers_from_native_read_errors(tmp_path: Path, mocker: Moc
         if not returns:
             return ModelResponse(parts=[ToolCallPart('read', {'path': 'missing.txt'})])
         result = returns[-1]
+        resource = result.metadata['resource']
         if len(returns) == 1:
-            assert result.metadata['status'] == 'error'
-            assert result.metadata['error_type'] == 'WorkspacePathError'
+            assert resource['status'] == 'error'
+            assert resource['error_type'] == 'WorkspacePathError'
             assert 'cannot inspect missing.txt' in result.content
             return ModelResponse(parts=[ToolCallPart('read', {'path': 'source.txt:1+x'})])
         if len(returns) == 2:
-            assert result.metadata['status'] == 'error'
-            assert result.metadata['error_type'] == 'WorkspaceReadError'
+            assert resource['status'] == 'error'
+            assert resource['error_type'] == 'WorkspaceReadError'
             assert 'Invalid read selector' in result.content
             return ModelResponse(parts=[ToolCallPart('read', {'path': 'source.txt'})])
-        assert result.metadata['status'] == 'ok'
+        assert resource['status'] == 'ok'
         assert '1:recovered' in result.content
         return ModelResponse(parts=[TextPart('recovered after native read errors')])
 
@@ -208,7 +209,7 @@ def test_real_agent_recovers_from_native_read_errors(tmp_path: Path, mocker: Moc
         model=ModelRef(name='test'),
         deps_type=type(None),
         output_type=str,
-        capabilities=(WorkspaceFilesCapability[None](),),
+        capabilities=(WorkspaceFilesCapability[None](), ReadCapability[None]()),
         services=AgentServices((workspace_binding(workspace),)),
     )
 

@@ -8,12 +8,12 @@ from ovid_core.tools.base import ToolExecutionContext
 from ovid_core.tools.models import ToolResult
 from pydantic import JsonValue
 from pytest_mock import MockerFixture
+from read_support import core_read
 
 from ovid_native.ast.models import AstSearchRequest
 from ovid_native.ast.tools import AstGrepTool
 from ovid_native.fff.models import FffGrepRequest, FffMultiGrepRequest
 from ovid_native.fff.tools import FffGrepTool, FffMultiGrepTool
-from ovid_native.files import ReadTool, WorkspaceReadRequest
 from ovid_native.files.edit_tools import tool_edit_result
 from ovid_native.files.models import HashlineEditRequest
 from ovid_native.files.rehydration import receipts_from_tool_results
@@ -53,9 +53,7 @@ def test_read_and_source_tools_persist_full_receipts(tmp_path: Path, mode: str) 
         await workspace.fff.start()
         await workspace.fff.wait_ready(timeout_seconds=10.0)
         results = [
-            await ReadTool[None](provider=workspace.files, state=workspace.edit_mode).execute(
-                context(), WorkspaceReadRequest(path='source.py')
-            ),
+            await core_read(workspace).result('source.py'),
             await GrepTool[None](provider=workspace.search, presenter=presenter).execute(
                 context(), GrepToolRequest(pattern='alpha')
             ),
@@ -87,15 +85,13 @@ def test_edit_results_persist_post_edit_receipts(tmp_path: Path) -> None:
     async def run() -> JsonValue:
         (tmp_path / 'source.txt').write_text('one\ntwo\n')
         workspace = NativeWorkspaceSession(root=tmp_path, edit_mode='hashline')
-        read = await ReadTool[None](provider=workspace.files, state=workspace.edit_mode).execute(
-            context(), WorkspaceReadRequest(path='source.txt; source.txt:1')
-        )
-        header, first = cast(str, read.content).splitlines()[:2]
+        content, read = await core_read(workspace)('source.txt; source.txt:1')
+        header, first = content.splitlines()[:2]
         locator = first.split('|', maxsplit=1)[0]
         patch = f'*** Begin Patch\n{header}\nPUT {locator}.={locator}:\n+changed\n*** End Patch\n'
         edit = await workspace.files.hashline(HashlineEditRequest(input=patch))
         await workspace.close()
-        assert len(receipts_from_tool_results([metadata(read)])) == 2
+        assert len(receipts_from_tool_results([read])) == 2
         return metadata(tool_edit_result(edit, capture_source_presentation('hashline', 1)))
 
     (request,) = receipts_from_tool_results([asyncio.run(run())])

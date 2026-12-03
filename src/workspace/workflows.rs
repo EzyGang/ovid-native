@@ -7,7 +7,7 @@ use ovid_native_core::{
 };
 
 use crate::files::MutationContext;
-use crate::workspace::file_read::bounded_render;
+use crate::workspace::read_ranges::{ReadBudget, bounded_render};
 use crate::workspace::{EditResult, FileChange, PostEditSource, WorkspaceError};
 
 pub(crate) struct RecordedEdit {
@@ -64,7 +64,11 @@ pub(crate) fn record_post_edit(
         })
     });
     let ranges = range.into_iter().collect::<Vec<_>>();
-    let lines = bounded_render(text, &ranges, policy.max_read_bytes);
+    let budget = ReadBudget {
+        bytes: policy.max_read_bytes,
+        rendered: u64::MAX,
+    };
+    let lines = bounded_render(text, &ranges, budget);
     let complete_presentation = lines.len() == text.total_lines();
     let observation = workspace.observations()?.record(
         path,

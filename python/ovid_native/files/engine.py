@@ -3,6 +3,7 @@ from typing import Literal, cast
 
 from ovid_native import _native
 from ovid_native.execution import run_native
+from ovid_native.files.byte_reads import WorkspaceBytesReadRequest, WorkspaceBytesReadResult
 from ovid_native.files.models import (
     WorkspaceDirectoryEntry,
     WorkspaceDirectoryReadRequest,
@@ -54,7 +55,11 @@ class WorkspaceFilesEngine(WorkspaceFilesWorkflows):
 
     async def read_file(self, request: WorkspaceFileReadRequest) -> WorkspaceReadFileResult:
         native_ranges = [(line_range.start, line_range.end) for line_range in request.ranges]
-        native = await self._call(lambda: _native.workspace_read_file(self._workspace, request.path, native_ranges))
+        native = await self._call(
+            lambda: _native.workspace_read_file(
+                self._workspace, request.path, native_ranges, request.max_rendered_bytes
+            )
+        )
         path, receipt, lines, total_lines, complete, editable, total_bytes, observation_limit, serialization = native
         return WorkspaceReadFileResult(
             path=path,
@@ -71,6 +76,12 @@ class WorkspaceFilesEngine(WorkspaceFilesWorkflows):
                 else {'bom': serialization[0], 'line_ending': serialization[1], 'terminal_newline': serialization[2]}
             ),
         )
+
+    async def read_bytes(self, request: WorkspaceBytesReadRequest) -> WorkspaceBytesReadResult:
+        path, data, size = await self._call(
+            lambda: _native.workspace_read_bytes(self._workspace, request.path, request.max_bytes, request.prefix)
+        )
+        return WorkspaceBytesReadResult(path=path, data=data, size=size)
 
     async def list_directory(self, request: WorkspaceDirectoryReadRequest) -> WorkspaceReadDirectoryResult:
         native = await self._call(

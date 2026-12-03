@@ -34,6 +34,7 @@ type ReadLineRanges = Annotated[tuple[ReadLineRange, ...], AfterValidator(_valid
 class WorkspaceFileReadRequest(BaseModel):
     path: str = Field(min_length=1)
     ranges: ReadLineRanges = ()
+    max_rendered_bytes: int | None = Field(default=None, ge=0)
 
 
 class WorkspaceDirectoryReadRequest(BaseModel):
@@ -48,10 +49,7 @@ class WorkspaceDirectoryTreeReadRequest(BaseModel):
 
 
 class WorkspaceReadRequest(BaseModel):
-    path: str = Field(
-        min_length=1,
-        description='Workspace path with optional :N, :N-M, :N+K, :N-, or multi-range selector; use ; between targets',
-    )
+    path: str = Field(min_length=1)
     ranges: ReadLineRanges = ()
     directory_depth: int = Field(default=1, ge=1, le=2)
 

@@ -82,6 +82,7 @@ class WorkspaceSessionBuilder:
             methods=(
                 'read',
                 'read_file',
+                'read_bytes',
                 'list_directory',
                 'read_directory_tree',
                 'create_file',

@@ -125,7 +125,9 @@ class NativeWorkspaceObservationService:
         native_ranges: list[tuple[int, int | None]] = [
             (line_range.start, line_range.end) for line_range in request.visible_ranges
         ]
-        native = await self._call(lambda: _native.workspace_read_file(self._workspace, request.path, native_ranges))
+        native = await self._call(
+            lambda: _native.workspace_read_file(self._workspace, request.path, native_ranges, None)
+        )
         path, receipt, lines, total_lines, complete, editable, _, _, _ = native
         return ObservedWorkspaceFile(
             path=path,

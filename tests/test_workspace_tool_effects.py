@@ -9,6 +9,7 @@ from ovid_core.adapters.pydantic_ai import resolve_effect
 from ovid_core.agents import AgentDefinition, AgentFactory
 from ovid_core.capabilities.base import BaseCapability
 from ovid_core.config.models import ModelConfig, OvidConfig
+from ovid_core.read import ReadCapability
 from ovid_core.routing.factory import ModelFactory
 from ovid_core.routing.models import ModelCapabilities, ModelHandle, ModelRef
 from ovid_core.services import AgentServices
@@ -46,7 +47,6 @@ def test_every_concrete_native_tool_declares_its_effect_and_namespaced_ids() -> 
     capabilities = {cast('Any', capability)().id for capability in native_subclasses(BaseCapability)}
 
     assert tools == {
-        ('ovid_native.files.read', 'ReadTool', READ_SAFE),
         ('ovid_native.search.glob', 'GlobTool', READ_SAFE),
         ('ovid_native.search.grep', 'GrepTool', READ_SAFE),
         ('ovid_native.fff.glob', 'FffGlobTool', READ_SAFE),
@@ -102,7 +102,7 @@ def test_real_agent_tool_definitions_resolve_native_effects(tmp_path: Path, mock
         model=ModelRef(name='test'),
         deps_type=type(None),
         output_type=str,
-        capabilities=(WorkspaceFilesCapability[None](),),
+        capabilities=(WorkspaceFilesCapability[None](), ReadCapability[None]()),
         services=AgentServices((workspace_binding(workspace),)),
     )
 
