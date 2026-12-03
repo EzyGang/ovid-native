@@ -66,6 +66,12 @@ ovid-core = { path = "../ovid-core", editable = true }
 bindings = "pyo3"
 module-name = "ovid_native._native"
 python-source = "python"
+exclude = [
+    { path = ".agents/**", format = "sdist" },
+    { path = ".zed/**", format = "sdist" },
+    { path = ".github/**", format = "sdist" },
+    { path = "benchmarks/**", format = "sdist" },
+]
 strip = true
 include = [{ path = ".cargo/config.toml", format = "sdist" }]
 
