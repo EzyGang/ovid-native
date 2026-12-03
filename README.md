@@ -37,6 +37,7 @@ Every wheel contains the full native API. The same package supports direct Pytho
 - [Safety and ownership](#safety-and-ownership)
 - [Platforms](#platforms)
 - [Development](#development)
+- [Releases](#releases)
 - [Contributing](#contributing)
 - [License](#license)
 
@@ -336,6 +337,19 @@ uv run task build
 `maturin develop` installs the local Rust extension. Run it again after changing a Rust export.
 
 Public benchmarks are in [`benchmarks/`](benchmarks/README.md).
+
+## Releases
+
+The [Build and Publish](.github/workflows/build-and-publish.yml) workflow publishes Ovid Native to [PyPI](https://pypi.org/project/ovid-native/). To make a release:
+
+1. Increase `version` in `pyproject.toml` in a pull request, and merge it into `main`.
+2. Run the "Build and Publish" workflow from `main` in GitHub Actions.
+
+The workflow stops when the run is not on `main` or when the tag `v<version>` exists. It builds one source distribution and one abi3 wheel for each target in [Platforms](#platforms). The publish job runs in the `release` environment and uses PyPI Trusted Publishing, so the repository keeps no PyPI token. After the upload, the workflow creates the tag `v<version>` on the built commit and a GitHub release with the distributions and their Sigstore signatures.
+
+When Ovid Native needs a new Ovid Core version, release Ovid Core first. Then change the `ovid-core` requirement in `pyproject.toml` and release Ovid Native.
+
+The [Release crates](.github/workflows/release-crates.yml) workflow publishes the Rust crates to crates.io separately.
 
 ## Contributing
 

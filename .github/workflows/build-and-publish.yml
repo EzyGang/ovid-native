@@ -1,0 +1,230 @@
+name: Build and Publish
+
+on:
+  workflow_dispatch:
+  # A pull request that changes the build inputs runs the build jobs and the distribution check.
+  pull_request:
+    branches:
+      - main
+    paths:
+      - .github/workflows/build-and-publish.yml
+      - pyproject.toml
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - uv.lock
+
+concurrency:
+  group: build-and-publish-${{ github.event.pull_request.number || 'release' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+env:
+  # Keep this version equal to the maturin version in uv.lock.
+  MATURIN_VERSION: v1.14.1
+
+jobs:
+  prepare:
+    name: Check the release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # The release check reads the existing tags.
+          fetch-depth: 0
+          persist-credentials: false
+      # A release starts only from main, and each version releases one time.
+      # A pull request only builds, so it skips these release rules.
+      - name: Check the release version
+        id: version
+        run: |
+          version="$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]; then
+            exit 0
+          fi
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "Run this workflow from main, not from $GITHUB_REF." >&2
+            exit 1
+          fi
+          if [ -n "$(git tag --list "v$version")" ]; then
+            echo "The tag v$version exists. Increase the version in pyproject.toml." >&2
+            exit 1
+          fi
+
+  wheels:
+    name: Wheel (${{ matrix.platform.name }})
+    needs: prepare
+    runs-on: ${{ matrix.platform.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: true
+      # The supported wheel families from AGENTS.md. Each wheel is abi3 for Python 3.14 and later.
+      matrix:
+        platform:
+          - name: linux-x86_64
+            runner: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          # A native ARM64 runner selects the official manylinux aarch64 container.
+          - name: linux-aarch64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+          - name: macos-x86_64
+            runner: macos-latest
+            target: x86_64-apple-darwin
+          - name: macos-arm64
+            runner: macos-latest
+            target: aarch64-apple-darwin
+          - name: windows-x86_64
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # The pyo3 build script needs a Python 3.14 interpreter for `abi3-py314`. The manylinux
+      # containers contain `python3.14`. Host builds on macOS and Windows use a uv-managed Python.
+      - name: Install uv and Python
+        if: runner.os != 'Linux'
+        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          python-version: '3.14'
+          enable-cache: false
+      - name: Select Python 3.14 for PyO3
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          interpreter="$(uv python find 3.14)"
+          echo "PYTHON_314=${interpreter//\\//}" >> "$GITHUB_ENV"
+      # The action reads the Rust toolchain from rust-toolchain.toml. On Linux, it builds in the
+      # manylinux2014 container, and `--compatibility pypi` rejects a wheel without a manylinux tag.
+      - name: Build the wheel
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          maturin-version: ${{ env.MATURIN_VERSION }}
+          target: ${{ matrix.platform.target }}
+          manylinux: auto
+          args: --release --locked --compatibility pypi --out dist -i ${{ env.PYTHON_314 || 'python3.14' }}
+      - name: Upload the wheel
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-${{ matrix.platform.name }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  sdist:
+    name: Source distribution
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Build the source distribution
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          maturin-version: ${{ env.MATURIN_VERSION }}
+          command: sdist
+          args: --out dist
+      - name: Install uv and Python
+        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          python-version: '3.14'
+          enable-cache: false
+      # The source distribution must contain the workspace crates and Cargo.lock.
+      # An isolated build from the archive proves that it builds the extension from source.
+      - name: Build a wheel from the source distribution
+        run: uv build --no-sources --wheel --out-dir "$RUNNER_TEMP/sdist-wheel" dist/*.tar.gz
+      - name: Upload the source distribution
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-sdist
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  check:
+    name: Check the distributions
+    needs: [prepare, wheels, sdist]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {}
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - name: Download distributions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      # One source distribution and one abi3 wheel for each supported target.
+      - name: Check the distribution names
+        run: |
+          ls -l dist
+          test "$(ls dist | wc -l)" -eq 6
+          test -f "dist/ovid_native-$VERSION.tar.gz"
+          wheel="dist/ovid_native-$VERSION-cp314-abi3"
+          for pattern in "*manylinux*_x86_64.whl" "*manylinux*_aarch64.whl" "*macosx_*_x86_64.whl" "*macosx_*_arm64.whl" "*win_amd64.whl"; do
+            matches=($wheel-$pattern)
+            if [ "${#matches[@]}" -ne 1 ] || [ ! -f "${matches[0]}" ]; then
+              echo "Expected one wheel that matches $wheel-$pattern." >&2
+              exit 1
+            fi
+          done
+
+  publish:
+    name: Publish to PyPI
+    needs: [prepare, check]
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: release
+    permissions:
+      # Trusted Publishing and Sigstore signing.
+      id-token: write
+      # The tag and the GitHub release.
+      contents: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Download distributions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          print-hash: true
+      # The tag points to the commit that this run built.
+      - name: Create the release tag
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/v$VERSION" -f sha="$GITHUB_SHA"
+      - name: Create the GitHub release
+        run: gh release create "v$VERSION" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "v$VERSION" --generate-notes
+      # The action attaches signatures only on `release` events. This run attaches them with `gh`.
+      - name: Sign the distributions
+        uses: sigstore/gh-action-sigstore-python@790bc6befb9d733738f18d8f895854b453640ec9 # v3.5.0
+        with:
+          inputs: ./dist/*.tar.gz ./dist/*.whl
+          release-signing-artifacts: false
+      - name: Attach the signatures to the GitHub release
+        run: gh release upload "v$VERSION" dist/*.sigstore.json --repo "$GITHUB_REPOSITORY"
