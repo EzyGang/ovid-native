@@ -2,7 +2,6 @@ name: Build and Publish
 
 on:
   workflow_dispatch:
-  # A pull request that changes the build inputs runs the build jobs and the distribution check.
   pull_request:
     branches:
       - main
@@ -37,11 +36,8 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          # The release check reads the existing tags.
           fetch-depth: 0
           persist-credentials: false
-      # A release starts only from main, and each version releases one time.
-      # A pull request only builds, so it skips these release rules.
       - name: Check the release version
         id: version
         run: |
@@ -68,13 +64,11 @@ jobs:
       contents: read
     strategy:
       fail-fast: true
-      # The supported wheel families from AGENTS.md. Each wheel is abi3 for Python 3.14 and later.
       matrix:
         platform:
           - name: linux-x86_64
             runner: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-          # A native ARM64 runner selects the official manylinux aarch64 container.
           - name: linux-aarch64
             runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
@@ -92,8 +86,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      # The pyo3 build script needs a Python 3.14 interpreter for `abi3-py314`. The manylinux
-      # containers contain `python3.14`. Host builds on macOS and Windows use a uv-managed Python.
+      # PyO3 needs a Python 3.14 interpreter to build an `abi3-py314` wheel.
       - name: Install uv and Python
         if: runner.os != 'Linux'
         uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
@@ -106,8 +99,6 @@ jobs:
         run: |
           interpreter="$(uv python find 3.14)"
           echo "PYTHON_314=${interpreter//\\//}" >> "$GITHUB_ENV"
-      # The action reads the Rust toolchain from rust-toolchain.toml. On Linux, it builds in the
-      # manylinux2014 container, and `--compatibility pypi` rejects a wheel without a manylinux tag.
       - name: Build the wheel
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
@@ -146,8 +137,6 @@ jobs:
         with:
           python-version: '3.14'
           enable-cache: false
-      # The source distribution must contain the workspace crates and Cargo.lock.
-      # An isolated build from the archive proves that it builds the extension from source.
       - name: Build a wheel from the source distribution
         run: uv build --no-sources --wheel --out-dir "$RUNNER_TEMP/sdist-wheel" dist/*.tar.gz
       - name: Upload the source distribution
@@ -173,7 +162,6 @@ jobs:
           pattern: dist-*
           path: dist
           merge-multiple: true
-      # One source distribution and one abi3 wheel for each supported target.
       - name: Check the distribution names
         run: |
           ls -l dist
@@ -197,9 +185,7 @@ jobs:
     environment:
       name: release
     permissions:
-      # Trusted Publishing and Sigstore signing.
       id-token: write
-      # The tag and the GitHub release.
       contents: write
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
@@ -215,7 +201,6 @@ jobs:
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           print-hash: true
-      # The tag points to the commit that this run built.
       - name: Create the release tag
         run: gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/v$VERSION" -f sha="$GITHUB_SHA"
       - name: Create the GitHub release
