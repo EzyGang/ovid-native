@@ -91,6 +91,7 @@ Generated extensions, Python caches, `target/`, `dist/`, coverage output, and do
 - Declare the supported `ovid-core` range in `pyproject.toml`.
 - Increment the native API version from `_native.runtime_info()` when Python and Rust become incompatible.
 - A pushed `ovid-crates-v<version>` tag publishes `ovid-native-process`, `ovid-native-core`, and `ovid-native-ext`. The tag version must equal the workspace version and every internal version pin.
+- The manual "Build and Publish" workflow publishes the wheels and the source distribution to PyPI from `main`, then creates the tag `v<version>`. When `ovid-native` needs a new `ovid-core` version, release `ovid-core` first.
 
 ## Development commands
 
