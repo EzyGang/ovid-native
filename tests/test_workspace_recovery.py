@@ -5,8 +5,10 @@ from pathlib import Path
 import pytest
 
 from ovid_native.files.models import HashlineEditRequest, WorkspaceFileReadRequest
+from ovid_native.workspace.builder import WorkspaceSessionBuilder
 from ovid_native.workspace.errors import WorkspaceClosedError
 from ovid_native.workspace.models import WorkspaceRecoveryReport
+from ovid_native.workspace.operations import WorkspaceOperation
 from ovid_native.workspace.service import NativeWorkspaceSession
 
 
@@ -67,6 +69,33 @@ def test_recover_rolls_back_a_leftover_mutation_and_reports_conflicts(tmp_path: 
     assert sorted(path.name for path in root.iterdir()) == ['.ovid-hashline-unrelated', 'a.txt', 'b.txt', 'c.txt']
     assert not any((state / 'mutations').iterdir())
     assert not any((state / 'blobs').iterdir())
+
+
+def test_native_builder_passes_state_dir_and_enabled_operations(tmp_path: Path) -> None:
+    root = tmp_path / 'root'
+    state = tmp_path / 'state'
+    root.mkdir()
+    mutation_id = _leftover_mutation(root, state)
+    operations = frozenset({WorkspaceOperation.FILES})
+
+    async def run() -> tuple[frozenset[WorkspaceOperation], ...]:
+        workspace = WorkspaceSessionBuilder.native(root=root, state_dir=state, enabled_operations=operations).build()
+        default = WorkspaceSessionBuilder.native(root=root).build()
+        try:
+            assert await workspace.recover() == (
+                WorkspaceRecoveryReport(mutation_id=mutation_id, restored=('a.txt', 'b.txt'), conflicts=('c.txt',)),
+            )
+            return workspace.operations, default.operations
+        finally:
+            await workspace.close()
+            await default.close()
+
+    enabled, defaults = asyncio.run(run())
+
+    assert enabled == operations
+    assert defaults == WorkspaceOperation.native_defaults(has_view=False)
+    assert (root / 'a.txt').read_bytes() == b'original\n'
+    assert not any((state / 'mutations').iterdir())
 
 
 @pytest.mark.parametrize('journalled', [True, False])
