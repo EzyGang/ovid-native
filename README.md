@@ -129,6 +129,8 @@ The file layer supports plain lines, hashline edits, and exact patches. It prese
 
 Give `NativeWorkspaceSession` a `state_dir` to journal hashline and patch edits. Each edit writes its pre-images before the first file changes. Call `recover()` when the workspace opens. It returns the files of an interrupted edit to their pre-images and reports files that changed after the crash as conflicts.
 
+`WorkspaceSessionBuilder.native()` also accepts `state_dir` and `enabled_operations`. The builder gives both values to the session it builds. Without them, the session has no journal and enables the default native operations.
+
 [Read the file guide](https://github.com/EzyGang/ovid-core/blob/main/docs/content/native/files.md)
 
 ### Workspace commands and jobs

@@ -50,6 +50,8 @@ class WorkspaceSessionBuilder:
         self._selected: set[str] = set()
         self._edit_mode_providers: dict[str, EditModeProvider] = {}
         self._extensions: list[WorkspaceExtensionFactory] = []
+        self._state_dir: Path | None = None
+        self._enabled_operations: frozenset[WorkspaceOperation] | None = None
         self._built = False
 
     @classmethod
@@ -61,9 +63,13 @@ class WorkspaceSessionBuilder:
         policy: WorkspacePolicy | None = None,
         edit_policy: EditPolicy | None = None,
         ast_limits: AstLimits | None = None,
+        state_dir: Path | None = None,
+        enabled_operations: frozenset[WorkspaceOperation] | None = None,
     ) -> Self:
         builder = cls(root=root, edit_mode=edit_mode, policy=policy, edit_policy=edit_policy)
         builder._ast_limits = ast_limits if ast_limits is not None else AstLimits()
+        builder._state_dir = state_dir
+        builder._enabled_operations = enabled_operations
         return builder
 
     def with_command_provider(self, provider: WorkspaceCommandProvider) -> Self:
@@ -181,7 +187,8 @@ class WorkspaceSessionBuilder:
             policy=self._policy,
             edit_policy=self._edit_policy,
             cleanup=cleanup,
-            enabled_operations=self._rootless_operations() if rootless else None,
+            enabled_operations=self._rootless_operations() if rootless else self._enabled_operations,
+            state_dir=self._state_dir,
             rootless=rootless,
             extensions=tuple(self._extensions),
         )
