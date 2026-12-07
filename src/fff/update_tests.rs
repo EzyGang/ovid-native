@@ -89,6 +89,41 @@ fn update_paths_rejects_a_closed_engine() {
     assert!(update_paths(&engine.inner, Vec::new()).is_err());
 }
 
+#[test]
+fn search_drops_a_watcher_entry_whose_file_is_gone() {
+    let directory = TempDir::new().unwrap();
+    let engine = engine(directory.path().to_str().unwrap());
+    engine.inner.wait_ready(10.0).unwrap();
+    let temporary = directory.path().join(".tmpAbC123");
+    fs::write(&temporary, "token\n").unwrap();
+    watcher_add(&engine, ".tmpAbC123");
+    fs::rename(&temporary, directory.path().join("created.txt")).unwrap();
+
+    let applied = update_paths(&engine.inner, vec![("created.txt".to_owned(), false)]).unwrap();
+
+    assert!(applied);
+    assert_eq!(find_paths(&engine, "txt"), ["created.txt"]);
+    assert_eq!(grep_paths(&engine, "token"), ["created.txt"]);
+}
+
+#[test]
+fn search_keeps_a_watcher_entry_whose_file_exists() {
+    let directory = TempDir::new().unwrap();
+    let engine = engine(directory.path().to_str().unwrap());
+    engine.inner.wait_ready(10.0).unwrap();
+    fs::write(directory.path().join("kept.txt"), "token\n").unwrap();
+    watcher_add(&engine, "kept.txt");
+
+    assert_eq!(find_paths(&engine, "txt"), ["kept.txt"]);
+}
+
+fn watcher_add(engine: &NativeFffEngine, relative: &str) {
+    let mut guard = engine.inner.picker.write().unwrap();
+    let picker = guard.as_mut().unwrap();
+    let path = picker.base_path().join(relative);
+    assert!(picker.handle_create_or_modify(path).is_some());
+}
+
 fn grep_paths(engine: &NativeFffEngine, query: &str) -> Vec<String> {
     let request = FffGrepRequest {
         query: query.to_owned(),

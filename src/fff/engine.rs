@@ -134,6 +134,37 @@ impl FffEngineState {
         operation(picker)
     }
 
+    /// Removes the watcher-added entries whose file is gone, then runs `operation` under the same write lock.
+    ///
+    /// Thus a search lists no watcher-added file that is gone when the search starts.
+    pub(crate) fn with_current_picker<T, F>(&self, operation: F) -> Result<T, FffError>
+    where
+        F: FnOnce(&FilePicker) -> Result<T, FffError>,
+    {
+        let mut guard = self
+            .picker
+            .write()
+            .map_err(|error| FffError::Runtime(error.to_string()))?;
+        let picker = guard
+            .as_mut()
+            .ok_or_else(|| FffError::Runtime("FFF picker is unavailable".to_owned()))?;
+        let base = picker.base_path().to_path_buf();
+        let gone: Vec<_> = picker
+            .get_overflow_files()
+            .iter()
+            .filter(|file| !file.is_deleted())
+            .map(|file| base.join(file.relative_path(&*picker)))
+            .filter(|path| {
+                std::fs::symlink_metadata(path)
+                    .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+            })
+            .collect();
+        for path in gone {
+            picker.remove_file_by_path(path);
+        }
+        operation(picker)
+    }
+
     pub(crate) fn rescan(&self) -> Result<NativeFffIndexStatus, FffError> {
         self.ensure_started()?;
         self.picker
