@@ -119,7 +119,7 @@ pub(crate) fn multi_grep(
         cancellation,
     )?;
     let patterns: Vec<&str> = request.patterns.iter().map(String::as_str).collect();
-    engine.with_picker(|picker| {
+    engine.with_current_picker(|picker| {
         let started = Instant::now();
         let result = picker.multi_grep(&patterns, &parsed.constraints, &options);
 
@@ -160,7 +160,7 @@ fn execute_grep(
         mode,
         cancellation,
     )?;
-    engine.with_picker(|picker| {
+    engine.with_current_picker(|picker| {
         let started = Instant::now();
         let result = picker.grep(query, &options);
         if let Some(error) = result.regex_fallback_error.as_ref() {

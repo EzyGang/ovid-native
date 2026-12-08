@@ -29,24 +29,25 @@ pub(crate) fn find(
         },
         ..Default::default()
     };
-    let (matches, total_matches) = engine.with_picker(|picker| match request.kind.as_str() {
-        "file" => {
-            let result = picker.fuzzy_search(&query, None, options);
-            let values = path_matches(picker, result.items, result.scores, file_match);
-            Ok((values, result.total_matched))
-        }
-        "directory" => {
-            let result = picker.fuzzy_search_directories(&query, options);
-            let values = path_matches(picker, result.items, result.scores, directory_match);
-            Ok((values, result.total_matched))
-        }
-        "any" => {
-            let result = picker.fuzzy_search_mixed(&query, None, options);
-            let values = path_matches(picker, result.items, result.scores, mixed_match);
-            Ok((values, result.total_matched))
-        }
-        _ => Err(FffError::Configuration("unknown FFF find kind".to_owned())),
-    })?;
+    let (matches, total_matches) =
+        engine.with_current_picker(|picker| match request.kind.as_str() {
+            "file" => {
+                let result = picker.fuzzy_search(&query, None, options);
+                let values = path_matches(picker, result.items, result.scores, file_match);
+                Ok((values, result.total_matched))
+            }
+            "directory" => {
+                let result = picker.fuzzy_search_directories(&query, options);
+                let values = path_matches(picker, result.items, result.scores, directory_match);
+                Ok((values, result.total_matched))
+            }
+            "any" => {
+                let result = picker.fuzzy_search_mixed(&query, None, options);
+                let values = path_matches(picker, result.items, result.scores, mixed_match);
+                Ok((values, result.total_matched))
+            }
+            _ => Err(FffError::Configuration("unknown FFF find kind".to_owned())),
+        })?;
     let next_offset =
         (request.offset + matches.len() < total_matches).then_some(request.offset + matches.len());
 
