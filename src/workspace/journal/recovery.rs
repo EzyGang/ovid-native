@@ -2,11 +2,11 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
 
-use ovid_native_core::{NormalizedText, Workspace, sha256};
+use ovid_native_core::{NormalizedText, Workspace, compute_sha256};
 
 use crate::workspace::journal::record::{StoredRecord, read_records};
-use crate::workspace::journal::{JournalEntry, discard_record, staging_directory};
-use crate::workspace::{WorkspaceError, atomic_replace_path, create_file};
+use crate::workspace::journal::{JournalEntry, build_staging_directory, discard_record};
+use crate::workspace::{WorkspaceError, create_file, replace_path_atomically};
 
 /// The outcome of one leftover mutation record. It holds paths only, never file contents.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -35,7 +35,7 @@ enum FileState {
 /// A file returns to its pre-image only when it holds the pre-image or the post-image.
 /// Other content is a conflict and stays untouched. Every record is deleted.
 pub(crate) fn recover(workspace: &Workspace) -> Result<Vec<RecoveryReport>, WorkspaceError> {
-    let _guard = workspace.write_guard()?;
+    let _guard = workspace.acquire_write_guard()?;
     let Some(state_dir) = workspace.state_dir() else {
         return Ok(Vec::new());
     };
@@ -60,7 +60,7 @@ fn recover_record(
         let staging = target
             .parent()
             .filter(|_| entry.staged)
-            .map(|parent| parent.join(staging_directory(&record.id, index)));
+            .map(|parent| parent.join(build_staging_directory(&record.id, index)));
         match recover_entry(root, &blob_dir, entry, &target, staging.as_deref())? {
             Outcome::Restored => report.restored.push(entry.path.clone()),
             Outcome::Conflict => report.conflicts.push(entry.path.clone()),
@@ -70,7 +70,7 @@ fn recover_record(
             && let Err(error) = fs::remove_dir_all(&staging)
             && error.kind() != ErrorKind::NotFound
         {
-            return Err(write_error(&entry.path, &error));
+            return Err(build_write_error(&entry.path, &error));
         }
     }
     let blobs = record
@@ -92,13 +92,13 @@ fn recover_entry(
         Some(staging) => restore_staged(&staging.join("source"), target, entry)?,
         None => false,
     };
-    let current = file_state(target);
+    let current = read_file_state(target);
     let landed = entry
         .destination
         .as_deref()
         .map(|destination| {
             let path = root.join(destination);
-            let state = file_state(&path);
+            let state = read_file_state(&path);
             (path, state)
         })
         .filter(|(_, state)| *state != FileState::Missing);
@@ -106,8 +106,8 @@ fn recover_entry(
         Some((destination, state)) => {
             recover_move(root, blob_dir, entry, &current, &destination, &state)?
         }
-        None if current.matches(entry.before.as_deref()) => Outcome::Pending,
-        None if current.matches(entry.after.as_deref()) => {
+        None if current.is_matching(entry.before.as_deref()) => Outcome::Pending,
+        None if current.is_matching(entry.after.as_deref()) => {
             restore(root, blob_dir, entry, &current)?
         }
         None => Outcome::Conflict,
@@ -126,18 +126,18 @@ fn recover_move(
     destination: &Path,
     landed: &FileState,
 ) -> Result<Outcome, WorkspaceError> {
-    if !landed.matches(entry.after.as_deref()) {
+    if !landed.is_matching(entry.after.as_deref()) {
         return Ok(Outcome::Conflict);
     }
-    let outcome = if current.matches(entry.before.as_deref()) {
+    let outcome = if current.is_matching(entry.before.as_deref()) {
         Outcome::Restored
-    } else if *current == FileState::Missing || current.matches(entry.after.as_deref()) {
+    } else if *current == FileState::Missing || current.is_matching(entry.after.as_deref()) {
         restore(root, blob_dir, entry, current)?
     } else {
         Outcome::Conflict
     };
     if outcome == Outcome::Restored {
-        fs::remove_file(destination).map_err(|error| write_error(&entry.path, &error))?;
+        fs::remove_file(destination).map_err(|error| build_write_error(&entry.path, &error))?;
     }
     Ok(outcome)
 }
@@ -150,17 +150,17 @@ fn restore(
 ) -> Result<Outcome, WorkspaceError> {
     let target = root.join(&entry.path);
     let Some(blob) = entry.blob.as_deref() else {
-        fs::remove_file(&target).map_err(|error| write_error(&entry.path, &error))?;
+        fs::remove_file(&target).map_err(|error| build_write_error(&entry.path, &error))?;
         return Ok(Outcome::Restored);
     };
     let Some(bytes) = fs::read(blob_dir.join(blob))
         .ok()
-        .filter(|bytes| sha256(bytes) == blob)
+        .filter(|bytes| compute_sha256(bytes) == blob)
     else {
         return Ok(Outcome::Conflict);
     };
     match current {
-        FileState::Text(digest) => atomic_replace_path(&target, &entry.path, digest, &bytes)?,
+        FileState::Text(digest) => replace_path_atomically(&target, &entry.path, digest, &bytes)?,
         FileState::Missing | FileState::Unreadable => {
             create_file(root, &entry.path, &bytes, true).map(drop)?;
         }
@@ -169,7 +169,7 @@ fn restore(
 }
 
 impl FileState {
-    fn matches(&self, expected: Option<&str>) -> bool {
+    fn is_matching(&self, expected: Option<&str>) -> bool {
         match (self, expected) {
             (Self::Missing, None) => true,
             (Self::Text(digest), Some(expected)) => digest == expected,
@@ -183,25 +183,25 @@ fn restore_staged(
     target: &Path,
     entry: &JournalEntry,
 ) -> Result<bool, WorkspaceError> {
-    if file_state(target) != FileState::Missing
-        || !file_state(source).matches(entry.before.as_deref())
+    if read_file_state(target) != FileState::Missing
+        || !read_file_state(source).is_matching(entry.before.as_deref())
     {
         return Ok(false);
     }
-    fs::rename(source, target).map_err(|error| write_error(&entry.path, &error))?;
+    fs::rename(source, target).map_err(|error| build_write_error(&entry.path, &error))?;
     Ok(true)
 }
 
-fn file_state(path: &Path) -> FileState {
+fn read_file_state(path: &Path) -> FileState {
     match fs::read(path) {
         Ok(bytes) => NormalizedText::decode(bytes).map_or(FileState::Unreadable, |text| {
-            FileState::Text(sha256(text.source.as_bytes()))
+            FileState::Text(compute_sha256(text.source.as_bytes()))
         }),
         Err(error) if error.kind() == ErrorKind::NotFound => FileState::Missing,
         Err(_) => FileState::Unreadable,
     }
 }
 
-fn write_error(path: &str, error: &std::io::Error) -> WorkspaceError {
+fn build_write_error(path: &str, error: &std::io::Error) -> WorkspaceError {
     WorkspaceError::Write(format!("cannot recover {path}: {error}"))
 }

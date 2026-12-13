@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from benchmarks.scenarios import AsyncMeasure, BenchmarkCase
 
 
-def ast_benchmark_cases(
+def build_ast_benchmark_cases(
     fixture_root: Path,
     work_root: Path,
     loop: asyncio.AbstractEventLoop,
@@ -37,7 +37,7 @@ def ast_benchmark_cases(
         ),
     )
 
-    def apply_measure(loops: int) -> float:
+    def measure_apply(loops: int) -> float:
         apply_root = work_root / 'ast-apply'
         source_root = ast_root / 'apply'
         total = 0.0
@@ -127,7 +127,7 @@ def ast_benchmark_cases(
             'ast.apply.100',
             'ast',
             'Apply 100 staged file changes',
-            apply_measure,
+            measure_apply,
             AST_APPLY_FILE_COUNT,
             'files',
         ),

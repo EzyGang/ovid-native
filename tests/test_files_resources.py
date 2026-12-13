@@ -8,7 +8,7 @@ import pytest
 from ovid_core.read import Resource, ResourceLimits, ResourceRequest, ResourceSource
 from ovid_core.tools.base import ToolExecutionContext
 from pytest_mock import MockerFixture
-from read_support import core_read
+from read_support import create_core_read
 
 from ovid_native.files import HashlineEditRequest, WorkspaceBytesReadRequest
 from ovid_native.workspace.errors import WorkspaceLimitError, WorkspaceObservationNotFoundError, WorkspacePathError
@@ -44,7 +44,7 @@ class FakePages:
         return Resource(text=f'{len(await source.read())} bytes of pages', offset=1, total=1)
 
 
-def edit_without_receipt(path: str, content: bytes) -> HashlineEditRequest:
+def build_edit_without_receipt(path: str, content: bytes) -> HashlineEditRequest:
     tag = sha256(content).hexdigest()[:4].upper()
     return HashlineEditRequest(input=f'*** Begin Patch\n[{path}#{tag}]\nPUT 1:00.=1:00:\n+changed\n*** End Patch\n')
 
@@ -62,7 +62,7 @@ def test_read_bytes_stays_in_the_root_and_the_limit_and_records_no_observation(t
         with pytest.raises(WorkspacePathError):
             await workspace.files.read_bytes(WorkspaceBytesReadRequest(path='../a.pdf', max_bytes=64))
         with pytest.raises(WorkspaceObservationNotFoundError, match='not retained'):
-            await workspace.files.hashline(edit_without_receipt('docs/a.pdf', _PDF))
+            await workspace.files.apply_hashline(build_edit_without_receipt('docs/a.pdf', _PDF))
 
         assert (complete.path, complete.data, complete.size) == ('docs/a.pdf', _PDF, len(_PDF))
         assert (head.data, head.size) == (b'%PDF', len(_PDF))
@@ -77,12 +77,12 @@ def test_format_reads_render_the_handler_output_and_never_authorize_edits(tmp_pa
         (tmp_path / 'docs' / 'a.pdf').write_bytes(_PDF)
         workspace = NativeWorkspaceSession(root=tmp_path, edit_mode='hashline')
         pages = FakePages()
-        read = core_read(workspace, formats=(pages,))
+        read = create_core_read(workspace, formats=(pages,))
 
-        result = await read.result('docs/a.pdf')
-        missing = await read.result('missing.pdf')
+        result = await read.execute_read('docs/a.pdf')
+        missing = await read.execute_read('missing.pdf')
         with pytest.raises(WorkspaceObservationNotFoundError, match='not retained'):
-            await workspace.files.hashline(edit_without_receipt('docs/a.pdf', _PDF))
+            await workspace.files.apply_hashline(build_edit_without_receipt('docs/a.pdf', _PDF))
 
         assert str(result.content).endswith(f'\n\n{len(_PDF)} bytes of pages')
         assert (result.metadata['immutable'], result.metadata['resource']) == (True, {})
@@ -101,9 +101,9 @@ def test_detected_formats_take_binary_files_and_text_keeps_the_native_path(tmp_p
         (tmp_path / 'notes.txt').write_text('one\ntwo\n')
         workspace = NativeWorkspaceSession(root=tmp_path, edit_mode='hashline')
         pages = FakePages(sniff_bytes=4)
-        read = core_read(workspace, formats=(pages,))
+        read = create_core_read(workspace, formats=(pages,))
 
-        scan = await read.result('scan.bin')
+        scan = await read.execute_read('scan.bin')
         notes, notes_metadata = await read('notes.txt')
         selected, _ = await read('notes.txt:2')
         directory, _ = await read('src')
@@ -137,7 +137,7 @@ def test_format_reads_report_files_that_change_after_the_source_opens(
         side_effect=[asyncio.run(read_bytes(WorkspaceBytesReadRequest(path='a.pdf', max_bytes=0, prefix=True))), error],
     )
 
-    result = asyncio.run(core_read(workspace, formats=(FakePages(),)).result('a.pdf'))
+    result = asyncio.run(create_core_read(workspace, formats=(FakePages(),)).execute_read('a.pdf'))
 
     assert result.content == f'Cannot read `a.pdf` ({kind}): {error}'
     asyncio.run(workspace.close())

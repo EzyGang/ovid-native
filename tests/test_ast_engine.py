@@ -30,7 +30,7 @@ from ovid_native.ast.engine import _ERROR_TRANSLATOR
 from ovid_native.execution import run_native_translated
 
 
-def preview_request(*paths: str) -> AstRewritePreviewRequest:
+def build_preview_request(*paths: str) -> AstRewritePreviewRequest:
     return AstRewritePreviewRequest(
         operations=(AstRewriteOperation(pattern='print($A)', replacement='logger.info($A)'),),
         scan=AstScanOptions(paths=paths),
@@ -63,7 +63,7 @@ def test_preview_apply_once_and_permission_preservation(tmp_path: Path) -> None:
     source.chmod(0o744)
     engine = AstEngine(root=tmp_path)
 
-    preview = asyncio.run(engine.preview_rewrite(preview_request('sample.py')))
+    preview = asyncio.run(engine.preview_rewrite(build_preview_request('sample.py')))
     assert preview.total_replacements == 1
     assert preview.changes[0].before == "print('x')"
     assert preview.changes[0].after == "logger.info('x')"
@@ -84,7 +84,7 @@ def test_stale_preview_rejects_every_file_before_write(tmp_path: Path) -> None:
     first.write_text('print(1)\n')
     second.write_text('print(2)\n')
     engine = AstEngine(root=tmp_path)
-    preview = asyncio.run(engine.preview_rewrite(preview_request('.')))
+    preview = asyncio.run(engine.preview_rewrite(build_preview_request('.')))
     second.write_text('print(3)\n')
 
     with pytest.raises(AstProposalStaleError):
@@ -95,20 +95,20 @@ def test_stale_preview_rejects_every_file_before_write(tmp_path: Path) -> None:
 def test_zero_change_preview_creates_no_proposal(tmp_path: Path) -> None:
     (tmp_path / 'sample.py').write_text('value = 1\n')
     engine = AstEngine(root=tmp_path)
-    preview = asyncio.run(engine.preview_rewrite(preview_request('sample.py')))
+    preview = asyncio.run(engine.preview_rewrite(build_preview_request('sample.py')))
 
     assert preview.proposal_id == ''
     assert preview.total_replacements == 0
     assert asyncio.run(engine.reject_rewrite(preview.proposal_id)) is False
     with pytest.raises(AstProposalNotFoundError):
-        asyncio.run(engine.proposal_files('missing'))
+        asyncio.run(engine.list_proposal_files('missing'))
 
 
 def test_proposal_rejection_expiration_and_capacity(tmp_path: Path, mocker: MockerFixture) -> None:
     (tmp_path / 'sample.py').write_text('print(1)\n')
     engine = AstEngine(root=tmp_path, limits=AstLimits(max_pending_proposals=1, proposal_ttl_seconds=1))
-    first = asyncio.run(engine.preview_rewrite(preview_request('sample.py')))
-    second = asyncio.run(engine.preview_rewrite(preview_request('sample.py')))
+    first = asyncio.run(engine.preview_rewrite(build_preview_request('sample.py')))
+    second = asyncio.run(engine.preview_rewrite(build_preview_request('sample.py')))
     with pytest.raises(AstProposalNotFoundError):
         asyncio.run(engine.apply_rewrite(AstRewriteApplyRequest(proposal_id=first.proposal_id)))
     assert asyncio.run(engine.reject_rewrite(second.proposal_id)) is True
@@ -116,8 +116,8 @@ def test_proposal_rejection_expiration_and_capacity(tmp_path: Path, mocker: Mock
 
     clock = mocker.patch('ovid_native.ast.proposals.monotonic', return_value=10.0)
     expiry_engine = AstEngine(root=tmp_path, limits=AstLimits(max_pending_proposals=2, proposal_ttl_seconds=1))
-    expired = asyncio.run(expiry_engine.preview_rewrite(preview_request('sample.py')))
-    asyncio.run(expiry_engine.preview_rewrite(preview_request('sample.py')))
+    expired = asyncio.run(expiry_engine.preview_rewrite(build_preview_request('sample.py')))
+    asyncio.run(expiry_engine.preview_rewrite(build_preview_request('sample.py')))
     clock.return_value = 12.0
     with pytest.raises(AstProposalExpiredError):
         asyncio.run(expiry_engine.apply_rewrite(AstRewriteApplyRequest(proposal_id=expired.proposal_id)))
@@ -149,14 +149,14 @@ def test_configuration_and_native_errors_are_narrow(tmp_path: Path) -> None:
 def test_native_work_runs_off_the_event_loop(tmp_path: Path, mocker: MockerFixture) -> None:
     engine = AstEngine(root=tmp_path)
 
-    def slow_search(root: str, request: _native.NativeAstSearchRequest) -> _native.NativeAstSearchResult:
+    def search_slowly(root: str, request: _native.NativeAstSearchRequest) -> _native.NativeAstSearchResult:
         del root, request
         time.sleep(0.05)
         return ([], 0, 0, 0, 0, False, [])
 
-    mocker.patch('ovid_native.ast.engine._native.ast_search', side_effect=slow_search)
+    mocker.patch('ovid_native.ast.engine._native.search_ast', side_effect=search_slowly)
 
-    async def scenario() -> None:
+    async def run_scenario() -> None:
         task = asyncio.create_task(engine.search(AstSearchRequest(pattern='$A')))
         await asyncio.sleep(0.01)
         assert not task.done()
@@ -167,7 +167,7 @@ def test_native_work_runs_off_the_event_loop(tmp_path: Path, mocker: MockerFixtu
         with pytest.raises(asyncio.CancelledError):
             await cancelled
 
-    asyncio.run(scenario())
+    asyncio.run(run_scenario())
 
 
 def test_translated_native_runner_preserves_public_cause_and_cancellation(mocker: MockerFixture) -> None:

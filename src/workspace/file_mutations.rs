@@ -1,11 +1,16 @@
 use std::fs;
 
-use ovid_native_core::{NormalizedText, Workspace, normalize_relative, resolve_new_file, sha256};
+use ovid_native_core::{
+    NormalizedText, Workspace, compute_sha256, normalize_relative, resolve_new_file,
+};
 
 use crate::files::MutationContext;
-use crate::workspace::workflows::{edit_result, load_complete_file, load_current, record_edit};
+use crate::workspace::workflows::{
+    build_edit_result, load_complete_file, load_current, record_edit,
+};
 use crate::workspace::{
-    EditResult, FileChange, WorkspaceError, atomic_replace_path, create_file, move_file_noclobber,
+    EditResult, FileChange, WorkspaceError, create_file, move_file_noclobber,
+    replace_path_atomically,
 };
 
 pub(crate) fn create_text_file(
@@ -18,7 +23,7 @@ pub(crate) fn create_text_file(
     context.ensure_active()?;
 
     let path = normalize_relative(path)?;
-    let _coordinator = workspace.write_guard()?;
+    let _coordinator = workspace.acquire_write_guard()?;
     let text = NormalizedText::from_replacement(content);
     let parents_allowed = create_parents && context.edit_policy.create_parent_directories;
     if create_parents && !parents_allowed {
@@ -28,11 +33,11 @@ pub(crate) fn create_text_file(
     }
     context.ensure_active()?;
     create_file(workspace.root(), &path, &text.serialize(), parents_allowed)?;
-    let after = sha256(text.source.as_bytes());
+    let after = compute_sha256(text.source.as_bytes());
     let (change, post) = record_edit(workspace, &path, &text, None, &context.policy)?
         .into_change(path, "create", None, None, after);
 
-    Ok(edit_result(
+    Ok(build_edit_result(
         context,
         vec![change],
         post.into_iter().collect(),
@@ -49,23 +54,24 @@ pub(crate) fn replace_text_file(
     context: &MutationContext,
 ) -> Result<EditResult, WorkspaceError> {
     let path = normalize_relative(path)?;
-    let _coordinator = workspace.write_guard()?;
+    let _coordinator = workspace.acquire_write_guard()?;
     context.ensure_active()?;
 
     let (target, current) = load_current(workspace, &path, &context.policy)?;
-    let before = sha256(current.source.as_bytes());
-    let authorization = workspace
-        .observations()?
-        .resolve(&path, expected_observation, &before)?;
+    let before = compute_sha256(current.source.as_bytes());
+    let authorization =
+        workspace
+            .lock_observations()?
+            .resolve(&path, expected_observation, &before)?;
     authorization.require_complete(&path)?;
     let replacement = NormalizedText::from_replacement(content);
     context.ensure_active()?;
-    atomic_replace_path(&target, &path, &before, &replacement.serialize())?;
-    let after = sha256(replacement.source.as_bytes());
+    replace_path_atomically(&target, &path, &before, &replacement.serialize())?;
+    let after = compute_sha256(replacement.source.as_bytes());
     let (change, post) = record_edit(workspace, &path, &replacement, None, &context.policy)?
         .into_change(path, "update", None, Some(before), after);
 
-    Ok(edit_result(
+    Ok(build_edit_result(
         context,
         vec![change],
         post.into_iter().collect(),
@@ -80,7 +86,7 @@ pub(crate) fn delete_text_file(
     context: &MutationContext,
 ) -> Result<EditResult, WorkspaceError> {
     let path = normalize_relative(path)?;
-    let _coordinator = workspace.write_guard()?;
+    let _coordinator = workspace.acquire_write_guard()?;
     context.ensure_active()?;
 
     let (target, _, before) = load_complete_file(workspace, &path, &context.policy)?;
@@ -89,7 +95,7 @@ pub(crate) fn delete_text_file(
         .map_err(|error| WorkspaceError::Write(format!("cannot delete {path}: {error}")))?;
     let (file_generation, revision) = workspace.mark_file_changed(&path)?;
 
-    Ok(edit_result(
+    Ok(build_edit_result(
         context,
         vec![FileChange {
             path: path.clone(),
@@ -115,7 +121,7 @@ pub(crate) fn move_text_file(
 ) -> Result<EditResult, WorkspaceError> {
     let path = normalize_relative(path)?;
     let destination = normalize_relative(destination)?;
-    let _coordinator = workspace.write_guard()?;
+    let _coordinator = workspace.acquire_write_guard()?;
     let (target, current, before) = load_complete_file(workspace, &path, &context.policy)?;
     context.ensure_active()?;
     let destination_path = resolve_new_file(workspace.root(), &destination, false)?;
@@ -130,7 +136,7 @@ pub(crate) fn move_text_file(
             before,
         );
 
-    Ok(edit_result(
+    Ok(build_edit_result(
         context,
         vec![change],
         post.into_iter().collect(),

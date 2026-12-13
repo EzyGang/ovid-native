@@ -23,10 +23,10 @@ class FffCapability[Deps](WorkspaceToolCapability[Deps]):
     defer_loading: bool = True
 
     @classmethod
-    def serialization_name(cls) -> str:
+    def get_serialization_name(cls) -> str:
         return 'ovid_native.fff'
 
-    def _required_operations(self) -> frozenset[WorkspaceOperation]:
+    def _get_required_operations(self) -> frozenset[WorkspaceOperation]:
         if not any((self.include_glob, self.include_find_files, self.include_grep, self.include_multi_grep)):
             raise FffConfigurationError('at least one FFF tool must be enabled')
 
@@ -39,7 +39,7 @@ class FffCapability[Deps](WorkspaceToolCapability[Deps]):
             operations.update((WorkspaceOperation.FILES, WorkspaceOperation.OBSERVATIONS))
         return frozenset(operations)
 
-    def _tool_groups(self) -> tuple[tuple[type[BaseTool[Any, Any, Any]], ...], ...]:
+    def _get_tool_groups(self) -> tuple[tuple[type[BaseTool[Any, Any, Any]], ...], ...]:
         enabled = (
             (self.include_glob, FffGlobTool),
             (self.include_find_files, FffFindTool),
@@ -51,9 +51,9 @@ class FffCapability[Deps](WorkspaceToolCapability[Deps]):
     def _contribute(self, session: WorkspaceSession) -> CapabilityContributions[Deps]:
         tools: list[BaseTool[Deps, Any, Any]] = []
         if self.include_glob:
-            tools.append(FffGlobTool(provider=session.search, **self._tool_text(FffGlobTool)))
+            tools.append(FffGlobTool(provider=session.search, **self._build_tool_text(FffGlobTool)))
         if self.include_find_files:
-            tools.append(FffFindTool(provider=session.fff, **self._tool_text(FffFindTool)))
+            tools.append(FffFindTool(provider=session.fff, **self._build_tool_text(FffFindTool)))
         source_tools: tuple[type[WorkspaceSourceTool[Any, WorkspaceFffProvider, Any, Any]], ...] = tuple(
             tool
             for included, tool in ((self.include_grep, FffGrepTool), (self.include_multi_grep, FffMultiGrepTool))
@@ -61,32 +61,34 @@ class FffCapability[Deps](WorkspaceToolCapability[Deps]):
         )
 
         return CapabilityContributions(
-            instructions=(self.instructions or self._default_instructions(),),
+            instructions=(self.instructions or self._build_default_instructions(),),
             tools=tuple(tools),
             toolsets=(
-                self._source_toolset(FffSourceToolset, provider=session.fff, session=session, tools=source_tools),
+                self._create_source_toolset(
+                    FffSourceToolset, provider=session.fff, session=session, tools=source_tools
+                ),
             )
             if source_tools
             else (),
         )
 
-    def _default_instructions(self) -> str:
+    def _build_default_instructions(self) -> str:
         instructions: list[str] = []
         if self.include_glob:
-            instructions.append(f'Use {self._wire_name(FffGlobTool)} for exact path discovery.')
+            instructions.append(f'Use {self._get_wire_name(FffGlobTool)} for exact path discovery.')
         if self.include_find_files:
             instructions.append(
-                f'Use {self._wire_name(FffFindTool)} for approximate filenames or paths. Keep queries to one or two '
-                'terms.'
+                f'Use {self._get_wire_name(FffFindTool)} for approximate filenames or paths. Keep queries to one or '
+                'two terms.'
             )
         if self.include_grep:
             instructions.append(
-                f'Use {self._wire_name(FffGrepTool)} for typo-tolerant or repeated indexed content search. Continue '
-                'with next_file_offset when present.'
+                f'Use {self._get_wire_name(FffGrepTool)} for typo-tolerant or repeated indexed content search. '
+                'Continue with next_file_offset when present.'
             )
         if self.include_multi_grep:
             instructions.append(
-                f'Use {self._wire_name(FffMultiGrepTool)} for literal OR searches across naming variants.'
+                f'Use {self._get_wire_name(FffMultiGrepTool)} for literal OR searches across naming variants.'
             )
         instructions.append(
             'FFF searches a warm indexed subset and may exclude ignored, binary, or oversized files; empty FFF results '

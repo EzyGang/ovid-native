@@ -230,7 +230,7 @@ def test_search_configuration_pattern_and_native_errors_are_narrow(tmp_path: Pat
 def test_native_search_runs_off_event_loop(tmp_path: Path, mocker: MockerFixture) -> None:
     engine = SearchEngine(root=tmp_path)
 
-    def slow_grep(
+    def grep_slowly(
         workspace: _native.NativeWorkspace,
         request: _native.NativeGrepRequest,
     ) -> _native.NativeGrepResult:
@@ -238,9 +238,9 @@ def test_native_search_runs_off_event_loop(tmp_path: Path, mocker: MockerFixture
         time.sleep(0.05)
         return ([], 'rust', False, 'complete', 0, 0, True, 0, 0, 0, None, False)
 
-    mocker.patch('ovid_native.search.engine._native.search_grep', side_effect=slow_grep)
+    mocker.patch('ovid_native.search.engine._native.search_grep', side_effect=grep_slowly)
 
-    async def scenario() -> None:
+    async def run_scenario() -> None:
         task = asyncio.create_task(engine.grep(GrepRequest(pattern='x')))
         await asyncio.sleep(0.01)
         assert not task.done()
@@ -251,4 +251,4 @@ def test_native_search_runs_off_event_loop(tmp_path: Path, mocker: MockerFixture
         with pytest.raises(asyncio.CancelledError):
             await cancelled
 
-    asyncio.run(scenario())
+    asyncio.run(run_scenario())

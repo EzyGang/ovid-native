@@ -18,7 +18,7 @@ from ovid_native.files.edit_modes import EditMode
 from ovid_native.search.capability import SearchCapability
 from ovid_native.workspace.capability import WorkspaceToolCapability
 from ovid_native.workspace.errors import WorkspaceConfigurationError
-from ovid_native.workspace.service import NativeWorkspaceSession, workspace_binding
+from ovid_native.workspace.service import NativeWorkspaceSession, create_workspace_binding
 
 
 def test_model_facing_native_text_never_mentions_lsp(tmp_path: Path) -> None:
@@ -32,7 +32,7 @@ def test_model_facing_native_text_never_mentions_lsp(tmp_path: Path) -> None:
         pending.extend(subclasses)
     descriptions = [getattr(tool, 'description', '') for tool in tools if tool.__module__.startswith('ovid_native.')]
     workspace = NativeWorkspaceSession(root=tmp_path)
-    services = AgentServices((workspace_binding(workspace),))
+    services = AgentServices((create_workspace_binding(workspace),))
     capabilities = (
         WorkspaceFilesCapability[None](),
         SearchCapability[None](),
@@ -50,7 +50,7 @@ def test_model_facing_native_text_never_mentions_lsp(tmp_path: Path) -> None:
 
 def test_capability_overrides_change_tool_text_and_keep_presentation(tmp_path: Path) -> None:
     workspace = NativeWorkspaceSession(root=tmp_path, edit_mode=EditMode.HASHLINE)
-    services = AgentServices((workspace_binding(workspace),))
+    services = AgentServices((create_workspace_binding(workspace),))
     files = WorkspaceFilesCapability[None](
         descriptions={'write': 'X'},
         wire_names={'edit.hashline': 'patch_file', 'edit.replace': 'patch_file'},
@@ -58,14 +58,14 @@ def test_capability_overrides_change_tool_text_and_keep_presentation(tmp_path: P
     ).bind(services)
     fff = FffCapability[None](include_glob=True, wire_names={'grep': 'fff_grep', 'glob': 'fff_glob'}).bind(services)
 
-    write = files.contributions.tools[0].descriptor(source='test')
+    write = files.contributions.tools[0].build_descriptor(source='test')
     (edit,) = asyncio.run(files.contributions.toolsets[0].get_tools(cast('RunContext[None]', None)))
     fff_instructions = fff.contributions.instructions[0]
     asyncio.run(workspace.close())
 
     assert (write.name, write.description) == ('write', 'X')
     assert files.contributions.instructions == ('Use the files.',)
-    assert edit.descriptor(source='test').name == 'patch_file'
+    assert edit.build_descriptor(source='test').name == 'patch_file'
     assert edit.presentation.input_format == 'text'
     assert edit.presentation.grammar is not None
     assert 'Use fff_glob for exact path discovery.' in fff_instructions

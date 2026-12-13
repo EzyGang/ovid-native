@@ -22,8 +22,8 @@ pub(crate) fn map_grep_result(
             let file = result.files.get(matched.file_index).ok_or_else(|| {
                 FffError::Runtime("FFF returned an invalid file index".to_owned())
             })?;
-            let before = context_lines(matched.line_number, &matched.context_before, true);
-            let after = context_lines(matched.line_number, &matched.context_after, false);
+            let before = collect_context_lines(matched.line_number, &matched.context_before, true);
+            let after = collect_context_lines(matched.line_number, &matched.context_after, false);
             Ok((
                 normalize_path(file.relative_path(picker)),
                 matched.line_number as usize,
@@ -69,11 +69,15 @@ pub(crate) fn map_grep_result(
     ))
 }
 
-pub(crate) fn time_budget_reached(started: Instant, timeout_seconds: f64) -> bool {
+pub(crate) fn is_time_budget_reached(started: Instant, timeout_seconds: f64) -> bool {
     started.elapsed() >= Duration::from_secs_f64(timeout_seconds)
 }
 
-fn context_lines(line_number: u64, lines: &[String], before: bool) -> Vec<NativeFffContextLine> {
+fn collect_context_lines(
+    line_number: u64,
+    lines: &[String],
+    before: bool,
+) -> Vec<NativeFffContextLine> {
     lines
         .iter()
         .enumerate()

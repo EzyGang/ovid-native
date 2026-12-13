@@ -17,7 +17,7 @@ use crate::command::jobs::ring::OutputRing;
 use crate::command::jobs::types::JobContext;
 use crate::command::records::{self, ScopeKind};
 use crate::command::{
-    COMMAND_RUNTIME, CommandError, create_shell, execution_parameters, exit_code,
+    COMMAND_RUNTIME, CommandError, build_execution_parameters, convert_exit_code, create_shell,
     wait_for_cancellation,
 };
 
@@ -67,7 +67,7 @@ fn start_terminal(
     cwd: &Path,
     size: TerminalSize,
 ) -> Result<(), CommandError> {
-    let mut command = shell_command(&request.command)?;
+    let mut command = build_shell_command(&request.command)?;
     command
         .current_dir(cwd)
         .envs(request.env.iter().map(|(name, value)| (name, value)));
@@ -122,9 +122,9 @@ fn start_shell(
     request: CommandJobRequest,
     cwd: PathBuf,
 ) -> Result<(), CommandError> {
-    let (stdin, input) = io::pipe().map_err(output_error)?;
-    let (output, stdout) = io::pipe().map_err(output_error)?;
-    let stderr = stdout.try_clone().map_err(output_error)?;
+    let (stdin, input) = io::pipe().map_err(convert_output_error)?;
+    let (output, stdout) = io::pipe().map_err(convert_output_error)?;
+    let stderr = stdout.try_clone().map_err(convert_output_error)?;
     job.attach(Box::new(input), None);
 
     start_thread(job, move |job| job.read_output(output))?;
@@ -162,13 +162,13 @@ async fn run_shell(
         Ok(shell) => shell,
         Err(error) => return JobEnd::Failed(error.to_string()),
     };
-    let params = execution_parameters(&shell, OpenFile::from(stdin), stdout, stderr);
+    let params = build_execution_parameters(&shell, OpenFile::from(stdin), stdout, stderr);
     let source = SourceInfo::from("ovid-native:command-job");
 
     let end = {
         let execution = async {
             match shell.run_string(request.command, &source, &params).await {
-                Ok(result) => JobEnd::Exited(exit_code(&result)),
+                Ok(result) => JobEnd::Exited(convert_exit_code(&result)),
                 Err(error) => JobEnd::Failed(error.to_string()),
             }
         };
@@ -197,7 +197,7 @@ where
 }
 
 #[cfg(windows)]
-fn shell_command(command_text: &str) -> Result<Command, CommandError> {
+fn build_shell_command(command_text: &str) -> Result<Command, CommandError> {
     use std::os::windows::process::CommandExt;
 
     let shell = std::env::var_os("ComSpec").ok_or_else(|| {
@@ -209,12 +209,12 @@ fn shell_command(command_text: &str) -> Result<Command, CommandError> {
 }
 
 #[cfg(unix)]
-fn shell_command(command_text: &str) -> Result<Command, CommandError> {
+fn build_shell_command(command_text: &str) -> Result<Command, CommandError> {
     let mut command = Command::new("/bin/sh");
     command.arg("-c").arg(command_text);
     Ok(command)
 }
 
-fn output_error(error: io::Error) -> CommandError {
+fn convert_output_error(error: io::Error) -> CommandError {
     CommandError::Output(error.to_string())
 }

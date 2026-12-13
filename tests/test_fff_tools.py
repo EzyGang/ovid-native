@@ -19,10 +19,10 @@ from ovid_native.fff import (
 )
 from ovid_native.fff.tools import FffGrepTool, FffMultiGrepTool, FffSourceToolset
 from ovid_native.files.edit_modes import EditMode
-from ovid_native.workspace.service import NativeWorkspaceSession, workspace_binding
+from ovid_native.workspace.service import NativeWorkspaceSession, create_workspace_binding
 
 
-def context() -> ToolExecutionContext[None]:
+def create_tool_context() -> ToolExecutionContext[None]:
     return cast('ToolExecutionContext[None]', None)
 
 
@@ -41,7 +41,7 @@ def test_source_toolset_captures_plain_context_and_rejects_approximate_hashline(
         run_context = cast('RunContext[None]', None)
         grep, multi = await toolset.get_tools(run_context)
         plain = await grep.execute(
-            context(),
+            create_tool_context(),
             FffGrepRequest(
                 query='credential_resolver',
                 mode='plain',
@@ -49,14 +49,14 @@ def test_source_toolset_captures_plain_context_and_rejects_approximate_hashline(
                 context_after=1,
             ),
         )
-        literal = await multi.execute(context(), FffMultiGrepRequest(patterns=('a+b',)))
+        literal = await multi.execute(create_tool_context(), FffMultiGrepRequest(patterns=('a+b',)))
         assert plain.content['result']['matches'][0]['line'] == 'credential_resolver'
         assert literal.content['result']['matches'][0]['line'] == 'a+b'
 
         workspace.edit_mode.set(EditMode.HASHLINE)
         hashline_grep = (await toolset.get_tools(run_context))[0]
         approximate = await hashline_grep.execute(
-            context(),
+            create_tool_context(),
             FffGrepRequest(query='credential_resolve', mode='fuzzy'),
         )
         assert '[uneditable: FFF match is approximate' in cast(str, approximate.content)
@@ -82,7 +82,9 @@ def test_exact_provider_match_requires_a_current_absolute_source_span(
         stale = correct.model_copy(update={'byte_offset': 1})
         missing = correct.model_copy(update={'match_ranges': ()})
         provider = mocker.Mock()
-        provider.grep = mocker.AsyncMock(side_effect=(_fff_result(correct), _fff_result(stale), _fff_result(missing)))
+        provider.grep = mocker.AsyncMock(
+            side_effect=(_build_fff_result(correct), _build_fff_result(stale), _build_fff_result(missing))
+        )
         provider.close = mocker.AsyncMock()
         workspace = NativeWorkspaceSession(root=tmp_path, fff_provider=provider, edit_mode=EditMode.HASHLINE)
         toolset = FffSourceToolset[None](
@@ -93,9 +95,9 @@ def test_exact_provider_match_requires_a_current_absolute_source_span(
         )
         grep = (await toolset.get_tools(cast('RunContext[None]', None)))[0]
 
-        current = await grep.execute(context(), FffGrepRequest(query='et'))
-        wrong_offset = await grep.execute(context(), FffGrepRequest(query='et'))
-        no_span = await grep.execute(context(), FffGrepRequest(query='et'))
+        current = await grep.execute(create_tool_context(), FffGrepRequest(query='et'))
+        wrong_offset = await grep.execute(create_tool_context(), FffGrepRequest(query='et'))
+        no_span = await grep.execute(create_tool_context(), FffGrepRequest(query='et'))
 
         assert cast(str, current.content).splitlines()[1].endswith('|beta')
         assert '[uneditable: source evidence has an invalid UTF-8 span' in cast(str, wrong_offset.content)
@@ -119,7 +121,7 @@ def test_hashline_grep_content_reports_fallbacks_incomplete_indexes_and_paginati
             line='beta',
             match_ranges=(FffByteRange(start=0, end=4),),
         )
-        page = _fff_result(match).model_copy(
+        page = _build_fff_result(match).model_copy(
             update={'completion': 'index_incomplete', 'index_complete': False, 'next_file_offset': 3}
         )
         fallback = page.model_copy(
@@ -145,8 +147,8 @@ def test_hashline_grep_content_reports_fallbacks_incomplete_indexes_and_paginati
         )
         grep = (await toolset.get_tools(cast('RunContext[None]', None)))[0]
 
-        paged = await grep.execute(context(), FffGrepRequest(query='beta'))
-        fell_back = await grep.execute(context(), FffGrepRequest(query='btea'))
+        paged = await grep.execute(create_tool_context(), FffGrepRequest(query='beta'))
+        fell_back = await grep.execute(create_tool_context(), FffGrepRequest(query='btea'))
 
         assert cast(str, paged.content).split('\n\n')[-1].splitlines() == [
             'Incomplete: the file index is still building, so some files were not searched.',
@@ -162,7 +164,7 @@ def test_hashline_grep_content_reports_fallbacks_incomplete_indexes_and_paginati
     asyncio.run(run())
 
 
-def _fff_result(match: FffGrepMatch) -> FffGrepResult:
+def _build_fff_result(match: FffGrepMatch) -> FffGrepResult:
     return FffGrepResult(
         matches=(match,),
         actual_mode='plain',
@@ -179,7 +181,7 @@ def _fff_result(match: FffGrepMatch) -> FffGrepResult:
 
 def test_capability_omits_disabled_tools_and_instructions(tmp_path: Path) -> None:
     workspace = NativeWorkspaceSession(root=tmp_path)
-    services = AgentServices((workspace_binding(workspace),))
+    services = AgentServices((create_workspace_binding(workspace),))
     capability: FffCapability[None] = FffCapability(
         include_grep=False,
         include_multi_grep=False,

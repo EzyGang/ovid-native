@@ -30,7 +30,7 @@ def test_engine_searches_and_closes(tmp_path: Path) -> None:
         ready = await engine.wait_ready()
         found = await engine.find(FffFindRequest(query='credentail resolver'))
         grep = await engine.grep(FffGrepRequest(query='CredentialResolver', mode='plain'))
-        multi = await engine.multi_grep(FffMultiGrepRequest(patterns=('credential_resolver', 'a+b')))
+        multi = await engine.grep_multiple(FffMultiGrepRequest(patterns=('credential_resolver', 'a+b')))
         await engine.close()
 
         assert ready.state == 'ready'
@@ -39,7 +39,7 @@ def test_engine_searches_and_closes(tmp_path: Path) -> None:
         assert grep.matches[0].is_definition
         assert len(multi.matches) == 2
         with pytest.raises(FffClosedError):
-            await engine.status()
+            await engine.get_status()
         with pytest.raises(FffClosedError):
             await engine.find(FffFindRequest(query='resolver'))
 
@@ -58,7 +58,7 @@ def test_invalid_regex_is_not_literal_fallback(tmp_path: Path) -> None:
 
 def test_runtime_errors_map_to_public_type(tmp_path: Path, mocker: MockerFixture) -> None:
     engine = FffEngine(root=tmp_path, config=FffConfig(watch=False))
-    failure = mocker.patch('ovid_native.fff.engine._native.fff_status')
+    failure = mocker.patch('ovid_native.fff.engine._native.get_fff_status')
     native_error = __import__(
         'ovid_native._native',
         fromlist=['NativeFffRuntimeError'],
@@ -66,4 +66,4 @@ def test_runtime_errors_map_to_public_type(tmp_path: Path, mocker: MockerFixture
     failure.side_effect = native_error('runtime failed')
 
     with pytest.raises(FffRuntimeError, match='runtime failed'):
-        asyncio.run(engine.status())
+        asyncio.run(engine.get_status())

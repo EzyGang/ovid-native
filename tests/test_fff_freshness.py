@@ -27,7 +27,7 @@ from ovid_native.workspace.service import NativeWorkspaceSession
 def test_watch_mode_applies_native_edits_before_each_grep_without_rescan(tmp_path: Path, mocker: MockerFixture) -> None:
     for index in range(20):
         (tmp_path / f'file{index}.txt').write_text(f'old_{index}\n')
-    rescan = mocker.spy(_native, 'fff_rescan')
+    rescan = mocker.spy(_native, 'rescan_fff_index')
 
     async def run() -> list[list[str]]:
         session = NativeWorkspaceSession(root=tmp_path)
@@ -51,7 +51,7 @@ def test_watch_mode_applies_native_edits_before_each_grep_without_rescan(tmp_pat
 
 
 def test_watch_mode_applies_created_moved_and_deleted_files(tmp_path: Path, mocker: MockerFixture) -> None:
-    rescan = mocker.spy(_native, 'fff_rescan')
+    rescan = mocker.spy(_native, 'rescan_fff_index')
 
     async def run() -> tuple[list[str], list[str], list[str]]:
         session = NativeWorkspaceSession(root=tmp_path)
@@ -73,8 +73,8 @@ def test_watch_mode_applies_created_moved_and_deleted_files(tmp_path: Path, mock
 
 def test_rejected_index_update_falls_back_to_one_rescan(tmp_path: Path, mocker: MockerFixture) -> None:
     (tmp_path / 'notes.txt').write_text('before\n')
-    mocker.patch.object(_native, 'fff_update_paths', return_value=False)
-    rescan = mocker.spy(_native, 'fff_rescan')
+    mocker.patch.object(_native, 'update_fff_paths', return_value=False)
+    rescan = mocker.spy(_native, 'rescan_fff_index')
 
     async def run() -> list[str]:
         session = NativeWorkspaceSession(root=tmp_path)
@@ -93,7 +93,7 @@ def test_rejected_index_update_falls_back_to_one_rescan(tmp_path: Path, mocker: 
 
 def test_unreported_revision_change_settles_without_rescan(tmp_path: Path, mocker: MockerFixture) -> None:
     (tmp_path / 'sample.py').write_text("print('x')\n")
-    rescan = mocker.spy(_native, 'fff_rescan')
+    rescan = mocker.spy(_native, 'rescan_fff_index')
     preview = AstRewritePreviewRequest(
         operations=(AstRewriteOperation(pattern='print($A)', replacement='logger.info($A)'),),
         scan=AstScanOptions(paths=('sample.py',)),
@@ -117,12 +117,12 @@ def test_unreported_revision_change_settles_without_rescan(tmp_path: Path, mocke
 
 @pytest.mark.parametrize('config', (FffConfig(watch=False), FffConfig(refresh='rescan')))
 def test_rescan_mode_rescans_once_per_revision_change(tmp_path: Path, mocker: MockerFixture, config: FffConfig) -> None:
-    rescan = mocker.spy(_native, 'fff_rescan')
+    rescan = mocker.spy(_native, 'rescan_fff_index')
 
     async def run() -> tuple[list[str], list[str]]:
         native = create_native_workspace(tmp_path, error=WorkspaceConfigurationError)
         events = NativeWorkspaceChangeEvents(session_id=WorkspaceSessionId('rescan'))
-        engine = FffEngine._from_workspace(native, config=config, change_events=events)
+        engine = FffEngine._create_from_workspace(native, config=config, change_events=events)
         commands = CommandEngine(native, root=tmp_path, change_events=events)
         try:
             await engine.wait_ready(timeout_seconds=10.0)
@@ -151,10 +151,10 @@ def test_change_queue_keeps_event_order_and_tracks_reported_revisions() -> None:
         ('move', 'd.txt', 'e.txt', 5),
         ('move', 'f.txt', None, 6),
     ):
-        queue.record(_event(operation, path, destination, revision))
+        queue.record(_build_event(operation, path, destination, revision))
 
     pending = queue.take()
-    queue.record(_event('invalidate', '.', None, 7))
+    queue.record(_build_event('invalidate', '.', None, 7))
     invalidated = queue.take()
 
     assert pending.paths == [
@@ -176,7 +176,7 @@ async def _find(engine: WorkspaceFffProvider, query: str) -> list[str]:
     return sorted(match.path for match in result.matches)
 
 
-def _event(operation: str, path: str, destination: str | None, revision: int) -> WorkspaceChangeEvent:
+def _build_event(operation: str, path: str, destination: str | None, revision: int) -> WorkspaceChangeEvent:
     return WorkspaceChangeEvent.model_validate(
         {
             'session_id': 'queue',

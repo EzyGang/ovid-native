@@ -1,14 +1,14 @@
 use std::fs;
 
-use ovid_native_core::{Workspace, sha256};
+use ovid_native_core::{Workspace, compute_sha256};
 
 use crate::files::MutationContext;
 use crate::workspace::journal::{MutationJournal, begin_mutation, finish_mutation, mark_landed};
 use crate::workspace::patch_plan::PreparedOperation;
-use crate::workspace::workflows::{edit_result, record_edit};
+use crate::workspace::workflows::{build_edit_result, record_edit};
 use crate::workspace::{
-    EditResult, FileChange, PostEditSource, WorkspaceError, atomic_replace_path, create_file,
-    move_file_noclobber,
+    EditResult, FileChange, PostEditSource, WorkspaceError, create_file, move_file_noclobber,
+    replace_path_atomically,
 };
 
 pub(super) fn commit_patch(
@@ -18,7 +18,7 @@ pub(super) fn commit_patch(
 ) -> Result<EditResult, WorkspaceError> {
     let journal = begin_mutation(
         workspace,
-        prepared.iter().map(PreparedOperation::journal_entry),
+        prepared.iter().map(PreparedOperation::build_journal_entry),
     )?;
     let committed = commit_patch_operations(workspace, prepared, context, journal.as_ref());
     finish_mutation(journal, committed)
@@ -32,7 +32,7 @@ fn commit_patch_operations(
 ) -> Result<EditResult, WorkspaceError> {
     let pending = prepared
         .iter()
-        .map(PreparedOperation::summary)
+        .map(PreparedOperation::summarize)
         .collect::<Vec<_>>();
     let mut landed = Vec::new();
     let mut changes = Vec::with_capacity(prepared.len());
@@ -75,7 +75,13 @@ fn commit_patch_operations(
         }
     }
 
-    Ok(edit_result(context, changes, post_edit_sources, None, None))
+    Ok(build_edit_result(
+        context,
+        changes,
+        post_edit_sources,
+        None,
+        None,
+    ))
 }
 
 fn commit_patch_operation(
@@ -92,7 +98,7 @@ fn commit_patch_operation(
             let create_parents = context.edit_policy.create_parent_directories;
             context.ensure_active()?;
             create_file(workspace.root(), &path, &text.serialize(), create_parents)?;
-            let after = sha256(text.source.as_bytes());
+            let after = compute_sha256(text.source.as_bytes());
             let (change, post) = record_edit(workspace, &path, &text, None, &context.policy)?
                 .into_change(path.clone(), "create", None, None, after);
             post_edit_sources.extend(post);
@@ -109,7 +115,7 @@ fn commit_patch_operation(
             changed,
         } => {
             context.ensure_active()?;
-            atomic_replace_path(&target, &path, &before, &bytes)?;
+            replace_path_atomically(&target, &path, &before, &bytes)?;
             let (result_path, operation, destination_name) = match destination {
                 Some((name, destination_target)) => {
                     context.ensure_active()?;
@@ -118,7 +124,7 @@ fn commit_patch_operation(
                 }
                 None => (path.clone(), "update", None),
             };
-            let after = sha256(text.source.as_bytes());
+            let after = compute_sha256(text.source.as_bytes());
             let (change, post) =
                 record_edit(workspace, &result_path, &text, changed, &context.policy)?.into_change(
                     path.clone(),

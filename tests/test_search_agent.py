@@ -2,7 +2,7 @@ import asyncio
 from pathlib import Path
 from typing import cast
 
-from ovid_core.adapters.pydantic_ai import pydantic_ai_capability
+from ovid_core.adapters.pydantic_ai import wrap_pydantic_ai_capability
 from ovid_core.agents import AgentDefinition, AgentFactory
 from ovid_core.config.models import ModelConfig, OvidConfig
 from ovid_core.routing.factory import ModelFactory
@@ -17,10 +17,10 @@ from pytest_mock import MockerFixture
 from ovid_native.ast import AstCapability
 from ovid_native.fff import FffCapability
 from ovid_native.search import SearchCapability
-from ovid_native.workspace.service import NativeWorkspaceSession, workspace_binding
+from ovid_native.workspace.service import NativeWorkspaceSession, create_workspace_binding
 
 
-def handle(model: FunctionModel) -> ModelHandle:
+def create_model_handle(model: FunctionModel) -> ModelHandle:
     return ModelHandle(
         model_id='test',
         model_name='function',
@@ -46,7 +46,7 @@ def test_search_capability_runs_through_real_agent_factory(tmp_path: Path, mocke
     (tmp_path / 'sample.py').write_text("print('needle')\n")
     workspace = NativeWorkspaceSession(root=tmp_path)
 
-    def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+    def build_model_response(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         parts = [part for message in messages for part in message.parts]
         tool_names = {tool.name for tool in info.function_tools}
         if not any(isinstance(part, LoadCapabilityReturnPart) for part in parts):
@@ -135,7 +135,7 @@ def test_search_capability_runs_through_real_agent_factory(tmp_path: Path, mocke
         return ModelResponse(parts=[TextPart('searched')])
 
     model_factory = mocker.Mock()
-    model_factory.build = mocker.AsyncMock(return_value=handle(FunctionModel(model)))
+    model_factory.build = mocker.AsyncMock(return_value=create_model_handle(FunctionModel(build_model_response)))
     factory = AgentFactory(
         config=OvidConfig(models={'test': ModelConfig(provider='test', model='function')}),
         model_factory=cast('ModelFactory', model_factory),
@@ -145,7 +145,7 @@ def test_search_capability_runs_through_real_agent_factory(tmp_path: Path, mocke
         deps_type=type(None),
         output_type=str,
         capabilities=(SearchCapability[None](), AstCapability[None](), FffCapability[None](include_grep=False)),
-        services=AgentServices((workspace_binding(workspace),)),
+        services=AgentServices((create_workspace_binding(workspace),)),
     )
 
     async def run() -> str:
@@ -162,7 +162,7 @@ def test_search_capability_runs_through_real_agent_factory(tmp_path: Path, mocke
 def test_search_capability_composes_with_pydantic_ai_harness(tmp_path: Path, mocker: MockerFixture) -> None:
     workspace = NativeWorkspaceSession(root=tmp_path)
 
-    def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+    def build_model_response(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         del messages
         tool_names = {tool.name for tool in info.function_tools}
         assert {'glob', 'grep', 'read_plan', 'write_plan'} <= tool_names
@@ -170,7 +170,7 @@ def test_search_capability_composes_with_pydantic_ai_harness(tmp_path: Path, moc
         return ModelResponse(parts=[TextPart('combined')])
 
     model_factory = mocker.Mock()
-    model_factory.build = mocker.AsyncMock(return_value=handle(FunctionModel(model)))
+    model_factory.build = mocker.AsyncMock(return_value=create_model_handle(FunctionModel(build_model_response)))
     factory = AgentFactory(
         config=OvidConfig(models={'test': ModelConfig(provider='test', model='function')}),
         model_factory=cast('ModelFactory', model_factory),
@@ -181,9 +181,9 @@ def test_search_capability_composes_with_pydantic_ai_harness(tmp_path: Path, moc
         output_type=str,
         capabilities=(
             SearchCapability[None](),
-            pydantic_ai_capability(Planning()),
+            wrap_pydantic_ai_capability(Planning()),
         ),
-        services=AgentServices((workspace_binding(workspace),)),
+        services=AgentServices((create_workspace_binding(workspace),)),
     )
 
     async def run() -> str:
@@ -197,13 +197,13 @@ def test_search_capability_composes_with_pydantic_ai_harness(tmp_path: Path, moc
 
 
 def test_omitting_search_capability_contributes_no_search_tools(tmp_path: Path, mocker: MockerFixture) -> None:
-    def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+    def build_model_response(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         del messages
         assert {tool.name for tool in info.function_tools}.isdisjoint({'glob', 'grep'})
         return ModelResponse(parts=[TextPart('bare')])
 
     model_factory = mocker.Mock()
-    model_factory.build = mocker.AsyncMock(return_value=handle(FunctionModel(model)))
+    model_factory.build = mocker.AsyncMock(return_value=create_model_handle(FunctionModel(build_model_response)))
     factory = AgentFactory(
         config=OvidConfig(models={'test': ModelConfig(provider='test', model='function')}),
         model_factory=cast('ModelFactory', model_factory),
@@ -227,7 +227,7 @@ def test_search_and_renamed_fff_tools_share_one_agent(tmp_path: Path, mocker: Mo
     workspace = NativeWorkspaceSession(root=tmp_path)
     seen: list[set[str]] = []
 
-    def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+    def build_model_response(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         seen.append({tool.name for tool in info.function_tools})
         parts = [part for message in messages for part in message.parts]
         if not any(isinstance(part, LoadCapabilityReturnPart) for part in parts):
@@ -245,7 +245,7 @@ def test_search_and_renamed_fff_tools_share_one_agent(tmp_path: Path, mocker: Mo
         return ModelResponse(parts=[TextPart('searched')])
 
     model_factory = mocker.Mock()
-    model_factory.build = mocker.AsyncMock(return_value=handle(FunctionModel(model)))
+    model_factory.build = mocker.AsyncMock(return_value=create_model_handle(FunctionModel(build_model_response)))
     factory = AgentFactory(
         config=OvidConfig(models={'test': ModelConfig(provider='test', model='function')}),
         model_factory=cast('ModelFactory', model_factory),
@@ -256,7 +256,7 @@ def test_search_and_renamed_fff_tools_share_one_agent(tmp_path: Path, mocker: Mo
         deps_type=type(None),
         output_type=str,
         capabilities=(SearchCapability[None](), fff),
-        services=AgentServices((workspace_binding(workspace),)),
+        services=AgentServices((create_workspace_binding(workspace),)),
     )
 
     async def run() -> str:

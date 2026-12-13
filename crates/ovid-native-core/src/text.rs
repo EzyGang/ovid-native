@@ -54,7 +54,7 @@ impl NormalizedText {
         })?;
         let line_ending = detect_line_ending(decoded);
         let source = decoded.replace("\r\n", "\n").replace('\r', "\n");
-        let line_bounds = line_bounds(&source);
+        let line_bounds = build_line_bounds(&source);
 
         Ok(Self {
             source,
@@ -72,7 +72,7 @@ impl NormalizedText {
         let bom = source.starts_with('\u{feff}');
         let without_bom = source.strip_prefix('\u{feff}').unwrap_or(source);
         let normalized = without_bom.replace("\r\n", "\n").replace('\r', "\n");
-        let line_bounds = line_bounds(&normalized);
+        let line_bounds = build_line_bounds(&normalized);
 
         Self {
             source: normalized,
@@ -83,13 +83,13 @@ impl NormalizedText {
 
     /// Returns the number of lines. A final `\n` does not start a new line.
     #[must_use]
-    pub fn total_lines(&self) -> usize {
+    pub fn count_lines(&self) -> usize {
         self.line_bounds.len()
     }
 
     /// Returns the one-based line `number` without its line ending.
     #[must_use]
-    pub fn line(&self, number: usize) -> Option<&str> {
+    pub fn get_line(&self, number: usize) -> Option<&str> {
         number
             .checked_sub(1)
             .and_then(|index| self.line_bounds.get(index))
@@ -98,7 +98,7 @@ impl NormalizedText {
 
     /// Returns the byte range of the one-based line `number` in [`NormalizedText::source`].
     #[must_use]
-    pub fn line_bounds(&self, number: usize) -> Option<Range<usize>> {
+    pub fn get_line_bounds(&self, number: usize) -> Option<Range<usize>> {
         number
             .checked_sub(1)
             .and_then(|index| self.line_bounds.get(index))
@@ -107,8 +107,8 @@ impl NormalizedText {
 
     /// Returns the byte range of the one-based line `number` in [`NormalizedText::serialize`].
     #[must_use]
-    pub fn serialized_line_bounds(&self, number: usize) -> Option<Range<usize>> {
-        let mut bounds = self.line_bounds(number)?;
+    pub fn get_serialized_line_bounds(&self, number: usize) -> Option<Range<usize>> {
+        let mut bounds = self.get_line_bounds(number)?;
         let bom_bytes = usize::from(self.serialization.bom) * 3;
         let line_ending_bytes = match self.serialization.line_ending {
             LineEnding::CrLf => number.checked_sub(1)?,
@@ -143,7 +143,7 @@ fn detect_line_ending(source: &str) -> LineEnding {
     }
 }
 
-fn line_bounds(source: &str) -> Vec<Range<usize>> {
+fn build_line_bounds(source: &str) -> Vec<Range<usize>> {
     if source.is_empty() {
         return Vec::new();
     }

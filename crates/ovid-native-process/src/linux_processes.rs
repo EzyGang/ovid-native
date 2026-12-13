@@ -23,7 +23,7 @@ pub(crate) fn inspect(pid: u32) -> Option<Inspected> {
     })
 }
 
-pub(crate) fn group_members(groups: &[i32]) -> HashMap<i32, Vec<ProcessIdentity>> {
+pub(crate) fn list_group_members(groups: &[i32]) -> HashMap<i32, Vec<ProcessIdentity>> {
     let mut members = HashMap::<i32, Vec<ProcessIdentity>>::new();
     if groups.is_empty() {
         return members;
@@ -45,7 +45,7 @@ pub(crate) fn group_members(groups: &[i32]) -> HashMap<i32, Vec<ProcessIdentity>
     members
 }
 
-pub(crate) fn boot_id() -> Option<String> {
+pub(crate) fn read_boot_id() -> Option<String> {
     fs::read_to_string("/proc/sys/kernel/random/boot_id")
         .ok()
         .map(|id| id.trim().to_owned())

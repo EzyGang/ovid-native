@@ -105,7 +105,7 @@ class ProviderWorkspaceObservationService:
         request: WorkspaceLineValidationRequest,
     ) -> WorkspaceLineValidationResult:
         retained = self._resolve(request.path, request.tag)
-        result = await self._read(retained.receipt.path, _line_ranges(request.line_numbers))
+        result = await self._read(retained.receipt.path, _build_line_ranges(request.line_numbers))
         self._require_receipt(result.path, result.observation)
         current = {line.line_number: line for line in result.lines}
 
@@ -115,7 +115,7 @@ class ProviderWorkspaceObservationService:
                 raise WorkspaceUnseenLineError(f'Workspace line was not observed: {request.path}:{line_number}')
 
             line = current.get(line_number)
-            if line is None or _digest(line.text) != retained_digest:
+            if line is None or _compute_digest(line.text) != retained_digest:
                 raise WorkspaceObservedLineChangedError(
                     f'Observed workspace line changed: {request.path}:{line_number}'
                 )
@@ -127,7 +127,7 @@ class ProviderWorkspaceObservationService:
 
     async def _restore(self, request: WorkspaceRehydrationRequest) -> WorkspaceRehydrationStatus:
         wanted = sorted(set(request.line_numbers))
-        ranges = _line_ranges(tuple(wanted))
+        ranges = _build_line_ranges(tuple(wanted))
         try:
             result = await self._read(request.path, ranges)
             observation = result.observation
@@ -185,7 +185,7 @@ class ProviderWorkspaceObservationService:
             )
 
         digests = {} if entry is None else entry.line_digests
-        digests.update((line.line_number, _digest(line.text)) for line in lines)
+        digests.update((line.line_number, _compute_digest(line.text)) for line in lines)
         self._entries[key] = _ProviderObservation(scoped, digests)
         if len(self._entries) > 256:
             self._entries.pop(next(iter(self._entries)))
@@ -234,11 +234,11 @@ def _normalize_path(path: str) -> str:
     return '/'.join(parts)
 
 
-def _digest(text: str) -> str:
+def _compute_digest(text: str) -> str:
     return sha256(text.encode()).hexdigest()
 
 
-def _line_ranges(lines: tuple[int, ...]) -> tuple[WorkspaceLineRange, ...]:
+def _build_line_ranges(lines: tuple[int, ...]) -> tuple[WorkspaceLineRange, ...]:
     ranges: list[WorkspaceLineRange] = []
     for line in sorted(set(lines)):
         if ranges and line == ranges[-1].end + 1:

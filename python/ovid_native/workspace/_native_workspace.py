@@ -12,6 +12,6 @@ def create_native_workspace(
 ) -> _native.NativeWorkspace:
     ensure_native_compatibility()
     try:
-        return _native.workspace_create(str(root), state_dir)
+        return _native.create_workspace(str(root), state_dir)
     except ValueError as cause:
         raise error(str(cause)) from cause

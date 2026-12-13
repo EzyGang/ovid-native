@@ -52,7 +52,7 @@ class StableViewProvider:
         finally:
             self.active -= 1
 
-    async def current_revision(self, purpose: WorkspaceViewPurpose) -> str:
+    async def get_current_revision(self, purpose: WorkspaceViewPurpose) -> str:
         return f'revision:{purpose}{self.revision_suffix}'
 
 
@@ -122,7 +122,7 @@ def test_native_operations_use_stable_custom_views_and_ast_commits_through_files
         assert found.matches[0].path == 'source.py'
         assert views.active == 1
 
-        multi = await workspace.fff.multi_grep(FffMultiGrepRequest(patterns=('write',)))
+        multi = await workspace.fff.grep_multiple(FffMultiGrepRequest(patterns=('write',)))
         assert multi.workspace_revision == f'revision:{WorkspaceViewPurpose.FFF}'
         views.revision_suffix = ':changed'
         with pytest.raises(WorkspaceStaleError, match='view revision changed'):
@@ -139,12 +139,12 @@ def test_configured_ast_limits_apply_to_native_and_view_backends(tmp_path: Path)
     async def run() -> None:
         (tmp_path / 'source.py').write_text('print(1)\nprint(2)\n')
         limits = AstLimits(max_matches=1)
-        native = WorkspaceSessionBuilder.native(root=tmp_path, ast_limits=limits).build()
+        native = WorkspaceSessionBuilder.create_native(root=tmp_path, ast_limits=limits).build()
         direct = await native.ast.search(AstSearchRequest(pattern='print($A)'))
         assert direct.total_matches == 1
         assert direct.truncated is True
 
-        selected = WorkspaceSessionBuilder.native(root=tmp_path, ast_limits=limits).with_native_ast().build()
+        selected = WorkspaceSessionBuilder.create_native(root=tmp_path, ast_limits=limits).with_native_ast().build()
         selected_result = await selected.ast.search(AstSearchRequest(pattern='print($A)'))
         assert selected_result.total_matches == 1
         assert selected_result.truncated is True
@@ -347,7 +347,7 @@ def test_view_adapters_reject_invalid_and_unstarted_views(tmp_path: Path) -> Non
             finally:
                 self.active -= 1
 
-        async def current_revision(self, purpose: WorkspaceViewPurpose) -> str:
+        async def get_current_revision(self, purpose: WorkspaceViewPurpose) -> str:
             return f'revision:{purpose}'
 
     async def run() -> None:

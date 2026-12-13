@@ -12,30 +12,30 @@ use crate::workspace::python::errors::to_python_error;
 type NativeEditPolicy = (bool, f64, bool, u64);
 
 #[pyfunction]
-fn files_create(workspace: PyRef<'_, NativeWorkspace>) -> NativeFilesState {
+fn create_files_state(workspace: PyRef<'_, NativeWorkspace>) -> NativeFilesState {
     NativeFilesState {
         inner: Arc::new(FilesState::new(workspace.inner.clone())),
     }
 }
 
 #[pyfunction]
-fn files_close(files: PyRef<'_, NativeFilesState>) {
+fn close_files_state(files: PyRef<'_, NativeFilesState>) {
     files.inner.close();
 }
 
 #[pyfunction]
-fn files_is_closed(files: PyRef<'_, NativeFilesState>) -> bool {
+fn is_files_state_closed(files: PyRef<'_, NativeFilesState>) -> bool {
     files.inner.workspace().is_closed()
 }
 
 #[pyfunction]
-fn files_edit_mode(files: PyRef<'_, NativeFilesState>) -> PyResult<(String, u64)> {
-    let selection = files.inner.edit_mode().map_err(to_python_error)?;
+fn get_files_edit_mode(files: PyRef<'_, NativeFilesState>) -> PyResult<(String, u64)> {
+    let selection = files.inner.get_edit_mode().map_err(to_python_error)?;
     Ok((selection.mode, selection.generation))
 }
 
 #[pyfunction]
-fn files_set_edit_mode(
+fn set_files_edit_mode(
     files: PyRef<'_, NativeFilesState>,
     mode: String,
 ) -> PyResult<(String, u64)> {
@@ -44,7 +44,7 @@ fn files_set_edit_mode(
 }
 
 #[pyfunction]
-fn files_register_edit_mode(files: PyRef<'_, NativeFilesState>, mode: String) -> PyResult<()> {
+fn register_files_edit_mode(files: PyRef<'_, NativeFilesState>, mode: String) -> PyResult<()> {
     files
         .inner
         .register_edit_mode(&mode)
@@ -53,7 +53,7 @@ fn files_register_edit_mode(files: PyRef<'_, NativeFilesState>, mode: String) ->
 
 #[pyfunction]
 #[pyo3(signature = (files, mode=None))]
-fn files_capture_mutation(
+fn capture_files_mutation(
     files: PyRef<'_, NativeFilesState>,
     mode: Option<String>,
 ) -> PyResult<NativeWorkspaceMutation> {
@@ -65,13 +65,13 @@ fn files_capture_mutation(
 }
 
 #[pyfunction]
-fn files_edit_policy(files: PyRef<'_, NativeFilesState>) -> PyResult<NativeEditPolicy> {
-    let generation = files.inner.edit_policy().map_err(to_python_error)?;
-    Ok(edit_policy_to_native(generation))
+fn get_files_edit_policy(files: PyRef<'_, NativeFilesState>) -> PyResult<NativeEditPolicy> {
+    let generation = files.inner.get_edit_policy().map_err(to_python_error)?;
+    Ok(convert_edit_policy_to_native(generation))
 }
 
 #[pyfunction]
-fn files_set_edit_policy(
+fn set_files_edit_policy(
     files: PyRef<'_, NativeFilesState>,
     policy: (bool, f64, bool),
 ) -> PyResult<NativeEditPolicy> {
@@ -83,11 +83,11 @@ fn files_set_edit_policy(
             fuzzy_replace_threshold,
             create_parent_directories,
         })
-        .map(edit_policy_to_native)
+        .map(convert_edit_policy_to_native)
         .map_err(to_python_error)
 }
 
-fn edit_policy_to_native(generation: PolicyGeneration<EditPolicy>) -> NativeEditPolicy {
+fn convert_edit_policy_to_native(generation: PolicyGeneration<EditPolicy>) -> NativeEditPolicy {
     let policy = generation.policy;
     (
         policy.allow_fuzzy_replace,
@@ -99,8 +99,8 @@ fn edit_policy_to_native(generation: PolicyGeneration<EditPolicy>) -> NativeEdit
 
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     register_exports!(module, classes [], functions [
-        files_create, files_close, files_is_closed, files_edit_mode, files_set_edit_mode,
-        files_register_edit_mode, files_capture_mutation, files_edit_policy, files_set_edit_policy,
+        create_files_state, close_files_state, is_files_state_closed, get_files_edit_mode, set_files_edit_mode,
+        register_files_edit_mode, capture_files_mutation, get_files_edit_policy, set_files_edit_policy,
     ]);
     Ok(())
 }

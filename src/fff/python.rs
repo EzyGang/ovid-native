@@ -3,7 +3,7 @@ use std::sync::{Arc, atomic::AtomicBool};
 use pyo3::prelude::*;
 
 use crate::fff::find::find;
-use crate::fff::grep::{cancelled, grep, multi_grep};
+use crate::fff::grep::{check_cancelled, grep, grep_multiple};
 use crate::fff::python_errors::{add_exceptions, to_python_error};
 use crate::fff::python_types::{
     NativeFffConfig, NativeFffFindRequest, NativeFffGrepRequest, NativeFffLimits,
@@ -17,11 +17,11 @@ use crate::fff::{
     FffError,
     engine::{FffEngineState, NativeFffEngine},
 };
-use crate::python_boundary::{register_exports, request_operation};
+use crate::python_boundary::{register_exports, run_request_operation};
 use crate::workspace::NativeWorkspace;
 
 #[pyfunction]
-fn fff_create(
+fn create_fff_engine(
     workspace: PyRef<'_, NativeWorkspace>,
     config: PyRef<'_, NativeFffConfig>,
     limits: PyRef<'_, NativeFffLimits>,
@@ -35,13 +35,13 @@ fn fff_create(
 }
 
 #[pyfunction]
-fn fff_start(py: Python<'_>, engine: PyRef<'_, NativeFffEngine>) -> PyResult<NativeFffIndexStatus> {
+fn start_fff(py: Python<'_>, engine: PyRef<'_, NativeFffEngine>) -> PyResult<NativeFffIndexStatus> {
     let engine = engine.inner.clone();
     py.detach(move || engine.start()).map_err(to_python_error)
 }
 
 #[pyfunction]
-fn fff_wait_ready(
+fn wait_fff_ready(
     py: Python<'_>,
     engine: PyRef<'_, NativeFffEngine>,
     timeout_seconds: f64,
@@ -52,12 +52,12 @@ fn fff_wait_ready(
 }
 
 #[pyfunction]
-fn fff_status(engine: PyRef<'_, NativeFffEngine>) -> PyResult<NativeFffIndexStatus> {
-    engine.inner.status().map_err(to_python_error)
+fn get_fff_status(engine: PyRef<'_, NativeFffEngine>) -> PyResult<NativeFffIndexStatus> {
+    engine.inner.get_status().map_err(to_python_error)
 }
 
 #[pyfunction]
-fn fff_rescan(
+fn rescan_fff_index(
     py: Python<'_>,
     engine: PyRef<'_, NativeFffEngine>,
 ) -> PyResult<NativeFffIndexStatus> {
@@ -66,7 +66,7 @@ fn fff_rescan(
 }
 
 #[pyfunction]
-fn fff_update_paths(
+fn update_fff_paths(
     py: Python<'_>,
     engine: PyRef<'_, NativeFffEngine>,
     changes: Vec<(String, bool)>,
@@ -77,18 +77,18 @@ fn fff_update_paths(
 }
 
 #[pyfunction]
-fn fff_close(py: Python<'_>, engine: PyRef<'_, NativeFffEngine>) -> PyResult<()> {
+fn close_fff_engine(py: Python<'_>, engine: PyRef<'_, NativeFffEngine>) -> PyResult<()> {
     let engine = engine.inner.clone();
     py.detach(move || engine.close()).map_err(to_python_error)
 }
 
 #[pyfunction]
-fn fff_find(
+fn find_fff_paths(
     py: Python<'_>,
     engine: PyRef<'_, NativeFffEngine>,
     request: PyRef<'_, NativeFffFindRequest>,
 ) -> PyResult<NativeFffFindResult> {
-    request_operation(
+    run_request_operation(
         py,
         &engine.inner,
         &request.inner,
@@ -98,39 +98,39 @@ fn fff_find(
 }
 
 #[pyfunction]
-fn fff_grep(
+fn grep_fff(
     py: Python<'_>,
     engine: PyRef<'_, NativeFffEngine>,
     request: PyRef<'_, NativeFffGrepRequest>,
     cancellation: PyRef<'_, NativeFffCancellation>,
 ) -> PyResult<NativeFffGrepResult> {
-    grep_operation(py, &engine, &request.inner, &cancellation, grep)
+    run_grep_operation(py, &engine, &request.inner, &cancellation, grep)
 }
 
 #[pyfunction]
-fn fff_multi_grep(
+fn grep_fff_multiple(
     py: Python<'_>,
     engine: PyRef<'_, NativeFffEngine>,
     request: PyRef<'_, NativeFffMultiGrepRequest>,
     cancellation: PyRef<'_, NativeFffCancellation>,
 ) -> PyResult<NativeFffGrepResult> {
-    grep_operation(py, &engine, &request.inner, &cancellation, multi_grep)
+    run_grep_operation(py, &engine, &request.inner, &cancellation, grep_multiple)
 }
 
 #[pyfunction]
-fn fff_version() -> &'static str {
+fn get_fff_version() -> &'static str {
     "0.10.3"
 }
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     register_exports!(module,
         classes [NativeFffEngine, NativeFffCancellation, NativeFffConfig, NativeFffLimits, NativeFffFindRequest, NativeFffGrepRequest, NativeFffMultiGrepRequest],
-        functions [fff_create, fff_start, fff_wait_ready, fff_status, fff_rescan, fff_update_paths, fff_close, fff_find, fff_grep, fff_multi_grep, fff_version]
+        functions [create_fff_engine, start_fff, wait_fff_ready, get_fff_status, rescan_fff_index, update_fff_paths, close_fff_engine, find_fff_paths, grep_fff, grep_fff_multiple, get_fff_version]
     );
     add_exceptions(module)
 }
 
-fn grep_operation<T>(
+fn run_grep_operation<T>(
     py: Python<'_>,
     engine: &NativeFffEngine,
     request: &T,
@@ -141,14 +141,14 @@ where
     T: Clone + Send,
 {
     let signal = cancellation.signal();
-    request_operation(
+    run_request_operation(
         py,
         &engine.inner,
         request,
         move |engine, request| {
-            cancelled(&signal)?;
+            check_cancelled(&signal)?;
             let result = operation(engine, request, signal.clone())?;
-            cancelled(&signal)?;
+            check_cancelled(&signal)?;
             Ok(result)
         },
         to_python_error,

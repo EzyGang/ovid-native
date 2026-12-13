@@ -36,7 +36,7 @@ impl ReadBudget {
     }
 }
 
-pub(crate) fn bounded_render(
+pub(crate) fn render_bounded(
     text: &NormalizedText,
     ranges: &[LineRange],
     mut budget: ReadBudget,
@@ -44,7 +44,7 @@ pub(crate) fn bounded_render(
     let mut lines = Vec::new();
     for range in ranges {
         for number in range.start..=range.end {
-            let Some(source) = text.line(number) else {
+            let Some(source) = text.get_line(number) else {
                 continue;
             };
             if !budget.take(number, source.len() as u64) {
@@ -52,7 +52,10 @@ pub(crate) fn bounded_render(
             }
             lines.push(RenderedLine {
                 number,
-                short_hash: format!("{:02X}", line_hash::short_line_hash(source.as_bytes())),
+                short_hash: format!(
+                    "{:02X}",
+                    line_hash::compute_short_line_hash(source.as_bytes())
+                ),
                 text: source.to_owned(),
             });
         }
@@ -66,7 +69,7 @@ pub(crate) fn read_selected_text(
     budget: ReadBudget,
     control: &WorkControl,
 ) -> Result<SelectedTextRead, WorkspaceError> {
-    control.checkpoint().map_err(stopped_error)?;
+    control.check_stopped().map_err(convert_stopped_error)?;
     let mut file = File::open(path)
         .map_err(|error| WorkspaceError::Read(format!("cannot open file: {error}")))?;
     let total_bytes = file
@@ -78,7 +81,7 @@ pub(crate) fn read_selected_text(
     let mut buffer = [0_u8; 64 * 1024];
 
     loop {
-        control.checkpoint().map_err(stopped_error)?;
+        control.check_stopped().map_err(convert_stopped_error)?;
         let count = file
             .read(&mut buffer)
             .map_err(|error| WorkspaceError::Read(format!("cannot read file: {error}")))?;
@@ -174,7 +177,7 @@ impl<'a> SelectedTextScanner<'a> {
     }
 
     fn finish_line(&mut self) -> Result<(), WorkspaceError> {
-        if self.current_selected() && !self.output_full {
+        if self.is_current_selected() && !self.output_full {
             let source = std::str::from_utf8(&self.current).map_err(|_| {
                 WorkspaceError::Encoding("workspace file is not valid UTF-8".to_owned())
             })?;
@@ -200,7 +203,7 @@ impl<'a> SelectedTextScanner<'a> {
     }
 
     fn push_line_byte(&mut self, value: u8) {
-        if !self.current_selected() || self.output_full {
+        if !self.is_current_selected() || self.output_full {
             return;
         }
         let bom_allowance = if self.line_number == 1 { 3 } else { 0 };
@@ -213,7 +216,7 @@ impl<'a> SelectedTextScanner<'a> {
         self.current.push(value);
     }
 
-    fn current_selected(&self) -> bool {
+    fn is_current_selected(&self) -> bool {
         self.ranges
             .get(self.range_index)
             .is_some_and(|range| range.start <= self.line_number && self.line_number <= range.end)
@@ -235,7 +238,7 @@ fn validate_utf8_chunk(carry: &mut Vec<u8>, chunk: &[u8]) -> Result<(), Workspac
     Ok(())
 }
 
-fn stopped_error(stopped: WorkStopped) -> WorkspaceError {
+fn convert_stopped_error(stopped: WorkStopped) -> WorkspaceError {
     match stopped {
         WorkStopped::Cancelled => WorkspaceError::Cancelled,
         WorkStopped::Deadline => WorkspaceError::Deadline,

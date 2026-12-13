@@ -79,7 +79,7 @@ class EditModeState:
     @property
     def current(self) -> EditModeSelection:
         self._ensure_open()
-        mode, generation = _native.files_edit_mode(self._files)
+        mode, generation = _native.get_files_edit_mode(self._files)
         return EditModeSelection(mode=mode, generation=generation)
 
     def set(self, mode: EditMode | EditModeId | str) -> EditModeSelection:
@@ -89,7 +89,7 @@ class EditModeState:
             raise WorkspaceEditModeError(f'Workspace edit mode is not registered: {selected}')
         previous = self.current
         try:
-            selected_mode, generation = _native.files_set_edit_mode(self._files, selected)
+            selected_mode, generation = _native.set_files_edit_mode(self._files, selected)
         except _native.NativeWorkspaceEditModeError as error:
             raise WorkspaceEditModeError(str(error)) from error
         selection = EditModeSelection(mode=selected_mode, generation=generation)
@@ -106,7 +106,7 @@ class EditModeState:
         if identifier.root in self._registered:
             raise WorkspaceEditModeError(f'Workspace edit mode is already registered: {identifier.root}')
         try:
-            _native.files_register_edit_mode(self._files, identifier.root)
+            _native.register_files_edit_mode(self._files, identifier.root)
         except _native.NativeWorkspaceEditModeError as error:
             raise WorkspaceEditModeError(str(error)) from error
         self._registered.add(identifier.root)
@@ -117,8 +117,8 @@ class EditModeState:
 
     def capture(self) -> _native.NativeWorkspaceMutation:
         self._ensure_open()
-        return _native.files_capture_mutation(self._files)
+        return _native.capture_files_mutation(self._files)
 
     def _ensure_open(self) -> None:
-        if _native.files_is_closed(self._files):
+        if _native.is_files_state_closed(self._files):
             raise WorkspaceClosedError('Workspace session is closed')

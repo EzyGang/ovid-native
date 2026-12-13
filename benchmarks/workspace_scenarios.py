@@ -12,7 +12,7 @@ if TYPE_CHECKING:
     from benchmarks.scenarios import BenchmarkCase
 
 
-def workspace_benchmark_cases(fixture_root: Path, loop: asyncio.AbstractEventLoop) -> tuple[BenchmarkCase, ...]:
+def build_workspace_benchmark_cases(fixture_root: Path, loop: asyncio.AbstractEventLoop) -> tuple[BenchmarkCase, ...]:
     ast_root = fixture_root / 'ast'
     setup = NativeWorkspaceSession(root=ast_root)
     reads = [
@@ -31,7 +31,7 @@ def workspace_benchmark_cases(fixture_root: Path, loop: asyncio.AbstractEventLoo
         if read.observation is not None
     )
 
-    def rehydrate_measure(loops: int) -> float:
+    def measure_rehydrate(loops: int) -> float:
         total = 0.0
         for _ in range(loops):
             workspace = NativeWorkspaceSession(root=ast_root)
@@ -48,7 +48,7 @@ def workspace_benchmark_cases(fixture_root: Path, loop: asyncio.AbstractEventLoo
             'workspace.rehydrate.200',
             'workspace',
             'Digest verification and ledger restore for 200 receipts in a fresh session',
-            rehydrate_measure,
+            measure_rehydrate,
             len(reads),
             'receipts',
         ),

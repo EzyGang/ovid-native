@@ -1,10 +1,19 @@
 use std::fs;
 
-use ovid_native_core::{Cancellation, LineRange, WorkControl, Workspace, WorkspacePolicy, sha256};
+use ovid_native_core::{
+    Cancellation, LineRange, WorkControl, Workspace, WorkspacePolicy, compute_sha256,
+};
 
 use crate::workspace::{
     ReadExtent, WorkspaceError, preflight_write, read_bytes, read_content, read_file, replace_file,
 };
+
+mod directory_tree;
+mod hashline;
+mod journal;
+mod observation;
+mod rehydration;
+mod workflow;
 
 #[test]
 fn workspace_classifies_bounded_content() {
@@ -120,13 +129,13 @@ fn workspace_preflights_and_atomically_replaces_content() {
     let path = root.path().join("source.txt");
     fs::write(&path, "before").expect("source");
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
-    preflight_write(workspace.root(), "source.txt", &sha256(b"before")).expect("preflight");
+    preflight_write(workspace.root(), "source.txt", &compute_sha256(b"before")).expect("preflight");
     fs::write(&path, "changed").expect("concurrent change");
     assert!(matches!(
         replace_file(
             workspace.root(),
             "source.txt",
-            &sha256(b"before"),
+            &compute_sha256(b"before"),
             b"after",
             &Cancellation::new(),
         ),
@@ -141,7 +150,7 @@ fn workspace_preflights_and_atomically_replaces_content() {
         replace_file(
             workspace.root(),
             "source.txt",
-            &sha256(b"before"),
+            &compute_sha256(b"before"),
             b"after",
             &cancelled,
         ),
@@ -155,7 +164,7 @@ fn workspace_preflights_and_atomically_replaces_content() {
     replace_file(
         workspace.root(),
         "source.txt",
-        &sha256(b"before"),
+        &compute_sha256(b"before"),
         b"after",
         &Cancellation::new(),
     )

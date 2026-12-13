@@ -51,8 +51,8 @@ impl CommandJob {
     }
 
     pub(super) fn attach(&self, stdin: Box<dyn Write + Send>, terminal: Option<Terminal>) {
-        *self.stdin() = Some(stdin);
-        *self.terminal() = terminal;
+        *self.lock_stdin() = Some(stdin);
+        *self.lock_terminal() = terminal;
     }
 
     pub(super) fn read_output<R>(&self, mut reader: R)
@@ -63,7 +63,7 @@ impl CommandJob {
         loop {
             match reader.read(&mut chunk) {
                 Ok(0) => break,
-                Ok(read) => self.state().output.push(&chunk[..read]),
+                Ok(read) => self.lock_state().output.push(&chunk[..read]),
                 Err(error) if error.kind() == ErrorKind::Interrupted => (),
                 Err(error) => {
                     self.report(format_args!("cannot read job output: {error}"));
@@ -71,7 +71,7 @@ impl CommandJob {
                 }
             }
         }
-        self.state().output_closed = true;
+        self.lock_state().output_closed = true;
         self.changed.notify_all();
     }
 
@@ -92,14 +92,14 @@ impl CommandJob {
             JobEnd::Stopped => (),
         }
         // A closed pseudoconsole ends the output stream on Windows.
-        drop(self.terminal().take());
+        drop(self.lock_terminal().take());
     }
 
     pub(super) fn stop(&self, signal: CommandJobSignal) -> Result<(), CommandError> {
         let grace = match signal {
             CommandJobSignal::Interrupt => {
                 self.require_running()?;
-                if self.terminal().is_none() {
+                if self.lock_terminal().is_none() {
                     return Err(CommandError::Configuration(
                         "only a terminal job accepts an interrupt".to_owned(),
                     ));
@@ -111,14 +111,14 @@ impl CommandJob {
         };
         self.mark(CommandJobStatus::Killed, None);
         self.cancellation.cancel();
-        drop(self.stdin().take());
+        drop(self.lock_stdin().take());
         records::terminate(&self.scope, grace)
             .map_err(|error| CommandError::Execution(error.to_string()))
     }
 
     pub(super) fn write(&self, bytes: &[u8]) -> Result<(), CommandError> {
         self.require_running()?;
-        let mut stdin = self.stdin();
+        let mut stdin = self.lock_stdin();
         let Some(stdin) = stdin.as_mut() else {
             return Err(CommandError::Execution(
                 "command job input is closed".to_owned(),
@@ -132,7 +132,7 @@ impl CommandJob {
 
     pub(super) fn resize(&self, size: TerminalSize) -> Result<(), CommandError> {
         self.require_running()?;
-        let terminal = self.terminal();
+        let terminal = self.lock_terminal();
         let Some(terminal) = terminal.as_ref() else {
             return Err(CommandError::Configuration(
                 "command job has no terminal".to_owned(),
@@ -153,7 +153,7 @@ impl CommandJob {
         cancellation: &CommandCancellation,
     ) -> Result<(), CommandError> {
         let deadline = Instant::now() + timeout;
-        let mut state = self.state();
+        let mut state = self.lock_state();
         loop {
             let now = Instant::now();
             let drained = state.output_closed
@@ -175,8 +175,8 @@ impl CommandJob {
         }
     }
 
-    pub(super) fn snapshot(&self, offset: u64, strip: bool) -> CommandJobSnapshot {
-        let state = self.state();
+    pub(super) fn take_snapshot(&self, offset: u64, strip: bool) -> CommandJobSnapshot {
+        let state = self.lock_state();
         let read = state.output.read(offset, state.output_closed);
         let wall_time = state
             .finished
@@ -196,17 +196,17 @@ impl CommandJob {
     }
 
     pub(super) fn is_running(&self) -> bool {
-        self.state().status == CommandJobStatus::Running
+        self.lock_state().status == CommandJobStatus::Running
     }
 
-    pub(super) fn expired(&self, retention: Duration, now: Instant) -> bool {
-        self.state()
+    pub(super) fn is_expired(&self, retention: Duration, now: Instant) -> bool {
+        self.lock_state()
             .finished
             .is_some_and(|finished| now.saturating_duration_since(finished) >= retention)
     }
 
     fn mark(&self, status: CommandJobStatus, exit_code: Option<i32>) {
-        let mut state = self.state();
+        let mut state = self.lock_state();
         if state.status != CommandJobStatus::Running {
             return;
         }
@@ -223,7 +223,7 @@ impl CommandJob {
         M: std::fmt::Display,
     {
         let message = format!("\novid-native: {message}\n");
-        self.state().output.push(message.as_bytes());
+        self.lock_state().output.push(message.as_bytes());
     }
 
     fn require_running(&self) -> Result<(), CommandError> {
@@ -232,15 +232,15 @@ impl CommandJob {
             .ok_or_else(|| CommandError::Execution("command job is not running".to_owned()))
     }
 
-    fn state(&self) -> MutexGuard<'_, JobState> {
+    fn lock_state(&self) -> MutexGuard<'_, JobState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn stdin(&self) -> MutexGuard<'_, Option<Box<dyn Write + Send>>> {
+    fn lock_stdin(&self) -> MutexGuard<'_, Option<Box<dyn Write + Send>>> {
         self.stdin.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn terminal(&self) -> MutexGuard<'_, Option<Terminal>> {
+    fn lock_terminal(&self) -> MutexGuard<'_, Option<Terminal>> {
         self.terminal.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }

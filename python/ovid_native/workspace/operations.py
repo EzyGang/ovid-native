@@ -15,7 +15,7 @@ WORKSPACE_SERVICE_KEY: AgentServiceKey[WorkspaceSession] = AgentServiceKey(
 )
 
 
-def workspace_ref(name: str = 'default') -> AgentServiceRef[WorkspaceSession]:
+def create_workspace_ref(name: str = 'default') -> AgentServiceRef[WorkspaceSession]:
     return AgentServiceRef(key=WORKSPACE_SERVICE_KEY, name=name)
 
 
@@ -31,7 +31,7 @@ class WorkspaceOperation(StrEnum):
     VIEW = 'view'
 
     @classmethod
-    def native_defaults(cls, *, has_view: bool) -> frozenset[WorkspaceOperation]:
+    def get_native_defaults(cls, *, has_view: bool) -> frozenset[WorkspaceOperation]:
         operations = frozenset(
             (
                 cls.FILES,

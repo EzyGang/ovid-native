@@ -27,10 +27,10 @@ from ovid_native.files import (
     WorkspaceFilesCapability,
 )
 from ovid_native.workspace.operations import WorkspaceOperation
-from ovid_native.workspace.service import NativeWorkspaceSession, workspace_binding
+from ovid_native.workspace.service import NativeWorkspaceSession, create_workspace_binding
 
 
-def handle(model: FunctionModel) -> ModelHandle:
+def create_model_handle(model: FunctionModel) -> ModelHandle:
     return ModelHandle(
         model_id='test',
         model_name='function',
@@ -45,7 +45,7 @@ def handle(model: FunctionModel) -> ModelHandle:
     )
 
 
-def upstream_context() -> PydanticRunContext[None]:
+def create_upstream_context() -> PydanticRunContext[None]:
     return PydanticRunContext(
         deps=None,
         model=TestModel(),
@@ -65,16 +65,16 @@ def test_capability_binds_only_to_complete_workspace_and_requires_approval(tmp_p
     assert capability.contributions.tools == ()
     assert capability.contributions.toolsets == ()
 
-    bound = capability.bind(AgentServices((workspace_binding(workspace),)))
+    bound = capability.bind(AgentServices((create_workspace_binding(workspace),)))
 
     assert bound.contributions.instructions
     assert [tool.id for tool in bound.contributions.tools] == ['ovid_native.files.write']
     assert bound.contributions.tools[0].approval == ToolApproval(
         required=True, reason='Create or replace a workspace file'
     )
-    assert bound.descriptor(source='caller').resource_schemes == ('file',)
+    assert bound.build_descriptor(source='caller').resource_schemes == ('file',)
     assert len(bound.contributions.toolsets) == 1
-    descriptor = bound.contributions.toolsets[0].descriptor(source='ovid_native.files')
+    descriptor = bound.contributions.toolsets[0].build_descriptor(source='ovid_native.files')
     assert (descriptor.id, descriptor.approval) == (
         'ovid_native.files.edit_mode',
         ToolApproval(required=True, reason='Modify workspace files'),
@@ -89,9 +89,9 @@ def test_bound_edit_call_keeps_captured_mode_and_policy_generation(tmp_path: Pat
     asyncio.run(
         workspace.files.read_file(WorkspaceFileReadRequest(path='source.txt', ranges=(ReadLineRange(start=1),)))
     )
-    capability = WorkspaceFilesCapability[None]().bind(AgentServices((workspace_binding(workspace),)))
+    capability = WorkspaceFilesCapability[None]().bind(AgentServices((create_workspace_binding(workspace),)))
     adapter = PydanticAIToolsetAdapter(source=capability.contributions.toolsets[0])
-    context = upstream_context()
+    context = create_upstream_context()
 
     first_step = asyncio.run(adapter.for_run_step(context))
     first_definitions = asyncio.run(first_step.get_tools(context))
@@ -138,7 +138,7 @@ def test_real_agent_sees_mode_schema_change_without_rebuild(tmp_path: Path, mock
     workspace = NativeWorkspaceSession(root=tmp_path, edit_mode=EditMode.APPLY_PATCH)
     seen: list[tuple[str, ...]] = []
 
-    def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+    def build_model_response(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         names = tuple(tool.name for tool in info.function_tools)
         seen.append(names)
         returns = [part for message in messages for part in message.parts if isinstance(part, ToolReturnPart)]
@@ -150,7 +150,7 @@ def test_real_agent_sees_mode_schema_change_without_rebuild(tmp_path: Path, mock
         return ModelResponse(parts=[TextPart('observed dynamic files')])
 
     model_factory = mocker.Mock()
-    model_factory.build = mocker.AsyncMock(return_value=handle(FunctionModel(model)))
+    model_factory.build = mocker.AsyncMock(return_value=create_model_handle(FunctionModel(build_model_response)))
     factory = AgentFactory(
         config=OvidConfig(models={'test': ModelConfig(provider='test', model='function')}),
         model_factory=cast('ModelFactory', model_factory),
@@ -160,7 +160,7 @@ def test_real_agent_sees_mode_schema_change_without_rebuild(tmp_path: Path, mock
         deps_type=type(None),
         output_type=str,
         capabilities=(WorkspaceFilesCapability[None](), ReadCapability[None]()),
-        services=AgentServices((workspace_binding(workspace),)),
+        services=AgentServices((create_workspace_binding(workspace),)),
     )
 
     async def run() -> str:
@@ -178,7 +178,7 @@ def test_real_agent_recovers_from_native_read_errors(tmp_path: Path, mocker: Moc
     (tmp_path / 'source.txt').write_text('recovered\n')
     workspace = NativeWorkspaceSession(root=tmp_path)
 
-    def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+    def build_model_response(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         del info
         returns = [part for message in messages for part in message.parts if isinstance(part, ToolReturnPart)]
         if not returns:
@@ -200,7 +200,7 @@ def test_real_agent_recovers_from_native_read_errors(tmp_path: Path, mocker: Moc
         return ModelResponse(parts=[TextPart('recovered after native read errors')])
 
     model_factory = mocker.Mock()
-    model_factory.build = mocker.AsyncMock(return_value=handle(FunctionModel(model)))
+    model_factory.build = mocker.AsyncMock(return_value=create_model_handle(FunctionModel(build_model_response)))
     factory = AgentFactory(
         config=OvidConfig(models={'test': ModelConfig(provider='test', model='function')}),
         model_factory=cast('ModelFactory', model_factory),
@@ -210,7 +210,7 @@ def test_real_agent_recovers_from_native_read_errors(tmp_path: Path, mocker: Moc
         deps_type=type(None),
         output_type=str,
         capabilities=(WorkspaceFilesCapability[None](), ReadCapability[None]()),
-        services=AgentServices((workspace_binding(workspace),)),
+        services=AgentServices((create_workspace_binding(workspace),)),
     )
 
     async def run() -> str:
@@ -237,9 +237,9 @@ def test_custom_edit_mode_binds_captured_selection_and_requires_approval(
         edit_mode=provider.id,
         edit_mode_providers=(provider,),
     )
-    capability = WorkspaceFilesCapability[None]().bind(AgentServices((workspace_binding(workspace),)))
+    capability = WorkspaceFilesCapability[None]().bind(AgentServices((create_workspace_binding(workspace),)))
     toolset = capability.contributions.toolsets[0]
-    bound = asyncio.run(toolset.for_step(cast('Any', None)))
+    bound = asyncio.run(toolset.prepare_for_step(cast('Any', None)))
     tools = asyncio.run(bound.get_tools(cast('Any', None)))
 
     assert tuple(tools) == (custom_tool,)
@@ -253,10 +253,10 @@ def test_custom_edit_mode_binds_captured_selection_and_requires_approval(
         tool_text={},
     )
     with pytest.raises(ValueError, match='provider is unavailable'):
-        asyncio.run(missing_provider.for_step(cast('Any', None)))
+        asyncio.run(missing_provider.prepare_for_step(cast('Any', None)))
 
     custom_tool.approval = ToolApproval()
     with pytest.raises(ValueError, match='must require approval'):
-        asyncio.run(toolset.for_step(cast('Any', None)))
+        asyncio.run(toolset.prepare_for_step(cast('Any', None)))
 
     asyncio.run(workspace.close())

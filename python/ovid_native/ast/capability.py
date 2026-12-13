@@ -26,22 +26,25 @@ class AstCapability[Deps](WorkspaceToolCapability[Deps]):
     defer_loading: bool = True
 
     @classmethod
-    def serialization_name(cls) -> str:
+    def get_serialization_name(cls) -> str:
         return 'ovid_native.ast'
 
-    def _required_operations(self) -> frozenset[WorkspaceOperation]:
+    def _get_required_operations(self) -> frozenset[WorkspaceOperation]:
         return frozenset((WorkspaceOperation.AST, WorkspaceOperation.FILES, WorkspaceOperation.OBSERVATIONS))
 
-    def _tool_groups(self) -> tuple[tuple[type[BaseTool[Any, Any, Any]], ...], ...]:
+    def _get_tool_groups(self) -> tuple[tuple[type[BaseTool[Any, Any, Any]], ...], ...]:
         return ((AstGrepTool, AstEditPreviewTool, AstEditApplyTool),)
 
     def _contribute(self, session: WorkspaceSession) -> CapabilityContributions[Deps]:
         return CapabilityContributions(
             instructions=(self.instructions or AST_TOOL_INSTRUCTIONS,),
             tools=tuple(
-                tool(provider=session.ast, **self._tool_text(tool)) for tool in (AstEditPreviewTool, AstEditApplyTool)
+                tool(provider=session.ast, **self._build_tool_text(tool))
+                for tool in (AstEditPreviewTool, AstEditApplyTool)
             ),
             toolsets=(
-                self._source_toolset(AstSourceToolset, provider=session.ast, session=session, tools=(AstGrepTool,)),
+                self._create_source_toolset(
+                    AstSourceToolset, provider=session.ast, session=session, tools=(AstGrepTool,)
+                ),
             ),
         )

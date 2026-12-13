@@ -26,7 +26,7 @@ from ovid_native.workspace.models import WorkspaceSearchProvider
 from ovid_native.workspace.service import NativeWorkspaceSession
 
 
-def context() -> ToolExecutionContext[None]:
+def create_tool_context() -> ToolExecutionContext[None]:
     return cast('ToolExecutionContext[None]', None)
 
 
@@ -44,13 +44,13 @@ def test_search_tools_execute_glob_and_auto_mode_grep(tmp_path: Path) -> None:
 
     discovered = asyncio.run(
         glob.execute(
-            context(),
+            create_tool_context(),
             GlobRequest(patterns=('*.py',), order='path'),
         )
     )
     searched = asyncio.run(
         grep.execute(
-            context(),
+            create_tool_context(),
             GrepToolRequest(pattern='(', scan=SearchScanOptions(paths=('sample.py',))),
         )
     )
@@ -73,16 +73,16 @@ def test_source_toolset_keeps_inflight_presentation_and_recaptures_next_step(tmp
         )
         run_context = cast('RunContext[None]', None)
         assert [tool.id for tool in await toolset.get_tools(run_context)] == ['ovid_native.search.grep']
-        first_step = await toolset.for_step(run_context)
+        first_step = await toolset.prepare_for_step(run_context)
         first_tool = (await first_step.get_tools(run_context))[0]
         workspace.edit_mode.set(EditMode.APPLY_PATCH)
         first = await first_tool.execute(
-            context(),
+            create_tool_context(),
             GrepToolRequest(pattern='value', context_before=1, context_after=1),
         )
-        second_step = await toolset.for_step(run_context)
+        second_step = await toolset.prepare_for_step(run_context)
         second_tool = (await second_step.get_tools(run_context))[0]
-        second = await second_tool.execute(context(), GrepToolRequest(pattern='value'))
+        second = await second_tool.execute(create_tool_context(), GrepToolRequest(pattern='value'))
 
         assert cast(str, first.content).startswith('[sample.py#')
         assert isinstance(second.content, dict)
@@ -100,16 +100,16 @@ def test_hashline_grep_content_reports_truncation_pagination_skips_and_empty_res
         (tmp_path / 'oversized.txt').write_bytes(f'needle {"x" * 50}\n'.encode())
         (tmp_path / 'literal.py').write_text('value = (\n')
         workspace = NativeWorkspaceSession(root=tmp_path, edit_mode=EditMode.HASHLINE)
-        grep = await _hashline_grep(workspace, workspace.search)
+        grep = await _create_hashline_grep_tool(workspace, workspace.search)
         scan = SearchScanOptions(paths=('a.txt', 'b.txt', 'binary.txt', 'oversized.txt'))
         page = {'pattern': 'needle', 'scan': scan, 'file_limit': 2, 'matches_per_file': 1, 'max_file_bytes': 16}
 
-        first = await grep.execute(context(), GrepToolRequest.model_validate(page))
-        second = await grep.execute(context(), GrepToolRequest.model_validate({**page, 'file_offset': 2}))
+        first = await grep.execute(create_tool_context(), GrepToolRequest.model_validate(page))
+        second = await grep.execute(create_tool_context(), GrepToolRequest.model_validate({**page, 'file_offset': 2}))
         literal = await grep.execute(
-            context(), GrepToolRequest(pattern='(', scan=SearchScanOptions(paths=('literal.py',)))
+            create_tool_context(), GrepToolRequest(pattern='(', scan=SearchScanOptions(paths=('literal.py',)))
         )
-        missing = await grep.execute(context(), GrepToolRequest(pattern='absent'))
+        missing = await grep.execute(create_tool_context(), GrepToolRequest(pattern='absent'))
 
         assert cast(str, first.content).split('\n\n')[-1].splitlines() == [
             'a.txt: 1 of 2 matches shown.',
@@ -173,10 +173,10 @@ def test_hashline_grep_content_reports_incomplete_scans_and_empty_pages(tmp_path
         provider = mocker.Mock()
         provider.grep = mocker.AsyncMock(side_effect=(timed_out, empty_page))
         workspace = NativeWorkspaceSession(root=tmp_path, edit_mode=EditMode.HASHLINE)
-        grep = await _hashline_grep(workspace, provider)
+        grep = await _create_hashline_grep_tool(workspace, provider)
 
-        partial = await grep.execute(context(), GrepToolRequest(pattern='needle'))
-        past_end = await grep.execute(context(), GrepToolRequest(pattern='needle', file_offset=4))
+        partial = await grep.execute(create_tool_context(), GrepToolRequest(pattern='needle'))
+        past_end = await grep.execute(create_tool_context(), GrepToolRequest(pattern='needle', file_offset=4))
 
         assert cast(str, partial.content).split('\n\n')[-1].splitlines() == [
             'a.txt: 1 of 200+ matches shown.',
@@ -192,7 +192,9 @@ def test_hashline_grep_content_reports_incomplete_scans_and_empty_pages(tmp_path
     asyncio.run(run())
 
 
-async def _hashline_grep(workspace: NativeWorkspaceSession, provider: WorkspaceSearchProvider) -> GrepTool[None]:
+async def _create_hashline_grep_tool(
+    workspace: NativeWorkspaceSession, provider: WorkspaceSearchProvider
+) -> GrepTool[None]:
     toolset = SearchSourceToolset[None](
         provider=provider,
         state=workspace.edit_mode,

@@ -12,14 +12,14 @@ use ovid_native_core::{
 use crate::search::SearchError;
 use crate::search::grep_matcher::compile_pattern;
 use crate::search::grep_stream::search_stream;
-use crate::search::tests::grep_request;
+use crate::search::tests::build_grep_request;
 
 #[test]
 fn grep_returns_the_first_match_while_the_walk_runs() {
     let root = tempfile::tempdir().expect("workspace");
     fs::write(root.path().join("match.txt"), "needle\n").expect("match");
     fs::write(root.path().join("other.txt"), "other\n").expect("other");
-    let mut request = grep_request("needle");
+    let mut request = build_grep_request("needle");
     request.max_grep_matches = 1;
     let compiled = compile_pattern(&request).expect("pattern");
     let control = WorkControl::new(Cancellation::new(), None);
@@ -28,7 +28,7 @@ fn grep_returns_the_first_match_while_the_walk_runs() {
     let walk = |visit: &mut dyn FnMut(WorkspaceEntry) -> ControlFlow<()>| {
         for index in 0..100_000 {
             let name = if index == 0 { "match.txt" } else { "other.txt" };
-            if visit(entry(root.path(), name, name)).is_break() {
+            if visit(build_entry(root.path(), name, name)).is_break() {
                 return Ok(ControlFlow::Break(()));
             }
         }
@@ -53,7 +53,7 @@ fn grep_returns_the_first_match_while_the_walk_runs() {
 fn grep_deadline_returns_a_path_ordered_prefix() {
     let root = tempfile::tempdir().expect("workspace");
     fs::write(root.path().join("match.txt"), "needle\n").expect("match");
-    let mut request = grep_request("needle");
+    let mut request = build_grep_request("needle");
     request.file_limit = usize::MAX;
     request.max_grep_matches = usize::MAX;
     let compiled = compile_pattern(&request).expect("pattern");
@@ -62,7 +62,13 @@ fn grep_deadline_returns_a_path_ordered_prefix() {
     let walk = |visit: &mut dyn FnMut(WorkspaceEntry) -> ControlFlow<()>| {
         let mut index = 0;
         loop {
-            if visit(entry(root.path(), "match.txt", &format!("{index:08}"))).is_break() {
+            if visit(build_entry(
+                root.path(),
+                "match.txt",
+                &format!("{index:08}"),
+            ))
+            .is_break()
+            {
                 return Ok(ControlFlow::Break(()));
             }
             index += 1;
@@ -82,7 +88,7 @@ fn grep_deadline_returns_a_path_ordered_prefix() {
 fn grep_observes_cancellation_within_50_ms() {
     let root = tempfile::tempdir().expect("workspace");
     fs::write(root.path().join("match.txt"), "needle\n").expect("match");
-    let mut request = grep_request("needle");
+    let mut request = build_grep_request("needle");
     request.file_limit = usize::MAX;
     request.max_grep_matches = usize::MAX;
     let compiled = compile_pattern(&request).expect("pattern");
@@ -91,7 +97,7 @@ fn grep_observes_cancellation_within_50_ms() {
 
     let walk = |visit: &mut dyn FnMut(WorkspaceEntry) -> ControlFlow<()>| loop {
         sent.fetch_add(1, Ordering::Relaxed);
-        if visit(entry(root.path(), "match.txt", "match.txt")).is_break() {
+        if visit(build_entry(root.path(), "match.txt", "match.txt")).is_break() {
             return Ok(ControlFlow::Break(()));
         }
     };
@@ -113,7 +119,7 @@ fn grep_observes_cancellation_within_50_ms() {
     assert!(observed.duration_since(cancelled) < Duration::from_millis(50));
 }
 
-fn entry(root: &Path, file: &str, relative: &str) -> WorkspaceEntry {
+fn build_entry(root: &Path, file: &str, relative: &str) -> WorkspaceEntry {
     WorkspaceEntry {
         path: root.join(file),
         relative: relative.to_owned(),

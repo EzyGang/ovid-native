@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use ovid_native_core::{Workspace, normalize_relative, resolve_new_file, sha256};
+use ovid_native_core::{Workspace, compute_sha256, normalize_relative, resolve_new_file};
 
 use crate::files::MutationContext;
 use crate::workspace::hashline_apply::apply_operations;
@@ -9,7 +9,7 @@ use crate::workspace::hashline_types::{
     HashlineFilePlan, HashlinePlan, HashlineRegister, HashlineSection, PreparedHashlineSection,
 };
 use crate::workspace::workflows::load_current;
-use crate::workspace::{WorkspaceError, file_identity};
+use crate::workspace::{WorkspaceError, read_file_identity};
 
 pub(crate) fn build_plan(
     workspace: &Workspace,
@@ -105,12 +105,14 @@ fn prepare_section(
         .first()
         .is_some_and(|operation| operation.kind == "remove");
     let authorization = if remove || destination.is_some() {
-        let digest = sha256(current.source.as_bytes());
+        let digest = compute_sha256(current.source.as_bytes());
         workspace
-            .observations()?
+            .lock_observations()?
             .resolve(path, &section.tag, &digest)?
     } else {
-        workspace.observations()?.resolve_tag(path, &section.tag)?
+        workspace
+            .lock_observations()?
+            .resolve_tag(path, &section.tag)?
     };
     if remove || destination.is_some() {
         authorization.require_complete(path)?;
@@ -129,7 +131,7 @@ fn prepare_section(
             path: path.to_owned(),
             destination,
             remove,
-            identity: Some(file_identity(&target, path)?),
+            identity: Some(read_file_identity(&target, path)?),
             target,
             final_source: current.source.clone(),
             changed_range: None,

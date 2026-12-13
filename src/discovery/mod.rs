@@ -32,7 +32,7 @@ pub(crate) fn discover_named_files(
         .iter()
         .cloned()
         .collect::<HashSet<_>>();
-    let root = canonical_directory(root, "discovery root")?;
+    let root = canonicalize_directory(root, "discovery root")?;
     let mut builder = WalkBuilder::new(&root);
     builder
         .follow_links(false)
@@ -45,10 +45,10 @@ pub(crate) fn discover_named_files(
         .parents(true)
         .max_depth(Some(request.max_depth))
         .sort_by_file_path(|left, right| left.cmp(right))
-        .filter_entry(move |entry| allowed_entry(entry, &excluded));
+        .filter_entry(move |entry| is_allowed_entry(entry, &excluded));
 
     let mut paths = Vec::new();
-    let mut completion = checkpoint_start(control)?;
+    let mut completion = check_start_checkpoint(control)?;
     if completion == WorkCompletion::Complete {
         completion = collect_named_files(&root, request, control, builder, &mut paths)?;
     }
@@ -65,7 +65,7 @@ fn collect_named_files(
     paths: &mut Vec<String>,
 ) -> Result<WorkCompletion, DiscoveryError> {
     for (index, walked) in builder.build().enumerate() {
-        match control.checkpoint_periodic(index + 1, 128) {
+        match control.check_stopped_periodically(index + 1, 128) {
             Ok(()) => (),
             Err(WorkStopped::Cancelled) => return Err(DiscoveryError::Cancelled),
             Err(WorkStopped::Deadline) => return Ok(WorkCompletion::DeadlineReached),
@@ -81,28 +81,28 @@ fn collect_named_files(
         if !fs::metadata(&candidate).is_ok_and(|metadata| metadata.is_file()) {
             continue;
         }
-        paths.push(relative_path(root, &candidate)?);
+        paths.push(format_relative_path(root, &candidate)?);
         if paths.len() > request.limit {
             return Ok(WorkCompletion::FileLimitReached);
         }
     }
 
-    checkpoint_finish(control)
+    check_finish_checkpoint(control)
 }
 
-fn checkpoint_start(control: &WorkControl) -> Result<WorkCompletion, DiscoveryError> {
-    match control.checkpoint() {
+fn check_start_checkpoint(control: &WorkControl) -> Result<WorkCompletion, DiscoveryError> {
+    match control.check_stopped() {
         Ok(()) => Ok(WorkCompletion::Complete),
         Err(WorkStopped::Cancelled) => Err(DiscoveryError::Cancelled),
         Err(WorkStopped::Deadline) => Ok(WorkCompletion::DeadlineReached),
     }
 }
 
-fn checkpoint_finish(control: &WorkControl) -> Result<WorkCompletion, DiscoveryError> {
-    checkpoint_start(control)
+fn check_finish_checkpoint(control: &WorkControl) -> Result<WorkCompletion, DiscoveryError> {
+    check_start_checkpoint(control)
 }
 
-fn canonical_directory(path: &Path, label: &str) -> Result<PathBuf, DiscoveryError> {
+fn canonicalize_directory(path: &Path, label: &str) -> Result<PathBuf, DiscoveryError> {
     let canonical = path.canonicalize().map_err(|error| {
         DiscoveryError::Path(format!(
             "cannot resolve {label} {}: {error}",
@@ -135,7 +135,7 @@ fn validate_request(request: &NamedFileRequest) -> Result<(), DiscoveryError> {
     Ok(())
 }
 
-fn relative_path(root: &Path, path: &Path) -> Result<String, DiscoveryError> {
+fn format_relative_path(root: &Path, path: &Path) -> Result<String, DiscoveryError> {
     let relative = path
         .strip_prefix(root)
         .map_err(|_| DiscoveryError::Path("file discovery returned an external path".to_owned()))?;
@@ -146,7 +146,7 @@ fn relative_path(root: &Path, path: &Path) -> Result<String, DiscoveryError> {
         .join("/"))
 }
 
-fn allowed_entry(entry: &DirEntry, excluded: &HashSet<String>) -> bool {
+fn is_allowed_entry(entry: &DirEntry, excluded: &HashSet<String>) -> bool {
     if entry.depth() == 0 || !entry.file_type().is_some_and(|kind| kind.is_dir()) {
         return true;
     }

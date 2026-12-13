@@ -35,7 +35,7 @@ pub(crate) fn spawn(
     // SAFETY: Both pipe handles are open and `handle` is a valid out pointer.
     let created = unsafe {
         CreatePseudoConsole(
-            coord(size)?,
+            build_coord(size)?,
             input_read.as_raw_handle(),
             output_write.as_raw_handle(),
             0,
@@ -67,7 +67,7 @@ pub(crate) fn spawn(
 impl Console {
     pub(crate) fn resize(&self, size: TerminalSize) -> io::Result<()> {
         // SAFETY: The handle is an open pseudoconsole.
-        let resized = unsafe { ResizePseudoConsole(self.handle, coord(size)?) };
+        let resized = unsafe { ResizePseudoConsole(self.handle, build_coord(size)?) };
         if resized < 0 {
             return Err(io::Error::other(format!(
                 "cannot resize the pseudoconsole: HRESULT {resized:#010x}"
@@ -100,7 +100,7 @@ impl Process {
     }
 }
 
-fn coord(size: TerminalSize) -> io::Result<COORD> {
+fn build_coord(size: TerminalSize) -> io::Result<COORD> {
     Ok(COORD {
         X: i16::try_from(size.cols).map_err(io::Error::other)?,
         Y: i16::try_from(size.rows).map_err(io::Error::other)?,

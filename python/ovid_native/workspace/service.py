@@ -43,17 +43,17 @@ from ovid_native.workspace.observations import (
     WorkspaceObservationService,
     WorkspaceObservationStore,
 )
-from ovid_native.workspace.operations import WorkspaceOperation, workspace_ref
+from ovid_native.workspace.operations import WorkspaceOperation, create_workspace_ref
 from ovid_native.workspace.policy import WorkspacePolicy, WorkspacePolicyState
 
 
-def workspace_binding(
+def create_workspace_binding(
     session: WorkspaceSession,
     *,
     name: str = 'default',
 ) -> AgentServiceBinding[WorkspaceSession]:
     return AgentServiceBinding(
-        ref=workspace_ref(name),
+        ref=create_workspace_ref(name),
         value=session,
         provider=type(session).__qualname__,
         features=session.features,
@@ -88,7 +88,7 @@ class NativeWorkspaceSession:
         self._operations = (
             enabled_operations
             if enabled_operations is not None
-            else WorkspaceOperation.native_defaults(has_view=view_provider is not None)
+            else WorkspaceOperation.get_native_defaults(has_view=view_provider is not None)
         )
         providers = validate_edit_mode_providers(edit_mode_providers)
 
@@ -220,18 +220,18 @@ class NativeWorkspaceSession:
             finally:
                 if self._files is not None:
                     self._files.close()
-                _native.workspace_close(self._native)
+                _native.close_workspace(self._native)
                 if self._cleanup is not None:
                     self._cleanup()
 
-    def extension[Extension](self, extension_id: str, type_: type[Extension]) -> Extension:
+    def get_extension[Extension](self, extension_id: str, type_: type[Extension]) -> Extension:
         self._require(extension_id)
         return self._extensions.get(extension_id, type_)
 
-    def extension_workspace_v1(self) -> ExtensionWorkspace:
+    def get_extension_workspace_v1(self) -> ExtensionWorkspace:
         """Return the capsule owner and the change publisher for a Rust extension that uses capsule ABI v1."""
         self._require(WorkspaceOperation.CHANGE_EVENTS)
-        return self._services.extension_workspace(rootless=self._root is None)
+        return self._services.create_extension_workspace(rootless=self._root is None)
 
     def _require_service[Service](self, operation: WorkspaceOperation, service: Service | None) -> Service:
         self._require(operation)
@@ -239,7 +239,7 @@ class NativeWorkspaceSession:
         return service
 
     def _require(self, feature: str) -> None:
-        if self._closed or _native.workspace_is_closed(self._native):
+        if self._closed or _native.is_workspace_closed(self._native):
             raise WorkspaceClosedError('Workspace session is closed')
         if feature not in self.features:
             raise WorkspaceOperationUnavailableError(f'Workspace operation is unavailable: {feature}')

@@ -23,20 +23,20 @@ class WorkspaceFilesCapability[Deps](WorkspaceToolCapability[Deps]):
     defer_loading: bool = False
 
     @classmethod
-    def serialization_name(cls) -> str:
+    def get_serialization_name(cls) -> str:
         return 'ovid_native.files'
 
-    def _required_operations(self) -> frozenset[WorkspaceOperation]:
+    def _get_required_operations(self) -> frozenset[WorkspaceOperation]:
         return frozenset((WorkspaceOperation.FILES, WorkspaceOperation.OBSERVATIONS, WorkspaceOperation.CHANGE_EVENTS))
 
-    def _tool_groups(self) -> tuple[tuple[type[BaseTool[Any, Any, Any]], ...], ...]:
+    def _get_tool_groups(self) -> tuple[tuple[type[BaseTool[Any, Any, Any]], ...], ...]:
         return tuple((WriteTool, edit_tool) for edit_tool in EDIT_MODE_TOOLS.values())
 
     def _contribute(self, session: WorkspaceSession) -> CapabilityContributions[Deps]:
         provider = session.files
         return CapabilityContributions(
             instructions=(self.instructions or FILES_TOOL_INSTRUCTIONS,),
-            tools=(WriteTool(provider=provider, state=session.edit_mode, **self._tool_text(WriteTool)),),
+            tools=(WriteTool(provider=provider, state=session.edit_mode, **self._build_tool_text(WriteTool)),),
             resource_schemes=(WorkspaceFileSchemeHandler(provider=provider, state=session.edit_mode),),
             toolsets=(
                 EditModeToolset(
@@ -44,7 +44,7 @@ class WorkspaceFilesCapability[Deps](WorkspaceToolCapability[Deps]):
                     state=session.edit_mode,
                     workspace=session,
                     mode_providers=session.edit_mode_providers,
-                    tool_text={mode: self._tool_text(tool) for mode, tool in EDIT_MODE_TOOLS.items()},
+                    tool_text={mode: self._build_tool_text(tool) for mode, tool in EDIT_MODE_TOOLS.items()},
                 ),
             ),
         )

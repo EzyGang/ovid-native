@@ -55,7 +55,7 @@ class WorkspaceSessionBuilder:
         self._built = False
 
     @classmethod
-    def native(
+    def create_native(
         cls,
         *,
         root: Path,
@@ -73,16 +73,16 @@ class WorkspaceSessionBuilder:
         return builder
 
     def with_command_provider(self, provider: WorkspaceCommandProvider) -> Self:
-        self._command_provider = self._provider(provider, operation='command', methods=('execute',))
+        self._command_provider = self._select_provider(provider, operation='command', methods=('execute',))
         return self
 
     def with_command_jobs_provider(self, provider: WorkspaceCommandJobsProvider) -> Self:
         methods = ('start', 'poll', 'write', 'resize', 'signal', 'wait', 'list')
-        self._command_jobs_provider = self._provider(provider, operation='command_jobs', methods=methods)
+        self._command_jobs_provider = self._select_provider(provider, operation='command_jobs', methods=methods)
         return self
 
     def with_files_provider(self, provider: WorkspaceFilesProvider) -> Self:
-        self._files_provider = self._provider(
+        self._files_provider = self._select_provider(
             provider,
             operation='files',
             methods=(
@@ -98,35 +98,36 @@ class WorkspaceSessionBuilder:
                 'replace',
                 'patch',
                 'apply_patch',
-                'hashline',
+                'apply_hashline',
             ),
         )
         return self
 
     def with_search_provider(self, provider: WorkspaceSearchProvider) -> Self:
-        self._search_provider = self._provider(provider, operation='search', methods=('glob', 'grep'))
+        self._search_provider = self._select_provider(provider, operation='search', methods=('glob', 'grep'))
         return self
 
     def with_ast_provider(self, provider: WorkspaceAstProvider) -> Self:
-        self._ast_provider = self._provider(
+        self._ast_provider = self._select_provider(
             provider, operation='ast', methods=('search', 'preview_rewrite', 'apply_rewrite')
         )
         return self
 
     def with_fff_provider(self, provider: WorkspaceFffProvider) -> Self:
-        self._fff_provider = self._provider(
+        self._fff_provider = self._select_provider(
             provider,
             operation='fff',
-            methods=('start', 'wait_ready', 'find', 'grep', 'multi_grep', 'close'),
+            methods=('start', 'wait_ready', 'find', 'grep', 'grep_multiple', 'close'),
         )
         return self
 
     def with_view_provider(self, provider: WorkspaceViewProvider) -> Self:
-        self._view_provider = self._provider(provider, operation='view', methods=('acquire_view', 'current_revision'))
+        methods = ('acquire_view', 'get_current_revision')
+        self._view_provider = self._select_provider(provider, operation='view', methods=methods)
         return self
 
     def with_observation_store(self, store: WorkspaceObservationStore) -> Self:
-        self._observation_store = self._provider(store, operation='observations', methods=('bind',))
+        self._observation_store = self._select_provider(store, operation='observations', methods=('bind',))
         return self
 
     def with_native_search(self) -> Self:
@@ -168,9 +169,9 @@ class WorkspaceSessionBuilder:
         if self._built:
             raise WorkspaceConfigurationError('Workspace builder has already built a session')
         self._built = True
-        search, ast, fff = self._selected_providers()
+        search, ast, fff = self._resolve_selected_providers()
         rootless = self._root is None
-        root, cleanup = self._control_root()
+        root, cleanup = self._resolve_control_root()
         return NativeWorkspaceSession(
             root=root,
             files_provider=self._files_provider,
@@ -187,13 +188,13 @@ class WorkspaceSessionBuilder:
             policy=self._policy,
             edit_policy=self._edit_policy,
             cleanup=cleanup,
-            enabled_operations=self._rootless_operations() if rootless else self._enabled_operations,
+            enabled_operations=self._get_rootless_operations() if rootless else self._enabled_operations,
             state_dir=self._state_dir,
             rootless=rootless,
             extensions=tuple(self._extensions),
         )
 
-    def _control_root(self) -> tuple[Path, Callable[[], None] | None]:
+    def _resolve_control_root(self) -> tuple[Path, Callable[[], None] | None]:
         if self._root is not None:
             return self._root, None
         if not self._selected:
@@ -203,13 +204,13 @@ class WorkspaceSessionBuilder:
         temporary = TemporaryDirectory(prefix='ovid-native-workspace-')
         return Path(temporary.name), temporary.cleanup
 
-    def _rootless_operations(self) -> frozenset[WorkspaceOperation]:
+    def _get_rootless_operations(self) -> frozenset[WorkspaceOperation]:
         operations = {WorkspaceOperation(operation) for operation in self._selected}
         if WorkspaceOperation.FILES in operations:
             operations.add(WorkspaceOperation.CHANGE_EVENTS)
         return frozenset(operations)
 
-    def _selected_providers(
+    def _resolve_selected_providers(
         self,
     ) -> tuple[WorkspaceSearchProvider | None, WorkspaceAstProvider | None, WorkspaceFffProvider | None]:
         search = self._search_provider
@@ -226,7 +227,7 @@ class WorkspaceSessionBuilder:
                 fff = NativeViewFffProvider(self._view_provider)
         return search, ast, fff
 
-    def _provider[Provider](self, provider: Provider, *, operation: str, methods: tuple[str, ...]) -> Provider:
+    def _select_provider[Provider](self, provider: Provider, *, operation: str, methods: tuple[str, ...]) -> Provider:
         self._select(operation)
         _require_methods(provider, operation=operation, methods=methods)
         return provider

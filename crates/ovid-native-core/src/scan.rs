@@ -7,11 +7,11 @@ use std::{
 
 use ignore::{DirEntry, WalkBuilder};
 
-use crate::path::relative_path;
+use crate::path::format_relative_path;
 use crate::scan_entry::ScanCandidate;
 use crate::scan_parallel;
 use crate::selection::{
-    Selection, build_selections, excluded_directories, relevant_directory, selected,
+    Selection, build_excluded_directories, build_selections, is_relevant_directory, is_selected,
 };
 use crate::{
     ScanOrder, ScanRequest, ScanResult, ScanSummary, WorkCompletion, WorkControl, WorkStopped,
@@ -78,12 +78,12 @@ impl Workspace {
     }
 }
 
-pub(crate) fn walk_builder(
+pub(crate) fn create_walk_builder(
     root: &Path,
     request: &ScanRequest,
 ) -> Result<(WalkBuilder, Arc<Vec<Selection>>), WorkspaceError> {
     let selections = Arc::new(build_selections(root, &request.selections)?);
-    let excluded = excluded_directories(&request.exclude_directories, &request.selections)?;
+    let excluded = build_excluded_directories(&request.exclude_directories, &request.selections)?;
     let mut builder = WalkBuilder::new(root);
     builder
         .follow_links(false)
@@ -97,13 +97,14 @@ pub(crate) fn walk_builder(
     let filter_root = root.to_path_buf();
     let filter_selections = Arc::clone(&selections);
     builder.filter_entry(move |entry| {
-        allowed_entry(entry, &excluded) && relevant_entry(&filter_root, entry, &filter_selections)
+        is_allowed_entry(entry, &excluded)
+            && is_relevant_entry(&filter_root, entry, &filter_selections)
     });
 
     Ok((builder, selections))
 }
 
-pub(crate) fn within_deadline(result: Result<(), WorkStopped>) -> Result<bool, WorkspaceError> {
+pub(crate) fn is_within_deadline(result: Result<(), WorkStopped>) -> Result<bool, WorkspaceError> {
     match result {
         Ok(()) => Ok(true),
         Err(WorkStopped::Deadline) => Ok(false),
@@ -111,7 +112,7 @@ pub(crate) fn within_deadline(result: Result<(), WorkStopped>) -> Result<bool, W
     }
 }
 
-pub(crate) fn walk_failed() -> WorkspaceError {
+pub(crate) fn create_walk_error() -> WorkspaceError {
     WorkspaceError::Path("workspace scan failed".to_owned())
 }
 
@@ -132,7 +133,7 @@ fn walk_in_order<F>(
 where
     F: FnMut(WorkspaceEntry) -> ControlFlow<()>,
 {
-    let (mut builder, selections) = walk_builder(root, request)?;
+    let (mut builder, selections) = create_walk_builder(root, request)?;
     if request.order == ScanOrder::Path {
         builder.sort_by_file_path(|left, right| left.cmp(right));
     }
@@ -148,7 +149,7 @@ where
         },
     };
     for (index, walked) in builder.build().enumerate() {
-        if !within_deadline(control.checkpoint_periodic(index, 128))? {
+        if !is_within_deadline(control.check_stopped_periodically(index, 128))? {
             walk.summary.completion = WorkCompletion::DeadlineReached;
             break;
         }
@@ -164,7 +165,7 @@ where
         }
     }
     if walk.summary.completion == WorkCompletion::Complete
-        && !within_deadline(control.checkpoint())?
+        && !is_within_deadline(control.check_stopped())?
     {
         walk.summary.completion = WorkCompletion::DeadlineReached;
     }
@@ -177,14 +178,17 @@ impl OrderedWalk<'_> {
         &mut self,
         walked: Result<DirEntry, ignore::Error>,
     ) -> Result<Option<WorkspaceEntry>, WorkspaceError> {
-        let entry = walked.map_err(|_| walk_failed())?;
+        let entry = walked.map_err(|_| create_walk_error())?;
         let selected =
             ScanCandidate::select(self.root, entry, self.selections, self.request.file_kind)?;
         let Some(candidate) = selected else {
             self.summary.skipped_entries += 1;
             return Ok(None);
         };
-        if !self.canonical_paths.insert(candidate.identity(self.root)?) {
+        if !self
+            .canonical_paths
+            .insert(candidate.resolve_identity(self.root)?)
+        {
             self.summary.skipped_entries += 1;
             return Ok(None);
         }
@@ -198,13 +202,13 @@ impl OrderedWalk<'_> {
     }
 }
 
-fn allowed_entry(entry: &DirEntry, excluded: &HashSet<String>) -> bool {
+fn is_allowed_entry(entry: &DirEntry, excluded: &HashSet<String>) -> bool {
     let name = entry.file_name().to_string_lossy();
     name != ".git" && !excluded.contains(name.as_ref())
 }
 
-fn relevant_entry(root: &Path, entry: &DirEntry, selections: &[Selection]) -> bool {
-    let Ok(relative) = relative_path(root, entry.path()) else {
+fn is_relevant_entry(root: &Path, entry: &DirEntry, selections: &[Selection]) -> bool {
+    let Ok(relative) = format_relative_path(root, entry.path()) else {
         return false;
     };
     let Some(file_type) = entry.file_type() else {
@@ -212,8 +216,8 @@ fn relevant_entry(root: &Path, entry: &DirEntry, selections: &[Selection]) -> bo
     };
 
     if file_type.is_dir() {
-        relevant_directory(&relative, selections)
+        is_relevant_directory(&relative, selections)
     } else {
-        selected(&relative, selections)
+        is_selected(&relative, selections)
     }
 }

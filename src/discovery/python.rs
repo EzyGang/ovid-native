@@ -52,7 +52,7 @@ impl NativeDiscoveryCancellation {
 }
 
 #[pyfunction]
-fn discovery_find_ancestor_entry(
+fn find_discovery_ancestor_entry(
     py: Python<'_>,
     start: String,
     name: String,
@@ -63,7 +63,7 @@ fn discovery_find_ancestor_entry(
 }
 
 #[pyfunction]
-fn discovery_read_text_files(
+fn read_discovery_text_files(
     py: Python<'_>,
     paths: Vec<String>,
     cancellation: PyRef<'_, NativeDiscoveryCancellation>,
@@ -74,7 +74,7 @@ fn discovery_read_text_files(
 }
 
 #[pyfunction]
-fn discovery_find_named_files(
+fn find_discovery_named_files(
     py: Python<'_>,
     root: String,
     filename: String,
@@ -100,7 +100,7 @@ fn discovery_find_named_files(
     );
 
     py.detach(move || discover_named_files(&PathBuf::from(root), &request, &control))
-        .map(result_to_native)
+        .map(convert_result_to_native)
         .map_err(to_python_error)
 }
 
@@ -117,12 +117,12 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
         ],
     )?;
     register_exports!(module, classes [NativeDiscoveryCancellation], functions [
-        discovery_find_ancestor_entry, discovery_read_text_files, discovery_find_named_files,
+        find_discovery_ancestor_entry, read_discovery_text_files, find_discovery_named_files,
     ]);
     Ok(())
 }
 
-fn result_to_native(result: NamedFileResult) -> (Vec<String>, String) {
+fn convert_result_to_native(result: NamedFileResult) -> (Vec<String>, String) {
     let completion = match result.completion {
         WorkCompletion::Complete => "complete",
         WorkCompletion::FileLimitReached => "file_limit_reached",

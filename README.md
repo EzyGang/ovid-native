@@ -129,7 +129,7 @@ The file layer supports plain lines, hashline edits, and exact patches. It prese
 
 Give `NativeWorkspaceSession` a `state_dir` to journal hashline and patch edits. Each edit writes its pre-images before the first file changes. Call `recover()` when the workspace opens. It returns the files of an interrupted edit to their pre-images and reports files that changed after the crash as conflicts.
 
-`WorkspaceSessionBuilder.native()` also accepts `state_dir` and `enabled_operations`. The builder gives both values to the session it builds. Without them, the session has no journal and enables the default native operations.
+`WorkspaceSessionBuilder.create_native()` also accepts `state_dir` and `enabled_operations`. The builder gives both values to the session it builds. Without them, the session has no journal and enables the default native operations.
 
 [Read the file guide](https://github.com/EzyGang/ovid-core/blob/main/docs/content/native/files.md)
 
@@ -224,7 +224,7 @@ from ovid_core.routing.models import ModelRef
 from ovid_core.services import AgentServices
 from ovid_native.ast import AstCapability
 from ovid_native.search import SearchCapability
-from ovid_native.workspace.service import NativeWorkspaceSession, workspace_binding
+from ovid_native.workspace.service import NativeWorkspaceSession, create_workspace_binding
 
 
 workspace = NativeWorkspaceSession(root=Path('/workspace/project'))
@@ -233,7 +233,7 @@ definition = AgentDefinition[None, str](
     model=ModelRef(name='primary'),
     deps_type=type(None),
     output_type=str,
-    services=AgentServices((workspace_binding(workspace),)),
+    services=AgentServices((create_workspace_binding(workspace),)),
     capabilities=(
         SearchCapability(),
         AstCapability(),
@@ -280,11 +280,11 @@ factory = AgentFactory(
 
 Subclass `WorkspaceCapability` from `ovid_native.workspace.capability` to add your own workspace tools. `WorkspaceCapability` is a `ServiceCapability` from `ovid_core.plugins` for the workspace service key: `bind` resolves the session that the `workspace` field names and gives it to `_contribute`. Base your tools on the classes in `ovid_native.workspace.toolsets`. Use `run_native` and `run_native_translated` from `ovid_native.execution` to run blocking work off the event loop. `session.root` gives the canonical workspace root, or `None` for a rootless session.
 
-A domain that must share the workspace session, such as git or a language server, is a workspace extension. Implement `WorkspaceExtension` from `ovid_native.workspace.extensions` with a namespaced `id`, such as `acme.git`, and an async `close()`. Register its factory with `WorkspaceSessionBuilder.with_extension(factory)`. `session.features` then contains the extension ID, and `session.extension('acme.git', GitService)` returns the instance. Override `_required_features` in your capability to require the ID. An independent domain uses its own service key and subclasses `ServiceCapability` from `ovid_core.plugins` directly.
+A domain that must share the workspace session, such as git or a language server, is a workspace extension. Implement `WorkspaceExtension` from `ovid_native.workspace.extensions` with a namespaced `id`, such as `acme.git`, and an async `close()`. Register its factory with `WorkspaceSessionBuilder.with_extension(factory)`. `session.features` then contains the extension ID, and `session.get_extension('acme.git', GitService)` returns the instance. Override `_get_required_features` in your capability to require the ID. An independent domain uses its own service key and subclasses `ServiceCapability` from `ovid_core.plugins` directly.
 
 A Rust extension shares the same workspace through a versioned C ABI capsule. Build a PyO3 extension on the published `ovid-native-ext` crate:
 
-- `NativeWorkspaceSession.extension_workspace_v1()` returns the native workspace value and a change publisher. It refuses a rootless session and a session with provider overrides.
+- `NativeWorkspaceSession.get_extension_workspace_v1()` returns the native workspace value and a change publisher. It refuses a rootless session and a session with provider overrides.
 - `BorrowedWorkspace::from_py` reads the capsule of the native workspace value. It checks the capsule name, the ABI version, and the table size.
 - The Rust code holds the shared write lock, records each change with `mark_file_changed`, and can check the lines that a reader observed.
 - The Python wrapper publishes each change with the publisher, so FFF in `watch` mode sees it.

@@ -7,6 +7,8 @@ use tempfile::TempDir;
 
 use super::{CommandCancellation, CommandError, CommandRequest, execute};
 
+mod scope;
+
 #[test]
 fn command_runs_in_workspace_with_environment_and_merged_output() {
     let temporary = TempDir::new().expect("temporary directory should exist");
@@ -16,7 +18,8 @@ fn command_runs_in_workspace_with_environment_and_merged_output() {
         None,
     )
     .expect("workspace should exist");
-    let mut request = request("printf '%s|%s' \"$CUSTOM\" \"$PWD\"; printf '|error' >&2; exit 7");
+    let mut request =
+        build_request("printf '%s|%s' \"$CUSTOM\" \"$PWD\"; printf '|error' >&2; exit 7");
     request.cwd = Some("nested".to_owned());
     request.env = vec![("CUSTOM".to_owned(), "value".to_owned())];
 
@@ -43,10 +46,10 @@ fn command_uses_embedded_bash_parsing_without_external_programs() {
         None,
     )
     .expect("workspace should exist");
-    let mut request = request(
+    let mut request = build_request(
         "values=(one two); total=$((2 + 3)); \
-         for value in \"${values[@]}\"; do printf '%s-' \"$value\"; done; \
-         false || printf 'recovered-%s\\n' \"$total\"",
+     for value in \"${values[@]}\"; do printf '%s-' \"$value\"; done; \
+     false || printf 'recovered-%s\\n' \"$total\"",
     );
     request.env = vec![("PATH".to_owned(), String::new())];
 
@@ -67,7 +70,7 @@ fn command_handles_control_flow_and_redirection_inside_workspace() {
 
     let result = execute(
         &workspace,
-        request("for value in alpha beta; do printf '%s\\n' \"$value\"; done > values.txt"),
+        build_request("for value in alpha beta; do printf '%s\\n' \"$value\"; done > values.txt"),
     )
     .expect("redirection should run");
 
@@ -87,7 +90,7 @@ fn command_accepts_contained_absolute_cwd_and_bounds_output() {
         None,
     )
     .expect("workspace should exist");
-    let mut request = request("printf 1234567890123");
+    let mut request = build_request("printf 1234567890123");
     request.cwd = Some(temporary.path().display().to_string());
     request.max_output_bytes = 10;
     let mut headed = request.clone();
@@ -111,7 +114,7 @@ fn command_child_sleeps() {
     thread::sleep(Duration::from_secs(30));
 }
 
-fn sleeping_command() -> String {
+fn build_sleeping_command() -> String {
     let executable = std::env::current_exe().expect("test executable should have a path");
     let escaped = executable.display().to_string().replace('\'', "'\\''");
     format!("'{escaped}' --exact command::tests::command_child_sleeps --ignored")
@@ -125,7 +128,7 @@ fn command_timeout_kills_the_process_group() {
         None,
     )
     .expect("workspace should exist");
-    let mut request = request(&sleeping_command());
+    let mut request = build_request(&build_sleeping_command());
     request.timeout = Duration::from_secs(1);
     let started = Instant::now();
 
@@ -144,7 +147,7 @@ fn command_cancellation_stops_the_process_scope_within_50_ms() {
         None,
     )
     .expect("workspace should exist");
-    let request = request(&sleeping_command());
+    let request = build_request(&build_sleeping_command());
     let cancellation = request.cancellation.clone();
     let worker = thread::spawn(move || execute(&workspace, request));
     thread::sleep(Duration::from_millis(500));
@@ -167,10 +170,10 @@ fn every_command_run_marks_the_workspace_changed() {
     )
     .expect("workspace should exist");
     let initial = workspace.revision();
-    let cancelled = request(&sleeping_command());
+    let cancelled = build_request(&build_sleeping_command());
     cancelled.cancellation.cancel();
 
-    let failed = execute(&workspace, request("echo hi > new.txt; exit 3"))
+    let failed = execute(&workspace, build_request("echo hi > new.txt; exit 3"))
         .expect("failing command should run");
     let result = execute(&workspace, cancelled);
 
@@ -191,28 +194,28 @@ fn command_rejects_invalid_configuration_and_paths() {
     .expect("workspace should exist");
     let outside = TempDir::new().expect("outside directory should exist");
 
-    let mut invalid_timeout = request("true");
+    let mut invalid_timeout = build_request("true");
     invalid_timeout.timeout = Duration::ZERO;
     assert!(matches!(
         execute(&workspace, invalid_timeout),
         Err(CommandError::Configuration(_))
     ));
 
-    let mut invalid_environment = request("true");
+    let mut invalid_environment = build_request("true");
     invalid_environment.env = vec![("BAD=NAME".to_owned(), "value".to_owned())];
     assert!(matches!(
         execute(&workspace, invalid_environment),
         Err(CommandError::Configuration(_))
     ));
 
-    let mut oversized_head = request("true");
+    let mut oversized_head = build_request("true");
     oversized_head.max_head_bytes = oversized_head.max_output_bytes + 1;
     assert!(matches!(
         execute(&workspace, oversized_head),
         Err(CommandError::Configuration(_))
     ));
 
-    let mut escaped = request("true");
+    let mut escaped = build_request("true");
     escaped.cwd = Some(outside.path().display().to_string());
     assert!(matches!(
         execute(&workspace, escaped),
@@ -222,12 +225,12 @@ fn command_rejects_invalid_configuration_and_paths() {
 
     workspace.close();
     assert!(matches!(
-        execute(&workspace, request("true")),
+        execute(&workspace, build_request("true")),
         Err(CommandError::Closed)
     ));
 }
 
-fn request(command: &str) -> CommandRequest {
+fn build_request(command: &str) -> CommandRequest {
     CommandRequest {
         command: command.to_owned(),
         cwd: None,

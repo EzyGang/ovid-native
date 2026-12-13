@@ -87,7 +87,7 @@ pub(crate) fn validate_input(command: &str, env: &[(String, String)]) -> Result<
     Ok(())
 }
 
-pub(crate) const fn exit_code(result: &ExecutionResult) -> i32 {
+pub(crate) const fn convert_exit_code(result: &ExecutionResult) -> i32 {
     match result.exit_code {
         ExecutionExitCode::Success => 0,
         ExecutionExitCode::GeneralError => 1,

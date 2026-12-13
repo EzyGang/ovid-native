@@ -24,7 +24,7 @@ fn job_end_marks_the_workspace_changed() {
     let registry = CommandJobRegistry::new(workspace.clone(), CommandJobLimits::default());
     let job = CommandJobRequest {
         command: "echo hi > new.txt".to_owned(),
-        ..request()
+        ..build_request()
     };
     let started = registry.start(job).expect("job should start");
 
@@ -45,34 +45,40 @@ fn job_end_marks_the_workspace_changed() {
 
 #[test]
 fn ring_returns_only_bytes_after_the_offset() {
-    let mut ring = ring(4, 16, 1_024);
+    let mut ring = create_ring(4, 16, 1_024);
     ring.push(b"abcdef");
     let first = ring.read(0, true);
     ring.push(b"gh");
 
     let second = ring.read(first.next_offset, true);
 
-    assert_eq!(first, read("abcd", "ef", 0, 6, 0));
-    assert_eq!(second, read("", "gh", 0, 8, 0));
-    assert_eq!(ring.read(99, true), read("", "", 0, 8, 0));
+    assert_eq!(first, build_ring_read("abcd", "ef", 0, 6, 0));
+    assert_eq!(second, build_ring_read("", "gh", 0, 8, 0));
+    assert_eq!(ring.read(99, true), build_ring_read("", "", 0, 8, 0));
 }
 
 #[test]
 fn ring_keeps_the_head_and_drops_the_oldest_tail_bytes_on_overflow() {
-    let mut ring = ring(4, 10, 1_024);
+    let mut ring = create_ring(4, 10, 1_024);
     ring.push(b"0123456789");
     ring.push(b"abcdef");
 
-    assert_eq!(ring.read(0, true), read("0123", "abcdef", 6, 16, 6));
-    assert_eq!(ring.read(2, true), read("23", "abcdef", 6, 16, 6));
-    assert_eq!(ring.read(12, true), read("", "cdef", 0, 16, 6));
+    assert_eq!(
+        ring.read(0, true),
+        build_ring_read("0123", "abcdef", 6, 16, 6)
+    );
+    assert_eq!(
+        ring.read(2, true),
+        build_ring_read("23", "abcdef", 6, 16, 6)
+    );
+    assert_eq!(ring.read(12, true), build_ring_read("", "cdef", 0, 16, 6));
 }
 
 #[test]
 fn ring_never_splits_characters_at_its_cuts() {
     for character in ['é', '€', '😀'] {
         let printed = format!("a{character}xxxx{character}b");
-        let mut ring = ring(2, 4, 1_024);
+        let mut ring = create_ring(2, 4, 1_024);
         ring.push(printed.as_bytes());
 
         let cut = ring.read(0, true);
@@ -93,17 +99,17 @@ fn ring_never_splits_characters_at_its_cuts() {
 
 #[test]
 fn ring_holds_back_a_trailing_partial_character_until_output_completes() {
-    let mut ring = ring(0, 16, 1_024);
+    let mut ring = create_ring(0, 16, 1_024);
     let euro = "€".as_bytes();
     ring.push(&[b'a', euro[0], euro[1]]);
 
     let partial = ring.read(0, false);
     ring.push(&euro[2..]);
 
-    assert_eq!(partial, read("", "a", 0, 1, 0));
+    assert_eq!(partial, build_ring_read("", "a", 0, 1, 0));
     assert_eq!(
         ring.read(partial.next_offset, false),
-        read("", "€", 0, 4, 0)
+        build_ring_read("", "€", 0, 4, 0)
     );
 }
 
@@ -117,9 +123,15 @@ fn shared_budget_trims_tails_but_never_heads() {
     second.push(b"abcdefghij");
     third.push(b"wxyz12");
 
-    assert_eq!(first.read(0, true), read("0123", "456789", 0, 10, 0));
-    assert_eq!(second.read(0, true), read("abcd", "ij", 4, 10, 4));
-    assert_eq!(third.read(0, true), read("wxyz", "", 2, 6, 2));
+    assert_eq!(
+        first.read(0, true),
+        build_ring_read("0123", "456789", 0, 10, 0)
+    );
+    assert_eq!(
+        second.read(0, true),
+        build_ring_read("abcd", "ij", 4, 10, 4)
+    );
+    assert_eq!(third.read(0, true), build_ring_read("wxyz", "", 2, 6, 2));
 
     drop(first);
     second.push(b"k");
@@ -136,27 +148,27 @@ fn strip_ansi_removes_escape_sequences_only() {
 #[test]
 fn job_request_validation_rejects_invalid_values() {
     let limits = CommandJobLimits::default();
-    let valid = request();
+    let valid = build_request();
     let cases = [
         CommandJobRequest {
             command: "a\0".to_owned(),
-            ..request()
+            ..build_request()
         },
         CommandJobRequest {
             timeout: Some(Duration::ZERO),
-            ..request()
+            ..build_request()
         },
         CommandJobRequest {
             max_buffer_bytes: JOB_HEAD_BYTES - 1,
-            ..request()
+            ..build_request()
         },
         CommandJobRequest {
             max_buffer_bytes: limits.buffer_limit + 1,
-            ..request()
+            ..build_request()
         },
         CommandJobRequest {
             terminal: Some(TerminalSize { cols: 0, rows: 5 }),
-            ..request()
+            ..build_request()
         },
     ];
 
@@ -189,11 +201,11 @@ fn job_signal_parses_known_names() {
     ));
 }
 
-fn ring(head_limit: usize, capacity: usize, budget: usize) -> OutputRing {
+fn create_ring(head_limit: usize, capacity: usize, budget: usize) -> OutputRing {
     OutputRing::new(head_limit, capacity, Arc::new(BufferBudget::new(budget)))
 }
 
-fn read(
+fn build_ring_read(
     head: &str,
     tail: &str,
     omitted_bytes: u64,
@@ -209,7 +221,7 @@ fn read(
     }
 }
 
-fn request() -> CommandJobRequest {
+fn build_request() -> CommandJobRequest {
     CommandJobRequest {
         command: "true".to_owned(),
         cwd: None,

@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::{NormalizedText, WorkspaceError, sha256};
+use crate::{NormalizedText, WorkspaceError, compute_sha256};
 
 /// An inclusive range of one-based line numbers.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -29,7 +29,7 @@ pub struct ObservationReceipt {
     pub path: String,
     /// The first four characters of `content_sha256` in uppercase.
     pub tag: String,
-    /// The [`sha256`] digest of the normalized file text.
+    /// The [`compute_sha256`](crate::compute_sha256) digest of the normalized file text.
     pub content_sha256: String,
     /// The file generation at the time of the observation.
     pub generation: u64,
@@ -71,12 +71,12 @@ impl Authorization {
                     "workspace line was not observed: {path}:{line}"
                 ))
             })?;
-            let current = text.line(*line).ok_or_else(|| {
+            let current = text.get_line(*line).ok_or_else(|| {
                 WorkspaceError::ObservedLineChanged(format!(
                     "observed workspace line no longer exists: {path}:{line}"
                 ))
             })?;
-            if *retained != sha256(current.as_bytes()) {
+            if *retained != compute_sha256(current.as_bytes()) {
                 return Err(WorkspaceError::ObservedLineChanged(format!(
                     "observed workspace line changed: {path}:{line}"
                 )));
@@ -100,7 +100,7 @@ impl Authorization {
     }
 }
 
-pub(crate) fn ranges_from_lines(lines: impl Iterator<Item = usize>) -> Vec<LineRange> {
+pub(crate) fn build_line_ranges(lines: impl Iterator<Item = usize>) -> Vec<LineRange> {
     let mut lines = lines.collect::<Vec<_>>();
     lines.sort_unstable();
     let mut ranges: Vec<LineRange> = Vec::new();

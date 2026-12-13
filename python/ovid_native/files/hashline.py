@@ -93,7 +93,7 @@ def parse_hashline(value: str) -> list[_native.NativeHashlineSection]:
             f'Line {error.line}: {excerpt}'
         ) from error
 
-    sections = [_section(cast(Tree[Any], child)) for child in document.children]
+    sections = [_parse_section(cast(Tree[Any], child)) for child in document.children]
     operation_count = sum(len(section[2]) for section in sections)
     if operation_count > _MAX_OPERATIONS:
         raise WorkspacePatchError(f'Hashline input exceeds the {_MAX_OPERATIONS}-operation limit')
@@ -103,47 +103,47 @@ def parse_hashline(value: str) -> list[_native.NativeHashlineSection]:
     return sections
 
 
-def _section(tree: Tree[Any]) -> _native.NativeHashlineSection:
+def _parse_section(tree: Tree[Any]) -> _native.NativeHashlineSection:
     header = cast(Tree[Any], tree.children[0])
-    path, tag = _header(cast(Token, header.children[0]))
-    operations = [_operation(cast(Tree[Any], child)) for child in tree.children[1:]]
+    path, tag = _parse_header(cast(Token, header.children[0]))
+    operations = [_parse_operation(cast(Tree[Any], child)) for child in tree.children[1:]]
     return path, tag, operations
 
 
-def _header(token: Token) -> tuple[str, str]:
+def _parse_header(token: Token) -> tuple[str, str]:
     inner = str(token)[1:-1]
     path_value, tag = inner.rsplit('#', 1)
     path = _unescape(path_value, kind='header path')
     return path, tag.upper()
 
 
-def _operation(tree: Tree[Any]) -> _native.NativeHashlineOperation:
+def _parse_operation(tree: Tree[Any]) -> _native.NativeHashlineOperation:
     kind = str(tree.data)
     if kind == 'remove':
-        return _native_operation('remove')
+        return _build_native_operation('remove')
     if kind == 'move':
-        destination = _destination(cast(Tree[Any], tree.children[0]))
-        return _native_operation('move', destination=destination)
+        destination = _parse_destination(cast(Tree[Any], tree.children[0]))
+        return _build_native_operation('move', destination=destination)
 
-    locator = _locator(cast(Tree[Any], tree.children[0]))
+    locator = _parse_locator(cast(Tree[Any], tree.children[0]))
     if kind == 'put_body':
         body = tuple(str(cast(Tree[Any], child).children[0])[1:] for child in tree.children[1:])
-        return _native_operation(locator.kind, locator=locator, body=body)
-    register = _register(cast(Token, tree.children[1])) if len(tree.children) > 1 else None
+        return _build_native_operation(locator.kind, locator=locator, body=body)
+    register = _parse_register(cast(Token, tree.children[1])) if len(tree.children) > 1 else None
     operation_kind = f'cut_{locator.kind.removeprefix("put_")}' if kind == 'cut' else locator.kind
-    return _native_operation(operation_kind, locator=locator, register=register)
+    return _build_native_operation(operation_kind, locator=locator, register=register)
 
 
-def _locator(tree: Tree[Any]) -> _Locator:
+def _parse_locator(tree: Tree[Any]) -> _Locator:
     kind = str(tree.data)
     if kind == 'beginning':
         return _Locator(kind='put_begin')
     if kind == 'ending':
         return _Locator(kind='put_end')
 
-    start, start_hash = _line_hash(cast(Token, tree.children[0]))
+    start, start_hash = _parse_line_hash(cast(Token, tree.children[0]))
     if kind == 'inclusive_range':
-        end, end_hash = _line_hash(cast(Token, tree.children[1]))
+        end, end_hash = _parse_line_hash(cast(Token, tree.children[1]))
         return _Locator('put_range', start, start_hash, end, end_hash)
     kinds = {
         'syntax_block': 'put_block',
@@ -154,7 +154,7 @@ def _locator(tree: Tree[Any]) -> _Locator:
     return _Locator(kinds[kind], start, start_hash)
 
 
-def _native_operation(
+def _build_native_operation(
     kind: str,
     *,
     locator: _Locator | None = None,
@@ -175,16 +175,16 @@ def _native_operation(
     )
 
 
-def _line_hash(token: Token) -> tuple[int, str]:
+def _parse_line_hash(token: Token) -> tuple[int, str]:
     line, short_hash = str(token).split(':', 1)
     return int(line), short_hash.upper()
 
 
-def _register(value: Token) -> str:
+def _parse_register(value: Token) -> str:
     return str(value)[1:]
 
 
-def _destination(tree: Tree[Any]) -> str:
+def _parse_destination(tree: Tree[Any]) -> str:
     value = str(cast(Token, tree.children[0]))
     if value.startswith('"'):
         try:

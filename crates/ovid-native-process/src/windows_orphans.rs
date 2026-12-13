@@ -9,12 +9,12 @@ use windows_sys::Win32::System::Threading::{
 
 use crate::{ProcessIdentity, ProcessScope, ScopeMembers, windows};
 
-pub(crate) fn identity(pid: u32) -> Option<ProcessIdentity> {
+pub(crate) fn find_identity(pid: u32) -> Option<ProcessIdentity> {
     let process = open(pid, PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE)?;
-    live_identity(pid, &process)
+    read_live_identity(pid, &process)
 }
 
-pub(crate) const fn boot_id() -> Option<String> {
+pub(crate) const fn read_boot_id() -> Option<String> {
     None
 }
 
@@ -24,11 +24,11 @@ pub(crate) fn sample(scopes: &[&ProcessScope]) -> Vec<ScopeMembers> {
         .map(|scope| ScopeMembers {
             group: None,
             members: scope
-                .read_members(windows::job_pids)
+                .read_members(windows::list_job_pids)
                 .and_then(Result::ok)
                 .unwrap_or_default()
                 .into_iter()
-                .filter_map(identity)
+                .filter_map(find_identity)
                 .collect(),
         })
         .collect()
@@ -53,7 +53,7 @@ fn terminate(member: ProcessIdentity) -> bool {
     };
     // The open handle keeps the process ID, so the check and the termination reach one process.
     // SAFETY: The handle is open and has PROCESS_TERMINATE access.
-    live_identity(member.pid, &process) == Some(member)
+    read_live_identity(member.pid, &process) == Some(member)
         && unsafe { TerminateProcess(process.as_raw_handle(), 1) } != 0
 }
 
@@ -64,7 +64,7 @@ fn open(pid: u32, access: PROCESS_ACCESS_RIGHTS) -> Option<OwnedHandle> {
     (!raw.is_null()).then(|| unsafe { OwnedHandle::from_raw_handle(raw) })
 }
 
-fn live_identity(pid: u32, process: &OwnedHandle) -> Option<ProcessIdentity> {
+fn read_live_identity(pid: u32, process: &OwnedHandle) -> Option<ProcessIdentity> {
     // An exited process stays open while a handle to it remains.
     // SAFETY: The handle is open and has SYNCHRONIZE access.
     if unsafe { WaitForSingleObject(process.as_raw_handle(), 0) } != WAIT_TIMEOUT {

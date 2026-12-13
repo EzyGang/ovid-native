@@ -4,8 +4,6 @@ mod output;
 mod python;
 mod records;
 #[cfg(test)]
-mod scope_tests;
-#[cfg(test)]
 mod tests;
 mod types;
 
@@ -32,7 +30,7 @@ use crate::command::records::ScopeKind;
 
 pub(crate) use python::register;
 pub(crate) use types::{
-    CommandCancellation, CommandError, CommandRequest, CommandResult, exit_code,
+    CommandCancellation, CommandError, CommandRequest, CommandResult, convert_exit_code,
 };
 
 pub(crate) fn execute(
@@ -68,7 +66,7 @@ pub(crate) fn execute(
         head: output.head,
         tail: output.tail,
         omitted_bytes: output.omitted_bytes,
-        exit_code: outcome.result.as_ref().map(exit_code),
+        exit_code: outcome.result.as_ref().map(convert_exit_code),
         timed_out: outcome.timed_out,
         wall_time_ms: started.elapsed().as_millis().try_into().unwrap_or(u64::MAX),
         workspace_revision,
@@ -157,7 +155,7 @@ async fn run(
 ) -> Result<CommandOutcome, CommandError> {
     let mut shell = create_shell(cwd, &request.env, Arc::clone(&scope)).await?;
     let stdin = openfiles::null().map_err(|error| CommandError::Output(error.to_string()))?;
-    let params = execution_parameters(&shell, stdin, stdout, stderr);
+    let params = build_execution_parameters(&shell, stdin, stdout, stderr);
     let source = SourceInfo::from("ovid-native:command");
 
     let outcome = {
@@ -223,7 +221,7 @@ async fn create_shell(
     Ok(shell)
 }
 
-fn execution_parameters(
+fn build_execution_parameters(
     shell: &CommandShell,
     stdin: OpenFile,
     stdout: PipeWriter,

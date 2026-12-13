@@ -3,7 +3,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use ovid_native_core::{LineRange, NormalizedText, Workspace, resolve_new_file, sha256};
+use ovid_native_core::{LineRange, NormalizedText, Workspace, compute_sha256, resolve_new_file};
 
 use crate::files::MutationContext;
 use crate::workspace::WorkspaceError;
@@ -35,7 +35,7 @@ pub(super) enum PreparedOperation {
 }
 
 impl PreparedOperation {
-    pub(super) fn summary(&self) -> String {
+    pub(super) fn summarize(&self) -> String {
         match self {
             Self::Create { path, .. } | Self::Update { path, .. } | Self::Delete { path, .. } => {
                 path.clone()
@@ -43,7 +43,7 @@ impl PreparedOperation {
         }
     }
 
-    pub(super) fn journal_entry(&self) -> (JournalEntry, Option<&Path>) {
+    pub(super) fn build_journal_entry(&self) -> (JournalEntry, Option<&Path>) {
         match self {
             Self::Create { path, text } => (
                 JournalEntry::new(
@@ -51,7 +51,7 @@ impl PreparedOperation {
                     path,
                     None,
                     None,
-                    Some(sha256(text.source.as_bytes())),
+                    Some(compute_sha256(text.source.as_bytes())),
                 ),
                 None,
             ),
@@ -72,7 +72,7 @@ impl PreparedOperation {
                     path,
                     destination.as_ref().map(|(name, _)| name.clone()),
                     Some(before.clone()),
-                    Some(sha256(text.source.as_bytes())),
+                    Some(compute_sha256(text.source.as_bytes())),
                 ),
                 Some(target),
             ),
@@ -147,8 +147,10 @@ impl PatchOperation {
             WorkspaceError::Patch(format!("update patch has no diff: {}", self.path))
         })?;
         let (target, current) = load_current(workspace, &self.path, &context.policy)?;
-        let before = sha256(current.source.as_bytes());
-        let authorization = workspace.observations()?.current(&self.path, &before)?;
+        let before = compute_sha256(current.source.as_bytes());
+        let authorization = workspace
+            .lock_observations()?
+            .authorize_current(&self.path, &before)?;
         if self.destination.is_some() {
             authorization.require_complete(&self.path)?;
         }

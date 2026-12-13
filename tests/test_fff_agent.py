@@ -15,7 +15,7 @@ from pytest_mock import MockerFixture
 
 from ovid_native.fff import FffCapability
 from ovid_native.files.edit_modes import EditMode
-from ovid_native.workspace.service import NativeWorkspaceSession, workspace_binding
+from ovid_native.workspace.service import NativeWorkspaceSession, create_workspace_binding
 
 
 def test_hashline_fff_grep_model_input_omits_the_metadata_result(tmp_path: Path, mocker: MockerFixture) -> None:
@@ -24,7 +24,7 @@ def test_hashline_fff_grep_model_input_omits_the_metadata_result(tmp_path: Path,
     workspace = NativeWorkspaceSession(root=tmp_path, edit_mode=EditMode.HASHLINE)
     grep_returns: list[ToolReturnPart] = []
 
-    def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+    def build_model_response(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         del info
         parts = [part for message in messages for part in message.parts]
         if not any(isinstance(part, LoadCapabilityReturnPart) for part in parts):
@@ -45,7 +45,7 @@ def test_hashline_fff_grep_model_input_omits_the_metadata_result(tmp_path: Path,
             image_output=False,
             thinking=False,
         ),
-        runtime=FunctionModel(model),
+        runtime=FunctionModel(build_model_response),
     )
     model_factory = mocker.Mock()
     model_factory.build = mocker.AsyncMock(return_value=handle)
@@ -58,7 +58,7 @@ def test_hashline_fff_grep_model_input_omits_the_metadata_result(tmp_path: Path,
         deps_type=type(None),
         output_type=str,
         capabilities=(FffCapability[None](include_multi_grep=False),),
-        services=AgentServices((workspace_binding(workspace),)),
+        services=AgentServices((create_workspace_binding(workspace),)),
     )
 
     async def run() -> str:

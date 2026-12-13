@@ -1,6 +1,6 @@
 use pyo3::prelude::*;
 
-use crate::python_boundary::{python_errors, register_exports, request_operation};
+use crate::python_boundary::{python_errors, register_exports, run_request_operation};
 use crate::search::SearchError;
 use crate::search::glob::glob;
 use crate::search::grep::grep;
@@ -101,7 +101,7 @@ fn search_glob(
     workspace: PyRef<'_, NativeWorkspace>,
     request: PyRef<'_, NativeGlobRequest>,
 ) -> PyResult<NativeGlobResult> {
-    request_operation(py, &workspace.inner, &request.inner, glob, to_python_error)
+    run_request_operation(py, &workspace.inner, &request.inner, glob, to_python_error)
 }
 
 #[pyfunction]
@@ -110,7 +110,7 @@ fn search_grep(
     workspace: PyRef<'_, NativeWorkspace>,
     request: PyRef<'_, NativeGrepRequest>,
 ) -> PyResult<NativeGrepResult> {
-    request_operation(py, &workspace.inner, &request.inner, grep, to_python_error)
+    run_request_operation(py, &workspace.inner, &request.inner, grep, to_python_error)
 }
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {

@@ -1,12 +1,12 @@
 use std::collections::HashSet;
 use std::ops::Range;
 
-use ovid_native_core::{LineRange, NormalizedText, Workspace, normalize_relative, sha256};
+use ovid_native_core::{LineRange, NormalizedText, Workspace, compute_sha256, normalize_relative};
 
 use crate::files::{EditPolicy, MutationContext};
-use crate::workspace::text_similarity::similarity;
-use crate::workspace::workflows::{edit_result, load_current, record_edit};
-use crate::workspace::{EditResult, WorkspaceError, atomic_replace_path};
+use crate::workspace::text_similarity::compute_similarity;
+use crate::workspace::workflows::{build_edit_result, load_current, record_edit};
+use crate::workspace::{EditResult, WorkspaceError, replace_path_atomically};
 
 pub(crate) fn replace_text(
     workspace: &Workspace,
@@ -22,12 +22,14 @@ pub(crate) fn replace_text(
         ));
     }
     let path = normalize_relative(path)?;
-    let _coordinator = workspace.write_guard()?;
+    let _coordinator = workspace.acquire_write_guard()?;
     context.validate_mode("replace")?;
 
     let (target, current) = load_current(workspace, &path, &context.policy)?;
-    let before = sha256(current.source.as_bytes());
-    let authorization = workspace.observations()?.current(&path, &before)?;
+    let before = compute_sha256(current.source.as_bytes());
+    let authorization = workspace
+        .lock_observations()?
+        .authorize_current(&path, &before)?;
     let old = NormalizedText::from_replacement(old_string).source;
     let new = NormalizedText::from_replacement(new_string).source;
     let exact = current
@@ -36,7 +38,7 @@ pub(crate) fn replace_text(
         .map(|(start, _)| start..start + old.len())
         .collect::<Vec<_>>();
     let (matches, strategy, confidence) = if exact.is_empty() {
-        fuzzy_matches(&current, &old, &context.edit_policy)?
+        find_fuzzy_matches(&current, &old, &context.edit_policy)?
     } else {
         (exact, "exact".to_owned(), 1.0)
     };
@@ -59,22 +61,22 @@ pub(crate) fn replace_text(
     };
     let required = selected
         .iter()
-        .flat_map(|range| source_lines(&current.source, range.clone()))
+        .flat_map(|range| collect_line_numbers(&current.source, range.clone()))
         .collect::<HashSet<_>>();
     authorization.require_lines(&path, &current, &required)?;
     let source = apply_replacements(&current.source, selected, &new);
     let replacement = NormalizedText::from_replacement(&source);
     context.ensure_active()?;
 
-    atomic_replace_path(
+    replace_path_atomically(
         &target,
         &path,
         &before,
         &current.serialize_with_current(&replacement.source),
     )?;
-    let after = sha256(replacement.source.as_bytes());
+    let after = compute_sha256(replacement.source.as_bytes());
     let changed_lines =
-        changed_line_range(&current.source, selected, &new, replacement.total_lines());
+        find_changed_line_range(&current.source, selected, &new, replacement.count_lines());
     let (change, post) = record_edit(
         workspace,
         &path,
@@ -84,7 +86,7 @@ pub(crate) fn replace_text(
     )?
     .into_change(path, "update", None, Some(before), after);
 
-    Ok(edit_result(
+    Ok(build_edit_result(
         context,
         vec![change],
         post.into_iter().collect(),
@@ -93,7 +95,7 @@ pub(crate) fn replace_text(
     ))
 }
 
-fn source_lines(source: &str, range: Range<usize>) -> HashSet<usize> {
+fn collect_line_numbers(source: &str, range: Range<usize>) -> HashSet<usize> {
     let start = source[..range.start]
         .bytes()
         .filter(|byte| *byte == b'\n')
@@ -123,7 +125,7 @@ fn apply_replacements(source: &str, matches: &[Range<usize>], replacement: &str)
     result
 }
 
-fn changed_line_range(
+fn find_changed_line_range(
     source: &str,
     matches: &[Range<usize>],
     replacement: &str,
@@ -152,7 +154,7 @@ fn changed_line_range(
     })
 }
 
-fn fuzzy_matches(
+fn find_fuzzy_matches(
     current: &NormalizedText,
     old: &str,
     policy: &EditPolicy,
@@ -161,8 +163,8 @@ fn fuzzy_matches(
         return Ok((Vec::new(), "exact".to_owned(), 0.0));
     }
     let line_count = old.bytes().filter(|byte| *byte == b'\n').count() + 1;
-    let current_lines = (1..=current.total_lines())
-        .filter_map(|number| current.line(number))
+    let current_lines = (1..=current.count_lines())
+        .filter_map(|number| current.get_line(number))
         .collect::<Vec<_>>();
     if line_count > current_lines.len() {
         return Ok((Vec::new(), "fuzzy".to_owned(), 0.0));
@@ -170,7 +172,7 @@ fn fuzzy_matches(
     let mut candidates = Vec::new();
     for start in 0..=current_lines.len() - line_count {
         let candidate = current_lines[start..start + line_count].join("\n");
-        let confidence = similarity(old, &candidate);
+        let confidence = compute_similarity(old, &candidate);
         if confidence >= policy.fuzzy_replace_threshold
             && let Some(offset) = current.source.find(&candidate)
         {

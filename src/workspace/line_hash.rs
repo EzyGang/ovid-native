@@ -1,8 +1,8 @@
-pub(crate) fn short_line_hash(input: &[u8]) -> u8 {
-    (xxh32(input) & 0xff) as u8
+pub(crate) fn compute_short_line_hash(input: &[u8]) -> u8 {
+    (compute_xxh32(input) & 0xff) as u8
 }
 
-fn xxh32(input: &[u8]) -> u32 {
+fn compute_xxh32(input: &[u8]) -> u32 {
     const PRIME1: u32 = 2_654_435_761;
     const PRIME2: u32 = 2_246_822_519;
     const PRIME3: u32 = 3_266_489_917;
@@ -16,10 +16,10 @@ fn xxh32(input: &[u8]) -> u32 {
         let mut v3 = 0;
         let mut v4 = 0_u32.wrapping_sub(PRIME1);
         while index <= input.len() - 16 {
-            v1 = xxh_round(v1, read_u32(&input[index..]));
-            v2 = xxh_round(v2, read_u32(&input[index + 4..]));
-            v3 = xxh_round(v3, read_u32(&input[index + 8..]));
-            v4 = xxh_round(v4, read_u32(&input[index + 12..]));
+            v1 = apply_xxh_round(v1, read_u32(&input[index..]));
+            v2 = apply_xxh_round(v2, read_u32(&input[index + 4..]));
+            v3 = apply_xxh_round(v3, read_u32(&input[index + 8..]));
+            v4 = apply_xxh_round(v4, read_u32(&input[index + 12..]));
             index += 16;
         }
         v1.rotate_left(1)
@@ -51,7 +51,7 @@ fn xxh32(input: &[u8]) -> u32 {
     hash ^ (hash >> 16)
 }
 
-fn xxh_round(value: u32, input: u32) -> u32 {
+fn apply_xxh_round(value: u32, input: u32) -> u32 {
     value
         .wrapping_add(input.wrapping_mul(2_246_822_519))
         .rotate_left(13)

@@ -10,7 +10,7 @@ use crate::search::SearchError;
 use crate::search::grep::{SearchPage, grep};
 use crate::search::grep_file::search_entry;
 use crate::search::grep_matcher::{build_searcher, compile_pattern};
-use crate::search::tests::grep_request;
+use crate::search::tests::build_grep_request;
 use crate::search::types::{GrepRequest, NativeGrepResult};
 
 const NAMES: [&str; 7] = ["a", "a.rs", "a-b", "b.txt", "B", "z", "z.rs"];
@@ -30,10 +30,10 @@ fn streamed_grep_equals_sequential_grep_for_random_fixtures() {
         }
         let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
         for _ in 0..4 {
-            let request = random_request(&mut rng, &files);
+            let request = build_random_request(&mut rng, &files);
 
             let streamed = grep(&workspace, request.clone());
-            let sequential = sequential_grep(&workspace, &request);
+            let sequential = grep_sequentially(&workspace, &request);
             assert_eq!(
                 format!("{streamed:?}"),
                 format!("{sequential:?}"),
@@ -49,7 +49,7 @@ fn streamed_grep_equals_sequential_grep_for_random_fixtures() {
     }
 }
 
-fn sequential_grep(
+fn grep_sequentially(
     workspace: &Workspace,
     request: &GrepRequest,
 ) -> Result<NativeGrepResult, SearchError> {
@@ -85,42 +85,46 @@ fn sequential_grep(
     Ok(page.finish(request, &compiled, completion))
 }
 
-fn random_request(rng: &mut Rng, files: &[String]) -> GrepRequest {
-    let mut request = grep_request(["needle", "needle", "need(?=le)", "o.h"][rng.below(4)]);
-    request.paths = vec![[".", ".", "**/*.rs", "**/*.txt"][rng.below(4)].to_owned()];
-    if !files.is_empty() && rng.below(2) == 0 {
-        request.paths.push(files[rng.below(files.len())].clone());
+fn build_random_request(rng: &mut Rng, files: &[String]) -> GrepRequest {
+    let mut request =
+        build_grep_request(["needle", "needle", "need(?=le)", "o.h"][rng.next_below(4)]);
+    request.paths = vec![[".", ".", "**/*.rs", "**/*.txt"][rng.next_below(4)].to_owned()];
+    if !files.is_empty() && rng.next_below(2) == 0 {
+        request
+            .paths
+            .push(files[rng.next_below(files.len())].clone());
     }
-    request.file_offset = rng.below(3);
-    request.file_limit = 1 + rng.below(3);
-    request.matches_per_file = 1 + rng.below(3);
-    request.max_grep_matches = 1 + rng.below(8);
-    request.max_scan_files = [1 + rng.below(3), 1 + rng.below(files.len() + 3)][rng.below(2)];
-    request.max_file_bytes = [8, 4096][rng.below(2)];
-    request.large_file_mode = ["skip", "prefix"][rng.below(2)].to_owned();
-    request.context_before = rng.below(2);
+    request.file_offset = rng.next_below(3);
+    request.file_limit = 1 + rng.next_below(3);
+    request.matches_per_file = 1 + rng.next_below(3);
+    request.max_grep_matches = 1 + rng.next_below(8);
+    request.max_scan_files =
+        [1 + rng.next_below(3), 1 + rng.next_below(files.len() + 3)][rng.next_below(2)];
+    request.max_file_bytes = [8, 4096][rng.next_below(2)];
+    request.large_file_mode = ["skip", "prefix"][rng.next_below(2)].to_owned();
+    request.context_before = rng.next_below(2);
     request
 }
 
 fn populate(rng: &mut Rng, root: &Path, prefix: &str, depth: usize, files: &mut Vec<String>) {
     for name in NAMES {
-        if rng.below(3) != 0 {
+        if rng.next_below(3) != 0 {
             continue;
         }
         let relative = match prefix {
             "" => name.to_owned(),
             _ => format!("{prefix}/{name}"),
         };
-        if depth < 3 && rng.below(2) == 0 {
+        if depth < 3 && rng.next_below(2) == 0 {
             fs::create_dir(root.join(&relative)).expect("directory");
             populate(rng, root, &relative, depth + 1, files);
             continue;
         }
-        let mut content = (0..rng.below(4))
-            .map(|_| LINES[rng.below(LINES.len())])
+        let mut content = (0..rng.next_below(4))
+            .map(|_| LINES[rng.next_below(LINES.len())])
             .collect::<Vec<_>>()
             .join("\n");
-        if rng.below(10) == 0 {
+        if rng.next_below(10) == 0 {
             content.push('\0');
         }
         fs::write(root.join(&relative), content).expect("file");
@@ -140,7 +144,7 @@ fn link(_target: &Path, _path: &Path) -> bool {
 }
 
 impl Rng {
-    fn below(&mut self, bound: usize) -> usize {
+    fn next_below(&mut self, bound: usize) -> usize {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut value = self.0;
         value = (value ^ (value >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);

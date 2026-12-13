@@ -115,7 +115,7 @@ def test_native_workspace_command_times_out_and_cancels_without_late_side_effect
         try:
             timed_out = await session.command.execute(
                 WorkspaceCommandRequest(
-                    command=_delayed_write_command(timeout_marker.name, delay_seconds=1.25),
+                    command=_build_delayed_write_command(timeout_marker.name, delay_seconds=1.25),
                     timeout_seconds=1,
                     max_output_bytes=10,
                 )
@@ -124,7 +124,7 @@ def test_native_workspace_command_times_out_and_cancels_without_late_side_effect
             task = asyncio.create_task(
                 session.command.execute(
                     WorkspaceCommandRequest(
-                        command=_delayed_write_command(cancellation_marker.name, delay_seconds=0.25)
+                        command=_build_delayed_write_command(cancellation_marker.name, delay_seconds=0.25)
                     )
                 )
             )
@@ -144,7 +144,7 @@ def test_native_workspace_command_times_out_and_cancels_without_late_side_effect
     asyncio.run(run())
 
 
-def _delayed_write_command(path: str, *, delay_seconds: float) -> str:
+def _build_delayed_write_command(path: str, *, delay_seconds: float) -> str:
     script = f'import time; from pathlib import Path; time.sleep({delay_seconds}); Path({path!r}).write_text("done")'
     return f'{shlex.quote(sys.executable)} -c {shlex.quote(script)}'
 
@@ -155,7 +155,9 @@ def test_workspace_close_cancels_active_command_before_returning(tmp_path: Path)
         session = NativeWorkspaceSession(root=tmp_path, enabled_operations=frozenset((WorkspaceOperation.COMMAND,)))
         provider = session.command
         task = asyncio.create_task(
-            provider.execute(WorkspaceCommandRequest(command=_delayed_write_command(marker.name, delay_seconds=0.25)))
+            provider.execute(
+                WorkspaceCommandRequest(command=_build_delayed_write_command(marker.name, delay_seconds=0.25))
+            )
         )
         await asyncio.sleep(0.05)
 
@@ -212,14 +214,14 @@ def test_repeated_cancellation_waits_for_native_worker(cooperative: bool) -> Non
         release = Event()
         completed = Event()
 
-        def operation() -> None:
+        def block_until_released() -> None:
             loop.call_soon_threadsafe(started.set)
             release.wait(timeout=5)
             completed.set()
 
         cancellation = _native.NativeCommandCancellation() if cooperative else None
         task = asyncio.create_task(
-            run_native_translated(operation, cancellation=cancellation, translator=_ERROR_TRANSLATOR)
+            run_native_translated(block_until_released, cancellation=cancellation, translator=_ERROR_TRANSLATOR)
         )
         try:
             await asyncio.wait_for(started.wait(), timeout=5)

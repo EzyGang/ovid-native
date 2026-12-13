@@ -11,7 +11,7 @@ from ovid_native.files import HashlineEditRequest, WorkspaceFilesCapability
 from ovid_native.search import GrepToolRequest, SearchCapability
 from ovid_native.workspace.builder import WorkspaceSessionBuilder
 from ovid_native.workspace.operations import WorkspaceOperation
-from ovid_native.workspace.service import NativeWorkspaceSession, workspace_binding
+from ovid_native.workspace.service import NativeWorkspaceSession, create_workspace_binding
 from ovid_native.workspace.stores import NativeObservationStore
 
 
@@ -37,7 +37,7 @@ def test_custom_provider_frontends_share_observations_and_hashline(
             'replace',
             'patch',
             'apply_patch',
-            'hashline',
+            'apply_hashline',
         ):
             setattr(files, method, mocker.AsyncMock(side_effect=getattr(backing.files, method)))
         search = mocker.Mock()
@@ -51,7 +51,7 @@ def test_custom_provider_frontends_share_observations_and_hashline(
             .with_edit_mode('hashline')
             .build()
         )
-        services = AgentServices((workspace_binding(workspace),))
+        services = AgentServices((create_workspace_binding(workspace),))
         search_capability = SearchCapability[None]().bind(services)
         files_capability = WorkspaceFilesCapability[None]().bind(services)
         run_context = cast('RunContext[None]', None)

@@ -89,7 +89,7 @@ class NativeViewAstProvider:
             preview = await engine.preview_rewrite(request)
             if not preview.proposal_id:
                 return preview
-            files = await engine.proposal_files(preview.proposal_id)
+            files = await engine.list_proposal_files(preview.proposal_id)
             await engine.reject_rewrite(preview.proposal_id)
         await self._proposals.put(
             preview.proposal_id,
@@ -107,10 +107,10 @@ class NativeViewAstProvider:
                     f'AST rewrite proposal has a stale workspace revision: {request.proposal_id}'
                 )
 
-            patches = await self._patches(proposal)
+            patches = await self._build_patches(proposal)
             patch_body = '\n'.join(patches)
             envelope = f'*** Begin Patch\n{patch_body}\n*** End Patch'
-            await self._files.apply_patch(ApplyPatchEditRequest(input=envelope), mutation=self._mutation())
+            await self._files.apply_patch(ApplyPatchEditRequest(input=envelope), mutation=self._capture_mutation())
 
         return AstRewriteApplyResult(
             proposal_id=request.proposal_id,
@@ -118,7 +118,7 @@ class NativeViewAstProvider:
             total_replacements=proposal.preview.total_replacements,
         )
 
-    async def _patches(self, proposal: _ViewAstProposal) -> list[str]:
+    async def _build_patches(self, proposal: _ViewAstProposal) -> list[str]:
         patches = []
         for path, original_sha256, updated, _ in proposal.files:
             current = await self._files.read_file(WorkspaceFileReadRequest(path=path))
@@ -134,7 +134,7 @@ class NativeViewAstProvider:
 
         return patches
 
-    def _mutation(self) -> WorkspaceMutation:
+    def _capture_mutation(self) -> WorkspaceMutation:
         if self._edit_mode is None:
             raise AstWriteError('view-backed AST provider is not bound to an edit mode')
         mutation = self._edit_mode.capture()
@@ -194,8 +194,8 @@ class NativeViewFffProvider:
     async def grep(self, request: FffGrepRequest) -> FffGrepResult:
         return await self._search_content(lambda engine: engine.grep(request))
 
-    async def multi_grep(self, request: FffMultiGrepRequest) -> FffGrepResult:
-        return await self._search_content(lambda engine: engine.multi_grep(request))
+    async def grep_multiple(self, request: FffMultiGrepRequest) -> FffGrepResult:
+        return await self._search_content(lambda engine: engine.grep_multiple(request))
 
     async def close(self) -> None:
         async with self._lifecycle_lock:
@@ -227,7 +227,7 @@ class NativeViewFffProvider:
         return self._engine, self._revision
 
     async def _validate_revision(self) -> None:
-        revision = await self._provider.current_revision(WorkspaceViewPurpose.FFF)
+        revision = await self._provider.get_current_revision(WorkspaceViewPurpose.FFF)
         if revision != self._revision:
             raise WorkspaceStaleError('FFF workspace view revision changed; restart the workspace session')
 

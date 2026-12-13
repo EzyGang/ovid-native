@@ -8,12 +8,12 @@ use crate::Workspace;
 fn write_guard_blocks_other_writers_until_any_thread_drops_it() {
     let root = tempfile::tempdir().expect("workspace");
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
-    let guard = workspace.write_guard().expect("first guard");
+    let guard = workspace.acquire_write_guard().expect("first guard");
     let (acquired, receiver) = mpsc::channel();
     let waiter = {
         let workspace = workspace.clone();
         thread::spawn(move || {
-            let _guard = workspace.write_guard().expect("second guard");
+            let _guard = workspace.acquire_write_guard().expect("second guard");
             acquired.send(()).expect("send");
         })
     };

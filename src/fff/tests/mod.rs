@@ -5,12 +5,14 @@ use tempfile::TempDir;
 
 use crate::fff::engine::NativeFffEngine;
 use crate::fff::find::find;
-use crate::fff::grep::{grep, multi_grep};
+use crate::fff::grep::{grep, grep_multiple};
 use crate::fff::types::{
     FffConfig, FffConstraints, FffFindRequest, FffGrepRequest, FffLimits, FffMultiGrepRequest,
 };
 
-pub(super) fn engine(root: &str) -> NativeFffEngine {
+mod update;
+
+pub(super) fn create_engine(root: &str) -> NativeFffEngine {
     NativeFffEngine::new(
         Workspace::new(root, None).unwrap(),
         FffConfig {
@@ -34,7 +36,7 @@ pub(super) fn engine(root: &str) -> NativeFffEngine {
     .unwrap()
 }
 
-pub(super) fn constraints() -> FffConstraints {
+pub(super) fn build_constraints() -> FffConstraints {
     FffConstraints {
         include: vec![],
         exclude: vec![],
@@ -45,7 +47,7 @@ pub(super) fn constraints() -> FffConstraints {
 #[test]
 fn close_prevents_starting_an_index() {
     let directory = TempDir::new().unwrap();
-    let engine = engine(directory.path().to_str().unwrap());
+    let engine = create_engine(directory.path().to_str().unwrap());
     engine.inner.close().unwrap();
 
     assert!(engine.inner.start().is_err());
@@ -59,14 +61,14 @@ fn indexes_and_searches_paths_and_content() {
         "class CredentialResolver:\n    pass\n",
     )
     .unwrap();
-    let engine = engine(directory.path().to_str().unwrap());
+    let engine = create_engine(directory.path().to_str().unwrap());
     engine.inner.wait_ready(10.0).unwrap();
 
     let found = find(
         &engine.inner,
         FffFindRequest {
             query: "credentail resolver".to_owned(),
-            constraints: constraints(),
+            constraints: build_constraints(),
             kind: "file".to_owned(),
             offset: 0,
             limit: 20,
@@ -79,7 +81,7 @@ fn indexes_and_searches_paths_and_content() {
         &engine.inner,
         FffGrepRequest {
             query: "CredentialResolver".to_owned(),
-            constraints: constraints(),
+            constraints: build_constraints(),
             mode: "plain".to_owned(),
             smart_case: true,
             file_offset: 0,
@@ -106,14 +108,14 @@ fn multi_grep_treats_patterns_as_literals() {
         "credential_resolver\nCredentialResolver\na+b\n",
     )
     .unwrap();
-    let engine = engine(directory.path().to_str().unwrap());
+    let engine = create_engine(directory.path().to_str().unwrap());
     engine.inner.wait_ready(10.0).unwrap();
 
-    let result = multi_grep(
+    let result = grep_multiple(
         &engine.inner,
         FffMultiGrepRequest {
             patterns: vec!["credential_resolver".to_owned(), "a+b".to_owned()],
-            constraints: constraints(),
+            constraints: build_constraints(),
             smart_case: true,
             file_offset: 0,
             limit: 20,

@@ -1,10 +1,13 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use ovid_native_core::{NormalizedText, sha256};
+use ovid_native_core::{NormalizedText, compute_sha256};
 
 use crate::workspace::hashline_types::HashlineFilePlan;
-use crate::workspace::{FileIdentity, WorkspaceError, atomic_replace_path, ensure_current_file};
+use crate::workspace::journal::{CrashPoint, is_crash_requested};
+use crate::workspace::{
+    FileIdentity, WorkspaceError, ensure_current_file, replace_path_atomically,
+};
 
 pub(crate) struct StagedHashlineFile {
     directory: tempfile::TempDir,
@@ -42,7 +45,7 @@ impl StagedHashlineFile {
                 let before = fs::read(&final_source)
                     .map(|source| {
                         NormalizedText::decode(source)
-                            .map(|text| sha256(text.source.as_bytes()))
+                            .map(|text| compute_sha256(text.source.as_bytes()))
                             .map_err(WorkspaceError::from)
                     })
                     .map_err(|error| {
@@ -56,7 +59,7 @@ impl StagedHashlineFile {
                     Err(error) => return Err(self.restore_or(error)),
                 };
                 if let Err(error) =
-                    atomic_replace_path(&final_source, destination_relative, &before, &bytes)
+                    replace_path_atomically(&final_source, destination_relative, &before, &bytes)
                 {
                     return Err(self.restore_or(error));
                 }
@@ -143,10 +146,7 @@ pub(crate) fn stage_hashline_file(
             file.path
         ))
     })?;
-    #[cfg(test)]
-    if crate::workspace::journal_tests::crash_requested(
-        crate::workspace::journal_tests::CrashPoint::Staged,
-    ) {
+    if is_crash_requested(CrashPoint::Staged) {
         let _kept = directory.keep();
         panic!("simulated process loss after staging");
     }

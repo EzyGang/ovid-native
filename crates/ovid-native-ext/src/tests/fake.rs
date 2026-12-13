@@ -13,18 +13,18 @@ pub(super) struct FakeWorkspace {
     pub(super) revision: AtomicU64,
 }
 
-pub(super) fn table(workspace: &FakeWorkspace) -> OvidWorkspaceApiV1 {
+pub(super) fn build_table(workspace: &FakeWorkspace) -> OvidWorkspaceApiV1 {
     OvidWorkspaceApiV1 {
         abi_version: ABI_VERSION,
         struct_size: u32::try_from(size_of::<OvidWorkspaceApiV1>()).expect("table size"),
         handle: ptr::from_ref(workspace).cast_mut().cast(),
         retain,
         release,
-        root_utf8,
-        revision,
+        root_utf8: get_root_utf8,
+        revision: get_revision,
         mark_file_changed,
-        write_lock_acquire,
-        write_lock_release,
+        write_lock_acquire: acquire_write_lock,
+        write_lock_release: release_write_lock,
         validate_observed_lines,
     }
 }
@@ -34,7 +34,7 @@ pub(super) fn borrow(api: &OvidWorkspaceApiV1) -> Result<BorrowedWorkspace, Exte
     unsafe { BorrowedWorkspace::from_table(NonNull::from(api)) }
 }
 
-pub(super) unsafe extern "C" fn invalid_root(
+pub(super) unsafe extern "C" fn get_invalid_root(
     _handle: *mut c_void,
     out_ptr: *mut *const u8,
     out_len: *mut usize,
@@ -50,36 +50,36 @@ pub(super) unsafe extern "C" fn invalid_root(
 /// # Safety
 ///
 /// `handle` must point to a live `FakeWorkspace`.
-unsafe fn fake<'a>(handle: *mut c_void) -> &'a FakeWorkspace {
-    // SAFETY: the caller passes a handle from `table`.
+unsafe fn borrow_fake<'a>(handle: *mut c_void) -> &'a FakeWorkspace {
+    // SAFETY: the caller passes a handle from `build_table`.
     unsafe { &*handle.cast::<FakeWorkspace>() }
 }
 
 /// # Safety
 ///
 /// `pointer` must be valid for `length` bytes of UTF-8.
-unsafe fn text<'a>(pointer: *const u8, length: usize) -> &'a str {
+unsafe fn borrow_text<'a>(pointer: *const u8, length: usize) -> &'a str {
     // SAFETY: the caller passes a valid UTF-8 buffer.
     unsafe { str::from_utf8_unchecked(slice::from_raw_parts(pointer, length)) }
 }
 
 unsafe extern "C" fn retain(handle: *mut c_void) -> OvidStatus {
-    // SAFETY: every test handle comes from `table`.
-    unsafe { fake(handle) }
+    // SAFETY: every test handle comes from `build_table`.
+    unsafe { borrow_fake(handle) }
         .references
         .fetch_add(1, Ordering::SeqCst);
     OvidStatus::OK
 }
 
 unsafe extern "C" fn release(handle: *mut c_void) -> OvidStatus {
-    // SAFETY: every test handle comes from `table`.
-    unsafe { fake(handle) }
+    // SAFETY: every test handle comes from `build_table`.
+    unsafe { borrow_fake(handle) }
         .references
         .fetch_sub(1, Ordering::SeqCst);
     OvidStatus::OK
 }
 
-unsafe extern "C" fn root_utf8(
+unsafe extern "C" fn get_root_utf8(
     _handle: *mut c_void,
     out_ptr: *mut *const u8,
     out_len: *mut usize,
@@ -92,9 +92,9 @@ unsafe extern "C" fn root_utf8(
     OvidStatus::OK
 }
 
-unsafe extern "C" fn revision(handle: *mut c_void, out_revision: *mut u64) -> OvidStatus {
-    // SAFETY: the handle comes from `table`, and the safe API passes a valid output local.
-    unsafe { out_revision.write(fake(handle).revision.load(Ordering::SeqCst)) };
+unsafe extern "C" fn get_revision(handle: *mut c_void, out_revision: *mut u64) -> OvidStatus {
+    // SAFETY: the handle comes from `build_table`, and the safe API passes a valid output local.
+    unsafe { out_revision.write(borrow_fake(handle).revision.load(Ordering::SeqCst)) };
     OvidStatus::OK
 }
 
@@ -106,24 +106,27 @@ unsafe extern "C" fn mark_file_changed(
     out_revision: *mut u64,
 ) -> OvidStatus {
     // SAFETY: the safe API passes a valid UTF-8 path.
-    if unsafe { text(path_ptr, path_len) }.starts_with("..") {
+    if unsafe { borrow_text(path_ptr, path_len) }.starts_with("..") {
         return OvidStatus::PATH;
     }
-    // SAFETY: the handle comes from `table`, and the safe API passes valid output locals.
+    // SAFETY: the handle comes from `build_table`, and the safe API passes valid output locals.
     unsafe {
-        let revision = fake(handle).revision.fetch_add(1, Ordering::SeqCst) + 1;
+        let revision = borrow_fake(handle).revision.fetch_add(1, Ordering::SeqCst) + 1;
         out_generation.write(2);
         out_revision.write(revision);
     }
     OvidStatus::OK
 }
 
-unsafe extern "C" fn write_lock_acquire(
+unsafe extern "C" fn acquire_write_lock(
     handle: *mut c_void,
     out_token: *mut *mut c_void,
 ) -> OvidStatus {
-    // SAFETY: every test handle comes from `table`.
-    if unsafe { fake(handle) }.locked.swap(true, Ordering::SeqCst) {
+    // SAFETY: every test handle comes from `build_table`.
+    if unsafe { borrow_fake(handle) }
+        .locked
+        .swap(true, Ordering::SeqCst)
+    {
         return OvidStatus::WRITE;
     }
     // SAFETY: the safe API passes a valid output local.
@@ -131,9 +134,9 @@ unsafe extern "C" fn write_lock_acquire(
     OvidStatus::OK
 }
 
-unsafe extern "C" fn write_lock_release(handle: *mut c_void, _token: *mut c_void) -> OvidStatus {
-    // SAFETY: every test handle comes from `table`.
-    unsafe { fake(handle) }
+unsafe extern "C" fn release_write_lock(handle: *mut c_void, _token: *mut c_void) -> OvidStatus {
+    // SAFETY: every test handle comes from `build_table`.
+    unsafe { borrow_fake(handle) }
         .locked
         .store(false, Ordering::SeqCst);
     OvidStatus::OK
@@ -153,7 +156,7 @@ unsafe extern "C" fn validate_observed_lines(
     // SAFETY: the safe API passes a valid tag and a valid line buffer.
     let (tag, lines) = unsafe {
         (
-            text(tag_ptr, tag_len),
+            borrow_text(tag_ptr, tag_len),
             slice::from_raw_parts(lines_ptr, lines_len),
         )
     };

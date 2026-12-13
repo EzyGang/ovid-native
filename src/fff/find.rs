@@ -30,20 +30,27 @@ pub(crate) fn find(
         ..Default::default()
     };
     let (matches, total_matches) =
-        engine.with_current_picker(|picker| match request.kind.as_str() {
+        engine.run_with_current_picker(|picker| match request.kind.as_str() {
             "file" => {
                 let result = picker.fuzzy_search(&query, None, options);
-                let values = path_matches(picker, result.items, result.scores, file_match);
+                let values =
+                    collect_path_matches(picker, result.items, result.scores, build_file_match);
                 Ok((values, result.total_matched))
             }
             "directory" => {
                 let result = picker.fuzzy_search_directories(&query, options);
-                let values = path_matches(picker, result.items, result.scores, directory_match);
+                let values = collect_path_matches(
+                    picker,
+                    result.items,
+                    result.scores,
+                    build_directory_match,
+                );
                 Ok((values, result.total_matched))
             }
             "any" => {
                 let result = picker.fuzzy_search_mixed(&query, None, options);
-                let values = path_matches(picker, result.items, result.scores, mixed_match);
+                let values =
+                    collect_path_matches(picker, result.items, result.scores, build_mixed_match);
                 Ok((values, result.total_matched))
             }
             _ => Err(FffError::Configuration("unknown FFF find kind".to_owned())),
@@ -54,7 +61,7 @@ pub(crate) fn find(
     Ok((matches, total_matches, next_offset, true))
 }
 
-fn path_matches<I, F>(
+fn collect_path_matches<I, F>(
     picker: &fff_search::FilePicker,
     items: Vec<I>,
     scores: Vec<Score>,
@@ -70,7 +77,7 @@ where
         .collect()
 }
 
-fn file_match(
+fn build_file_match(
     picker: &fff_search::FilePicker,
     item: &fff_search::FileItem,
     exact_match: bool,
@@ -86,7 +93,7 @@ fn file_match(
     )
 }
 
-fn directory_match(
+fn build_directory_match(
     picker: &fff_search::FilePicker,
     item: &fff_search::DirItem,
     exact_match: bool,
@@ -106,14 +113,14 @@ fn directory_match(
     )
 }
 
-fn mixed_match(
+fn build_mixed_match(
     picker: &fff_search::FilePicker,
     item: MixedItemRef<'_>,
     exact_match: bool,
 ) -> NativeFffPathMatch {
     match item {
-        MixedItemRef::File(item) => file_match(picker, item, exact_match),
-        MixedItemRef::Dir(item) => directory_match(picker, item, exact_match),
+        MixedItemRef::File(item) => build_file_match(picker, item, exact_match),
+        MixedItemRef::Dir(item) => build_directory_match(picker, item, exact_match),
     }
 }
 

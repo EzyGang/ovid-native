@@ -21,17 +21,17 @@ from pytest_mock import MockerFixture
 
 import ovid_native
 from ovid_native.files import WorkspaceFilesCapability
-from ovid_native.workspace.service import NativeWorkspaceSession, workspace_binding
+from ovid_native.workspace.service import NativeWorkspaceSession, create_workspace_binding
 
 
 READ_SAFE = ToolEffect(kind='read', replay='safe')
 WRITE_UNSAFE = ToolEffect(kind='workspace_write', replay='unsafe')
 
 
-def native_subclasses[T](base: type[T]) -> set[type[T]]:
+def collect_native_subclasses[T](base: type[T]) -> set[type[T]]:
     found: set[type[T]] = set()
     for subclass in base.__subclasses__():
-        found |= native_subclasses(subclass)
+        found |= collect_native_subclasses(subclass)
         if subclass.__module__.startswith('ovid_native.') and not inspect.isabstract(subclass):
             found.add(subclass)
 
@@ -42,9 +42,9 @@ def test_every_concrete_native_tool_declares_its_effect_and_namespaced_ids() -> 
     for module in pkgutil.walk_packages(ovid_native.__path__, 'ovid_native.'):
         importlib.import_module(module.name)
 
-    tools = {(tool.id, tool.__name__, tool.effect) for tool in native_subclasses(BaseTool)}
-    toolsets = {toolset.id for toolset in native_subclasses(BaseToolset) if 'id' in vars(toolset)}
-    capabilities = {cast('Any', capability)().id for capability in native_subclasses(BaseCapability)}
+    tools = {(tool.id, tool.__name__, tool.effect) for tool in collect_native_subclasses(BaseTool)}
+    toolsets = {toolset.id for toolset in collect_native_subclasses(BaseToolset) if 'id' in vars(toolset)}
+    capabilities = {cast('Any', capability)().id for capability in collect_native_subclasses(BaseCapability)}
 
     assert tools == {
         ('ovid_native.search.glob', 'GlobTool', READ_SAFE),
@@ -75,7 +75,7 @@ def test_real_agent_tool_definitions_resolve_native_effects(tmp_path: Path, mock
     workspace = NativeWorkspaceSession(root=tmp_path)
     effects: dict[str, ToolEffect] = {}
 
-    def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+    def build_model_response(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         del messages
         effects.update((tool.name, resolve_effect(tool)) for tool in info.function_tools)
         return ModelResponse(parts=[TextPart('resolved')])
@@ -90,7 +90,7 @@ def test_real_agent_tool_definitions_resolve_native_effects(tmp_path: Path, mock
             image_output=False,
             thinking=False,
         ),
-        runtime=FunctionModel(model),
+        runtime=FunctionModel(build_model_response),
     )
     model_factory = mocker.Mock()
     model_factory.build = mocker.AsyncMock(return_value=handle)
@@ -103,7 +103,7 @@ def test_real_agent_tool_definitions_resolve_native_effects(tmp_path: Path, mock
         deps_type=type(None),
         output_type=str,
         capabilities=(WorkspaceFilesCapability[None](), ReadCapability[None]()),
-        services=AgentServices((workspace_binding(workspace),)),
+        services=AgentServices((create_workspace_binding(workspace),)),
     )
 
     async def run() -> str:

@@ -17,7 +17,7 @@ class TextWriter:
         # Only a native session owns a workspace capsule.
         if not isinstance(session, NativeWorkspaceSession):
             raise WorkspaceConfigurationError('acme.text_writer requires a native workspace session')
-        self._workspace = session.extension_workspace_v1()
+        self._workspace = session.get_extension_workspace_v1()
 
     async def write_text(self, path: str, text: str) -> WorkspacePathChange:
         written, created, generation, revision = await run_native(

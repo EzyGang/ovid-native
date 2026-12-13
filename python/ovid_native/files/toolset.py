@@ -31,7 +31,7 @@ class EditModeToolset[Deps](WorkspaceStepToolset[Deps]):
         self._mode_providers = {provider.id: provider for provider in mode_providers}
         self._tool_text = tool_text
 
-    async def for_step(self, context: RunContext[Deps]) -> BaseToolset[Deps]:
+    async def prepare_for_step(self, context: RunContext[Deps]) -> BaseToolset[Deps]:
         del context
         mutation = self._state.capture()
         selection = EditModeSelection(mode=mutation.mode, generation=mutation.mode_generation)
@@ -44,10 +44,10 @@ class EditModeToolset[Deps](WorkspaceStepToolset[Deps]):
                 **self._tool_text[mode],
             )
         else:
-            edit_tool = self._custom_tool(mutation.mode, selection)
+            edit_tool = self._bind_custom_tool(mutation.mode, selection)
         return BoundWorkspaceToolset(owner=self, tools=(edit_tool,))
 
-    def _custom_tool(
+    def _bind_custom_tool(
         self,
         mode: str,
         selection: EditModeSelection,

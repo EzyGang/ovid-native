@@ -78,7 +78,7 @@ impl NativeCommandJobs {
     ) -> PyResult<SnapshotTuple> {
         let request = request.inner.clone();
         py.detach(|| self.registry.start(request))
-            .map(snapshot_tuple)
+            .map(convert_snapshot_to_tuple)
             .map_err(to_python_error)
     }
 
@@ -90,7 +90,7 @@ impl NativeCommandJobs {
         strip_ansi: bool,
     ) -> PyResult<SnapshotTuple> {
         py.detach(|| self.registry.poll(job_id, offset, strip_ansi))
-            .map(snapshot_tuple)
+            .map(convert_snapshot_to_tuple)
             .map_err(to_python_error)
     }
 
@@ -126,13 +126,18 @@ impl NativeCommandJobs {
             self.registry
                 .wait(job_id, offset, strip_ansi, timeout, &cancellation)
         })
-        .map(snapshot_tuple)
+        .map(convert_snapshot_to_tuple)
         .map_err(to_python_error)
     }
 
     fn list_jobs(&self, py: Python<'_>) -> PyResult<Vec<SnapshotTuple>> {
         py.detach(|| self.registry.list())
-            .map(|snapshots| snapshots.into_iter().map(snapshot_tuple).collect())
+            .map(|snapshots| {
+                snapshots
+                    .into_iter()
+                    .map(convert_snapshot_to_tuple)
+                    .collect()
+            })
             .map_err(to_python_error)
     }
 
@@ -141,7 +146,7 @@ impl NativeCommandJobs {
     }
 }
 
-fn snapshot_tuple(snapshot: CommandJobSnapshot) -> SnapshotTuple {
+fn convert_snapshot_to_tuple(snapshot: CommandJobSnapshot) -> SnapshotTuple {
     (
         snapshot.job_id,
         snapshot.status.as_str(),

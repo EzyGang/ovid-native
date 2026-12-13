@@ -29,19 +29,19 @@ class CapsuleOwner:
 
 
 def test_rust_writes_raise_the_revision_and_publish_change_events(tmp_path: Path) -> None:
-    session = _session(tmp_path)
-    writer = session.extension('acme.text_writer', TextWriter)
-    workspace = session.extension_workspace_v1().workspace
+    session = _create_session(tmp_path)
+    writer = session.get_extension('acme.text_writer', TextWriter)
+    workspace = session.get_extension_workspace_v1().workspace
     events: list[WorkspaceChangeEvent] = []
     session.change_events.subscribe(events.append)
-    before = _native.workspace_revision(workspace)
+    before = _native.get_workspace_revision(workspace)
 
     created = asyncio.run(writer.write_text('notes.txt', 'first\n'))
     updated = asyncio.run(writer.write_text('./notes.txt', 'second\n'))
 
     assert (tmp_path / 'notes.txt').read_text() == 'second\n'
     assert (created.operation, updated.operation) == ('create', 'update')
-    assert _native.workspace_revision(workspace) == updated.revision == before + 2
+    assert _native.get_workspace_revision(workspace) == updated.revision == before + 2
     assert [(event.path, event.operation, event.generation, event.revision) for event in events] == [
         ('notes.txt', 'create', 2, before + 1),
         ('notes.txt', 'update', 3, before + 2),
@@ -50,14 +50,14 @@ def test_rust_writes_raise_the_revision_and_publish_change_events(tmp_path: Path
 
 
 def test_fff_watch_mode_receives_the_published_change(tmp_path: Path, mocker: MockerFixture) -> None:
-    rescan = mocker.spy(_native, 'fff_rescan')
-    update = mocker.spy(_native, 'fff_update_paths')
+    rescan = mocker.spy(_native, 'rescan_fff_index')
+    update = mocker.spy(_native, 'update_fff_paths')
 
     async def run() -> list[str]:
-        session = _session(tmp_path)
+        session = _create_session(tmp_path)
         try:
             await session.fff.wait_ready(timeout_seconds=10.0)
-            await session.extension('acme.text_writer', TextWriter).write_text('token.txt', 'needle_token\n')
+            await session.get_extension('acme.text_writer', TextWriter).write_text('token.txt', 'needle_token\n')
             result = await session.fff.grep(FffGrepRequest(query='needle_token', mode='plain'))
         finally:
             await session.close()
@@ -69,8 +69,8 @@ def test_fff_watch_mode_receives_the_published_change(tmp_path: Path, mocker: Mo
 
 
 def test_rust_write_lock_blocks_a_concurrent_native_write(tmp_path: Path) -> None:
-    session = _session(tmp_path)
-    held = session.extension('acme.text_writer', TextWriter).hold_write_lock()
+    session = _create_session(tmp_path)
+    held = session.get_extension('acme.text_writer', TextWriter).hold_write_lock()
     request = WorkspaceCreateRequest(path='native.txt', content='native\n')
 
     with ThreadPoolExecutor(max_workers=1) as executor:
@@ -87,7 +87,7 @@ def test_rust_write_lock_blocks_a_concurrent_native_write(tmp_path: Path) -> Non
 
 def test_text_writer_requires_a_rooted_native_session_without_overrides(tmp_path: Path, mocker: MockerFixture) -> None:
     rootless = WorkspaceSessionBuilder().with_files_provider(mocker.Mock()).with_observation_store(mocker.Mock())
-    overridden = WorkspaceSessionBuilder.native(root=tmp_path).with_search_provider(mocker.Mock())
+    overridden = WorkspaceSessionBuilder.create_native(root=tmp_path).with_search_provider(mocker.Mock())
 
     with pytest.raises(WorkspaceConfigurationError, match='Rootless workspace session has no extension workspace'):
         rootless.with_extension(TextWriter).build()
@@ -104,9 +104,9 @@ def test_rust_extension_rejects_an_object_without_the_workspace_capsule(capsule:
 
 
 def test_rust_extension_reports_invalid_paths_and_closed_workspaces(tmp_path: Path) -> None:
-    session = _session(tmp_path)
-    writer = session.extension('acme.text_writer', TextWriter)
-    workspace = session.extension_workspace_v1().workspace
+    session = _create_session(tmp_path)
+    writer = session.get_extension('acme.text_writer', TextWriter)
+    workspace = session.get_extension_workspace_v1().workspace
 
     with pytest.raises(ValueError, match='escape'):
         asyncio.run(writer.write_text('../escape.txt', 'text\n'))
@@ -115,5 +115,5 @@ def test_rust_extension_reports_invalid_paths_and_closed_workspaces(tmp_path: Pa
         writer_native.write_text(workspace, 'notes.txt', 'text\n')
 
 
-def _session(root: Path) -> NativeWorkspaceSession:
-    return WorkspaceSessionBuilder.native(root=root).with_extension(TextWriter).build()
+def _create_session(root: Path) -> NativeWorkspaceSession:
+    return WorkspaceSessionBuilder.create_native(root=root).with_extension(TextWriter).build()

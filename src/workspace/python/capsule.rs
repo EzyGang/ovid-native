@@ -15,8 +15,8 @@ use pyo3::types::PyCapsule;
 use crate::workspace::python::NativeWorkspace;
 
 use self::entries::{
-    mark_file_changed, release, retain, revision, root_utf8, validate_lines, write_lock_acquire,
-    write_lock_release,
+    acquire_write_lock, get_revision, get_root_utf8, mark_file_changed, release,
+    release_write_lock, retain, validate_lines,
 };
 
 #[pymethods]
@@ -41,11 +41,11 @@ impl CapsuleTable {
             handle: Arc::into_raw(Arc::new(workspace.clone())).cast_mut().cast(),
             retain,
             release,
-            root_utf8,
-            revision,
+            root_utf8: get_root_utf8,
+            revision: get_revision,
             mark_file_changed,
-            write_lock_acquire,
-            write_lock_release,
+            write_lock_acquire: acquire_write_lock,
+            write_lock_release: release_write_lock,
             validate_observed_lines: validate_lines,
         })
     }

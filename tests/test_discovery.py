@@ -59,7 +59,7 @@ def test_standalone_discovery_translates_configuration_and_encoding_errors(
         )
 
     mocker.patch(
-        'ovid_native.discovery.operations._native.discovery_read_text_files',
+        'ovid_native.discovery.operations._native.read_discovery_text_files',
         side_effect=_native.NativeDiscoveryEncodingError('invalid UTF-8'),
     )
     with pytest.raises(FileDiscoveryEncodingError, match='invalid UTF-8'):

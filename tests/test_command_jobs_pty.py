@@ -12,19 +12,21 @@ from ovid_native.workspace.service import NativeWorkspaceSession
 
 
 # PTY jobs run through cmd.exe on Windows and /bin/sh on Unix, so each platform quotes differently.
-def _shell(*arguments: str) -> str:
+def _build_shell_command(*arguments: str) -> str:
     if sys.platform == 'win32':
         return subprocess.list2cmdline(arguments)
     return shlex.join(arguments)
 
 
-def _python(script: str) -> str:
-    return _shell(sys.executable, '-c', script)
+def _build_python_command(script: str) -> str:
+    return _build_shell_command(sys.executable, '-c', script)
 
 
 def test_pty_job_sees_a_terminal(tmp_path: Path) -> None:
     async def run() -> WorkspaceCommandJobSnapshot:
-        return await _run_to_end(tmp_path, _python('import sys; print(sys.stdin.isatty(), sys.stdout.isatty())'))
+        return await _run_to_end(
+            tmp_path, _build_python_command('import sys; print(sys.stdin.isatty(), sys.stdout.isatty())')
+        )
 
     finished = asyncio.run(run())
 
@@ -34,10 +36,12 @@ def test_pty_job_sees_a_terminal(tmp_path: Path) -> None:
 
 def test_pty_write_answers_input(tmp_path: Path) -> None:
     async def run() -> str:
-        session = _session(tmp_path)
+        session = _create_session(tmp_path)
         try:
             jobs = session.command_jobs
-            started = await jobs.start(_request(_python('print("ready", flush=True); print(input().upper())')))
+            started = await jobs.start(
+                _build_request(_build_python_command('print("ready", flush=True); print(input().upper())'))
+            )
             await _read_until(jobs, started.job_id, 'ready')
             await jobs.write(started.job_id, 'ovid\r')
             finished = await jobs.wait(started.job_id, timeout_seconds=15, strip_ansi=True)
@@ -55,10 +59,10 @@ def test_pty_resize_changes_terminal_size(tmp_path: Path) -> None:
     )
 
     async def run() -> tuple[str, str]:
-        session = _session(tmp_path)
+        session = _create_session(tmp_path)
         try:
             jobs = session.command_jobs
-            started = await jobs.start(_request(_python(script), cols=100, rows=30))
+            started = await jobs.start(_build_request(_build_python_command(script), cols=100, rows=30))
             before = await _read_until(jobs, started.job_id, 'size 100x30')
             await jobs.resize(started.job_id, cols=132, rows=43)
             await jobs.write(started.job_id, '\r')
@@ -79,7 +83,7 @@ def test_pty_job_keeps_quotes_cwd_env_and_native_exit_code(tmp_path: Path) -> No
     script = 'import os, sys; print("quoted", os.getcwd(), os.environ["CUSTOM"]); sys.exit(7)'
 
     async def run() -> WorkspaceCommandJobSnapshot:
-        return await _run_to_end(tmp_path, _python(script), cwd='nested', env={'CUSTOM': 'value'})
+        return await _run_to_end(tmp_path, _build_python_command(script), cwd='nested', env={'CUSTOM': 'value'})
 
     finished = asyncio.run(run())
 
@@ -89,10 +93,12 @@ def test_pty_job_keeps_quotes_cwd_env_and_native_exit_code(tmp_path: Path) -> No
 
 def test_pty_interrupt_stops_the_foreground_program(tmp_path: Path) -> None:
     async def run() -> WorkspaceCommandJobSnapshot:
-        session = _session(tmp_path)
+        session = _create_session(tmp_path)
         try:
             jobs = session.command_jobs
-            started = await jobs.start(_request(_python('import time; print("ready", flush=True); time.sleep(60)')))
+            started = await jobs.start(
+                _build_request(_build_python_command('import time; print("ready", flush=True); time.sleep(60)'))
+            )
             await _read_until(jobs, started.job_id, 'ready')
             await jobs.signal(started.job_id, 'interrupt')
             return await jobs.wait(started.job_id, timeout_seconds=15)
@@ -105,11 +111,11 @@ def test_pty_interrupt_stops_the_foreground_program(tmp_path: Path) -> None:
     assert finished.exit_code != 0
 
 
-def _session(root: Path) -> NativeWorkspaceSession:
+def _create_session(root: Path) -> NativeWorkspaceSession:
     return NativeWorkspaceSession(root=root, enabled_operations=frozenset((WorkspaceOperation.COMMAND_JOBS,)))
 
 
-def _request(
+def _build_request(
     command: str, *, cols: int = 400, rows: int = 40, **fields: str | dict[str, str]
 ) -> WorkspaceCommandJobRequest:
     return WorkspaceCommandJobRequest.model_validate(
@@ -118,10 +124,10 @@ def _request(
 
 
 async def _run_to_end(root: Path, command: str, **fields: str | dict[str, str]) -> WorkspaceCommandJobSnapshot:
-    session = _session(root)
+    session = _create_session(root)
     try:
         jobs = session.command_jobs
-        started = await jobs.start(_request(command, **fields))
+        started = await jobs.start(_build_request(command, **fields))
         return await jobs.wait(started.job_id, timeout_seconds=15, strip_ansi=True)
     finally:
         await session.close()

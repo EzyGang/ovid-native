@@ -11,7 +11,7 @@ use fff_search::{FFFQuery, GrepMode, GrepSearchOptions, has_regex_metacharacters
 use crate::fff::{
     FffError,
     engine::FffEngineState,
-    grep_result::{map_grep_result, time_budget_reached},
+    grep_result::{is_time_budget_reached, map_grep_result},
     query::{build_query, validate_request_limits},
     types::{FffGrepRequest, FffMultiGrepRequest, NativeFffGrepResult},
 };
@@ -36,14 +36,14 @@ pub(crate) fn grep(
     }
 
     let query = build_query(&request.constraints, &request.query)?;
-    let initial_mode = actual_mode(&request.mode, &request.query)?;
+    let initial_mode = resolve_mode(&request.mode, &request.query)?;
     let result = execute_grep(
         engine,
         &query,
         &request,
         initial_mode,
         cancellation.clone(),
-        mode_name(initial_mode),
+        get_mode_name(initial_mode),
         None,
         initial_mode == GrepMode::Fuzzy,
     )?;
@@ -59,7 +59,7 @@ pub(crate) fn grep(
             GrepMode::Fuzzy,
             cancellation,
             "fuzzy",
-            Some(mode_name(initial_mode)),
+            Some(get_mode_name(initial_mode)),
             true,
         );
     }
@@ -67,7 +67,7 @@ pub(crate) fn grep(
     Ok(result)
 }
 
-pub(crate) fn multi_grep(
+pub(crate) fn grep_multiple(
     engine: &FffEngineState,
     request: FffMultiGrepRequest,
     cancellation: Arc<AtomicBool>,
@@ -104,7 +104,7 @@ pub(crate) fn multi_grep(
     }
 
     let parsed = build_query(&request.constraints, "")?;
-    let options = grep_options(
+    let options = build_grep_options(
         engine,
         request.smart_case,
         request.file_offset,
@@ -119,7 +119,7 @@ pub(crate) fn multi_grep(
         cancellation,
     )?;
     let patterns: Vec<&str> = request.patterns.iter().map(String::as_str).collect();
-    engine.with_current_picker(|picker| {
+    engine.run_with_current_picker(|picker| {
         let started = Instant::now();
         let result = picker.multi_grep(&patterns, &parsed.constraints, &options);
 
@@ -130,7 +130,7 @@ pub(crate) fn multi_grep(
             None,
             false,
             true,
-            time_budget_reached(started, request.timeout_seconds),
+            is_time_budget_reached(started, request.timeout_seconds),
         )
     })
 }
@@ -146,7 +146,7 @@ fn execute_grep(
     fallback_from: Option<&str>,
     approximate: bool,
 ) -> Result<NativeFffGrepResult, FffError> {
-    let options = grep_options(
+    let options = build_grep_options(
         engine,
         request.smart_case,
         request.file_offset,
@@ -160,7 +160,7 @@ fn execute_grep(
         mode,
         cancellation,
     )?;
-    engine.with_current_picker(|picker| {
+    engine.run_with_current_picker(|picker| {
         let started = Instant::now();
         let result = picker.grep(query, &options);
         if let Some(error) = result.regex_fallback_error.as_ref() {
@@ -174,13 +174,13 @@ fn execute_grep(
             fallback_from,
             approximate,
             true,
-            time_budget_reached(started, request.timeout_seconds),
+            is_time_budget_reached(started, request.timeout_seconds),
         )
     })
 }
 
 #[allow(clippy::too_many_arguments)]
-fn grep_options(
+fn build_grep_options(
     engine: &FffEngineState,
     smart_case: bool,
     file_offset: usize,
@@ -216,7 +216,7 @@ fn grep_options(
     })
 }
 
-fn actual_mode(mode: &str, query: &str) -> Result<GrepMode, FffError> {
+fn resolve_mode(mode: &str, query: &str) -> Result<GrepMode, FffError> {
     let mode = match mode {
         "plain" => GrepMode::PlainText,
         "fuzzy" => GrepMode::Fuzzy,
@@ -231,7 +231,7 @@ fn actual_mode(mode: &str, query: &str) -> Result<GrepMode, FffError> {
     Ok(mode)
 }
 
-fn mode_name(mode: GrepMode) -> &'static str {
+fn get_mode_name(mode: GrepMode) -> &'static str {
     match mode {
         GrepMode::PlainText => "plain",
         GrepMode::Regex => "regex",
@@ -239,7 +239,7 @@ fn mode_name(mode: GrepMode) -> &'static str {
     }
 }
 
-pub(crate) fn cancelled(signal: &AtomicBool) -> Result<(), FffError> {
+pub(crate) fn check_cancelled(signal: &AtomicBool) -> Result<(), FffError> {
     if signal.load(Ordering::Acquire) {
         return Err(FffError::Cancelled);
     }

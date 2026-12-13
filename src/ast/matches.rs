@@ -3,8 +3,8 @@ use ast_grep_language::SupportLang;
 use ovid_native_core::WorkspaceEntry;
 
 use crate::ast::{
-    language::canonical_name,
-    source_range,
+    compute_source_range,
+    language::get_canonical_name,
     types::{Capture, Match},
 };
 
@@ -20,15 +20,15 @@ where
 {
     let byte_range = matched.range();
     let captures = if include_captures {
-        captures(source, matched)
+        collect_captures(source, matched)
     } else {
         Vec::new()
     };
-    let range = source_range(source, byte_range.clone());
-    let source_lines = matched_source_lines(source, &range);
+    let range = compute_source_range(source, byte_range.clone());
+    let source_lines = collect_matched_source_lines(source, &range);
     (
         candidate.relative.clone(),
-        canonical_name(language).to_owned(),
+        get_canonical_name(language).to_owned(),
         source[byte_range].to_owned(),
         range,
         captures,
@@ -36,7 +36,10 @@ where
     )
 }
 
-fn matched_source_lines(source: &str, range: &crate::ast::types::Range) -> Vec<(usize, String)> {
+fn collect_matched_source_lines(
+    source: &str,
+    range: &crate::ast::types::Range,
+) -> Vec<(usize, String)> {
     let start = range.0.0;
     let end = if range.1.1 == 1 && range.1.0 > start {
         range.1.0 - 1
@@ -51,7 +54,7 @@ fn matched_source_lines(source: &str, range: &crate::ast::types::Range) -> Vec<(
         .collect()
 }
 
-fn captures<D>(source: &str, matched: &ast_grep_core::NodeMatch<'_, D>) -> Vec<Capture>
+fn collect_captures<D>(source: &str, matched: &ast_grep_core::NodeMatch<'_, D>) -> Vec<Capture>
 where
     D: ast_grep_core::Doc,
 {
@@ -64,7 +67,7 @@ where
                 (
                     name,
                     source[range.clone()].to_owned(),
-                    Some(source_range(source, range)),
+                    Some(compute_source_range(source, range)),
                 )
             }),
             MetaVariable::MultiCapture(name) => {
@@ -73,7 +76,7 @@ where
                     let range = first.range().start..last.range().end;
                     (
                         source[range.clone()].to_owned(),
-                        source_range(source, range),
+                        compute_source_range(source, range),
                     )
                 });
                 Some(match range {

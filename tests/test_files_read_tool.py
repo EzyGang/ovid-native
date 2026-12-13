@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from ovid_core.read import ResourceLimits
 from pytest_mock import MockerFixture
-from read_support import core_read
+from read_support import create_core_read
 
 from ovid_native.files import HashlineEditRequest, WorkspaceFileReadRequest
 from ovid_native.workspace.errors import WorkspaceUnseenLineError
@@ -16,7 +16,7 @@ def test_read_tool_supports_inline_ranges_and_bounded_continuations(tmp_path: Pa
     source = tmp_path / 'source.txt'
     source.write_text(''.join(f'line-{number}\n' for number in range(1, 401)))
     workspace = NativeWorkspaceSession(root=tmp_path)
-    read = core_read(workspace)
+    read = create_core_read(workspace)
 
     bounded, bounded_metadata = asyncio.run(read('source.txt:5'))
     bounded_lines = bounded.splitlines()
@@ -55,10 +55,10 @@ def test_file_urls_plain_paths_and_window_arguments_read_the_same_lines(tmp_path
     (tmp_path / 'src').mkdir()
     (tmp_path / 'src' / 'app.py').write_text(''.join(f'line-{number}\n' for number in range(1, 21)))
     workspace = NativeWorkspaceSession(root=tmp_path)
-    read = core_read(workspace)
+    read = create_core_read(workspace)
 
-    url = asyncio.run(read.result('file://src/app.py:1-10'))
-    path = asyncio.run(read.result('src/app.py:1-10'))
+    url = asyncio.run(read.execute_read('file://src/app.py:1-10'))
+    path = asyncio.run(read.execute_read('src/app.py:1-10'))
     window = asyncio.run(read('src/app.py', offset=3, limit=2))
     open_window = asyncio.run(read('src/app.py', offset=19))
     both = asyncio.run(read('src/app.py:1-2', offset=1))
@@ -79,14 +79,14 @@ def test_long_reads_fit_the_output_limit_and_observe_only_the_returned_lines(tmp
         for index in range(200):
             (tmp_path / 'tree' / f'{"entry" * 8}-{index:03}.txt').write_text('')
         workspace = NativeWorkspaceSession(root=tmp_path, edit_mode='hashline')
-        read = core_read(workspace, limits=ResourceLimits(output_chars=4_000))
+        read = create_core_read(workspace, limits=ResourceLimits(output_chars=4_000))
         other = NativeWorkspaceSession(root=tmp_path)
         hashes = [
             line.short_hash for line in (await other.files.read_file(WorkspaceFileReadRequest(path='big.txt'))).lines
         ]
         await other.close()
 
-        result = await read.result('big.txt')
+        result = await read.execute_read('big.txt')
         tree, tree_metadata = await read('tree')
         content = str(result.content)
         rows = content.splitlines()
@@ -99,7 +99,7 @@ def test_long_reads_fit_the_output_limit_and_observe_only_the_returned_lines(tmp
         assert (result.metadata['truncated'], result.metadata['resource']['visible_ranges']) == (True, [[1, last]])
         assert result.metadata['resource']['observations'][0]['visible_ranges'] == [[1, last]]
         with pytest.raises(WorkspaceUnseenLineError, match=f'big.txt:{last + 1}'):
-            await workspace.files.hashline(HashlineEditRequest(input=patch))
+            await workspace.files.apply_hashline(HashlineEditRequest(input=patch))
         assert len(tree) <= 4_000
         assert tree.splitlines()[-1].startswith('[Read limit reached. Continue with tree:')
         assert tree_metadata['truncation']['reasons'] == ['line_limit']
@@ -113,7 +113,7 @@ def test_read_tool_combines_targets_and_keeps_partial_failures(tmp_path: Path) -
     (tmp_path / 'two.txt').write_text('first\ntwo\n')
     (tmp_path / 'literal;name.txt').write_text('literal\n')
     workspace = NativeWorkspaceSession(root=tmp_path)
-    read = core_read(workspace)
+    read = create_core_read(workspace)
 
     content, metadata = asyncio.run(read('one.txt:1; missing.txt; one.txt:1+x; two.txt:2-2'))
     assert '[one.txt]\n1:one' in content
@@ -148,7 +148,7 @@ def test_read_tool_returns_expected_errors_and_allows_later_reads(
     (tmp_path / 'source.txt').write_text('recovered\n')
     (tmp_path / 'binary;name.bin').write_bytes(b'\x00binary')
     workspace = NativeWorkspaceSession(root=tmp_path)
-    read = core_read(workspace)
+    read = create_core_read(workspace)
 
     failed, failed_metadata = asyncio.run(read(path))
     assert failed_metadata['status'] == 'error'
@@ -170,7 +170,7 @@ def test_read_tool_propagates_unexpected_errors_and_cancellation(
     mocker.patch.object(workspace.files, 'read_file', side_effect=error)
 
     with pytest.raises(type(error)):
-        asyncio.run(core_read(workspace)('source.txt'))
+        asyncio.run(create_core_read(workspace)('source.txt'))
     asyncio.run(workspace.close())
 
 
@@ -181,7 +181,7 @@ def test_read_tool_reports_byte_limits_and_empty_files(tmp_path: Path) -> None:
         root=tmp_path,
         policy=WorkspacePolicy(max_read_bytes=3),
     )
-    read = core_read(workspace)
+    read = create_core_read(workspace)
 
     partial, partial_metadata = asyncio.run(read('source.txt:1-3'))
     assert partial.splitlines() == [
@@ -216,7 +216,7 @@ def test_read_tool_renders_directories_as_a_tree(tmp_path: Path) -> None:
     (tmp_path / 'src' / 'pkg' / 'module.py').write_text('value = 1\n')
     (tmp_path / 'src' / 'root.py').write_text('value = 2\n')
     workspace = NativeWorkspaceSession(root=tmp_path)
-    read = core_read(workspace)
+    read = create_core_read(workspace)
 
     directory, metadata = asyncio.run(read('src'))
     nested, _ = asyncio.run(read('file://src/pkg'))

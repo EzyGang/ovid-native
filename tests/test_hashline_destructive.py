@@ -22,13 +22,13 @@ def test_hashline_remove_and_edit_then_move_require_complete_current_source(tmp_
         assert partial.observation is not None
         remove = f'*** Begin Patch\n[remove.txt#{partial.observation.tag}]\nREM\n*** End Patch\n'
         with pytest.raises(WorkspaceUnseenLineError, match='complete workspace file observation'):
-            await workspace.files.hashline(HashlineEditRequest(input=remove))
+            await workspace.files.apply_hashline(HashlineEditRequest(input=remove))
         assert remove_path.exists()
 
         complete = await workspace.files.read_file(WorkspaceFileReadRequest(path='remove.txt'))
         assert complete.observation is not None
         remove = f'*** Begin Patch\n[remove.txt#{complete.observation.tag}]\nREM\n*** End Patch\n'
-        removed = await workspace.files.hashline(HashlineEditRequest(input=remove))
+        removed = await workspace.files.apply_hashline(HashlineEditRequest(input=remove))
         assert not remove_path.exists()
         assert removed.changes[0].operation == 'delete'
 
@@ -39,7 +39,7 @@ def test_hashline_remove_and_edit_then_move_require_complete_current_source(tmp_
             f'*** Begin Patch\n[./move.txt#{observed.observation.tag}]\n'
             f'PUT {locator}.={locator}:\n+after\nMV ./moved.txt\n*** End Patch\n'
         )
-        moved = await workspace.files.hashline(HashlineEditRequest(input=move))
+        moved = await workspace.files.apply_hashline(HashlineEditRequest(input=move))
         assert not move_path.exists()
         assert (tmp_path / 'moved.txt').read_text() == 'after\n'
         assert moved.changes[0].path == 'move.txt'

@@ -5,7 +5,7 @@ use ovid_native_core::{
     normalize_relative, resolve_contained_file,
 };
 
-use crate::workspace::read_ranges::{self, ReadBudget, bounded_render};
+use crate::workspace::read_ranges::{self, ReadBudget, render_bounded};
 use crate::workspace::{
     ReadExtent, WorkspaceBytesRead, WorkspaceError, WorkspaceFileRead, WorkspaceTextSerialization,
     line_hash, read_content,
@@ -20,7 +20,7 @@ pub(crate) fn read_file(
 ) -> Result<WorkspaceFileRead, WorkspaceError> {
     workspace.ensure_open()?;
     let path = normalize_relative(path)?;
-    let policy = workspace.policy()?;
+    let policy = workspace.get_policy()?;
     let target = resolve_contained_file(workspace.root(), &path)?;
     let metadata = fs::metadata(&target)
         .map_err(|error| WorkspaceError::Read(format!("cannot inspect {path}: {error}")))?;
@@ -61,10 +61,10 @@ pub(crate) fn read_file(
     }
     let total_bytes = content.total_bytes;
     let text = NormalizedText::decode(content.bytes)?;
-    let total_lines = text.total_lines();
+    let total_lines = text.count_lines();
     let normalized_ranges = normalize_read_ranges(ranges, total_lines)?;
-    let lines = bounded_render(&text, &normalized_ranges, budget);
-    let visible_ranges = ranges_from_rendered(&lines);
+    let lines = render_bounded(&text, &normalized_ranges, budget);
+    let visible_ranges = collect_ranges_from_rendered(&lines);
     let complete_presentation = total_lines == lines.len()
         && (total_lines == 0
             || visible_ranges
@@ -72,8 +72,8 @@ pub(crate) fn read_file(
                     start: 1,
                     end: total_lines,
                 }]);
-    let generation = workspace.file_generation(&path)?;
-    let observation = Some(workspace.observations()?.record(
+    let generation = workspace.get_file_generation(&path)?;
+    let observation = Some(workspace.lock_observations()?.record(
         &path,
         &text,
         generation,
@@ -146,7 +146,10 @@ fn read_unobserved_file(
         .into_iter()
         .map(|(number, text)| RenderedLine {
             number,
-            short_hash: format!("{:02X}", line_hash::short_line_hash(text.as_bytes())),
+            short_hash: format!(
+                "{:02X}",
+                line_hash::compute_short_line_hash(text.as_bytes())
+            ),
             text,
         })
         .collect();
@@ -212,7 +215,7 @@ fn normalize_read_ranges(
     Ok(merged)
 }
 
-fn ranges_from_rendered(lines: &[RenderedLine]) -> Vec<LineRange> {
+fn collect_ranges_from_rendered(lines: &[RenderedLine]) -> Vec<LineRange> {
     let mut ranges: Vec<LineRange> = Vec::new();
     for line in lines {
         match ranges.last_mut() {

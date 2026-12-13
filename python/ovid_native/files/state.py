@@ -14,7 +14,7 @@ class FilesState:
         edit_mode: EditMode | EditModeId | str,
         edit_policy: EditPolicy | None,
     ) -> None:
-        self.native = _native.files_create(workspace)
+        self.native = _native.create_files_state(workspace)
         self.providers = tuple(providers)
         self.edit_mode = EditModeState(self.native)
         for provider in self.providers:
@@ -26,4 +26,4 @@ class FilesState:
             self.edit_policy.set(edit_policy)
 
     def close(self) -> None:
-        _native.files_close(self.native)
+        _native.close_files_state(self.native)

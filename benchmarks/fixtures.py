@@ -28,7 +28,7 @@ def build_fixtures(root: Path) -> None:
     _build_search_fixture(root / 'search')
     _build_search_source_fixture(root / 'search-medium', 10)
     _build_ast_fixture(root / 'ast')
-    manifest = {**_FIXTURE_CONTRACT, 'digest': _fixture_digest(root)}
+    manifest = {**_FIXTURE_CONTRACT, 'digest': _compute_fixture_digest(root)}
     (root / 'manifest.json').write_text(json.dumps(manifest, indent=2, sort_keys=True) + '\n', encoding='utf-8')
 
 
@@ -63,7 +63,7 @@ def validate_fixtures(root: Path) -> str:
     return digest
 
 
-def _fixture_digest(root: Path) -> str:
+def _compute_fixture_digest(root: Path) -> str:
     digest = hashlib.sha256()
     for path in sorted(root.rglob('*')):
         if not path.is_file() or path.name == 'manifest.json':

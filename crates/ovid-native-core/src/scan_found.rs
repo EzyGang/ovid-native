@@ -35,7 +35,7 @@ pub(crate) fn merge(
         return Err(WorkspaceError::Cancelled);
     }
     let mut skipped = merged.skipped;
-    let mut entries = distinct(
+    let mut entries = collect_distinct(
         merged.kept,
         capacity,
         request.max_files,
@@ -75,10 +75,10 @@ struct Kept {
 }
 
 impl Found {
-    pub(crate) fn beyond(&self, path: &Path) -> bool {
+    pub(crate) fn is_beyond(&self, path: &Path) -> bool {
         self.cutoff
             .as_deref()
-            .is_some_and(|cutoff| path_order(path, cutoff) == Ordering::Greater)
+            .is_some_and(|cutoff| compare_path_order(path, cutoff) == Ordering::Greater)
     }
 
     pub(crate) fn keep(&mut self, entry: WorkspaceEntry, link: Option<PathBuf>, capacity: usize) {
@@ -90,7 +90,7 @@ impl Found {
         let cutoff = last.entry.path.clone();
         self.kept.truncate(capacity);
         self.skipped
-            .retain(|position| path_order(position, &cutoff) == Ordering::Less);
+            .retain(|position| compare_path_order(position, &cutoff) == Ordering::Less);
         self.cutoff = Some(cutoff);
     }
 
@@ -129,7 +129,7 @@ impl Found {
 }
 
 /// Returns the distinct entries before `pending`, in path order when the order changes the result.
-fn distinct(
+fn collect_distinct(
     mut kept: Vec<Kept>,
     capacity: usize,
     max_files: usize,
@@ -137,7 +137,7 @@ fn distinct(
     skipped: &mut Vec<PathBuf>,
 ) -> Vec<WorkspaceEntry> {
     if let Some(pending) = pending {
-        kept.retain(|value| path_order(&value.entry.path, pending) == Ordering::Less);
+        kept.retain(|value| compare_path_order(&value.entry.path, pending) == Ordering::Less);
     }
     if kept.len() > capacity {
         kept.select_nth_unstable(capacity);
@@ -171,7 +171,7 @@ fn distinct(
 ///
 /// A separator compares lower than each byte of a name. The first byte that differs thus gives
 /// the component order without a parse of the components.
-fn path_order(left: &Path, right: &Path) -> Ordering {
+fn compare_path_order(left: &Path, right: &Path) -> Ordering {
     let (left, right) = (
         left.as_os_str().as_encoded_bytes(),
         right.as_os_str().as_encoded_bytes(),
@@ -199,6 +199,6 @@ impl PartialOrd for Kept {
 
 impl Ord for Kept {
     fn cmp(&self, other: &Self) -> Ordering {
-        path_order(&self.entry.path, &other.entry.path)
+        compare_path_order(&self.entry.path, &other.entry.path)
     }
 }

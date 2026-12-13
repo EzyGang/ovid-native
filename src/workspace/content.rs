@@ -67,7 +67,7 @@ pub(crate) fn read_content(
     extent: ReadExtent,
     control: &WorkControl,
 ) -> Result<ContentRead, WorkspaceError> {
-    control.checkpoint().map_err(stopped_error)?;
+    control.check_stopped().map_err(convert_stopped_error)?;
 
     let file = File::open(path)
         .map_err(|error| WorkspaceError::Read(format!("cannot open file: {error}")))?;
@@ -100,7 +100,7 @@ fn read_chunks(
 ) -> Result<(), WorkspaceError> {
     let mut buffer = [0_u8; 64 * 1024];
     loop {
-        control.checkpoint().map_err(stopped_error)?;
+        control.check_stopped().map_err(convert_stopped_error)?;
         let count = reader
             .read(&mut buffer)
             .map_err(|error| WorkspaceError::Read(format!("cannot read file: {error}")))?;
@@ -111,7 +111,7 @@ fn read_chunks(
     }
 }
 
-fn stopped_error(stopped: WorkStopped) -> WorkspaceError {
+fn convert_stopped_error(stopped: WorkStopped) -> WorkspaceError {
     match stopped {
         WorkStopped::Cancelled => WorkspaceError::Cancelled,
         WorkStopped::Deadline => WorkspaceError::Deadline,

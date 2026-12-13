@@ -8,7 +8,10 @@ use crate::search::glob::glob;
 use crate::search::grep::grep;
 use crate::search::types::{GlobRequest, GrepRequest};
 
-fn workspace() -> TempDir {
+mod grep;
+mod grep_stream;
+
+fn create_workspace() -> TempDir {
     let root = tempfile::tempdir().expect("temporary workspace");
     fs::write(
         root.path().join("a.txt"),
@@ -19,7 +22,7 @@ fn workspace() -> TempDir {
     root
 }
 
-pub(super) fn grep_request(pattern: &str) -> GrepRequest {
+pub(super) fn build_grep_request(pattern: &str) -> GrepRequest {
     GrepRequest {
         pattern: pattern.to_owned(),
         paths: vec![".".to_owned()],
@@ -45,7 +48,7 @@ pub(super) fn grep_request(pattern: &str) -> GrepRequest {
     }
 }
 
-fn glob_request(patterns: &[&str]) -> GlobRequest {
+fn build_glob_request(patterns: &[&str]) -> GlobRequest {
     GlobRequest {
         patterns: patterns.iter().map(|value| (*value).to_owned()).collect(),
         include_hidden: false,
@@ -62,12 +65,12 @@ fn glob_request(patterns: &[&str]) -> GlobRequest {
 
 #[test]
 fn glob_discovers_files_directories_and_deduplicates_selections() {
-    let root = workspace();
+    let root = create_workspace();
     fs::create_dir(root.path().join("src")).expect("src directory");
     fs::write(root.path().join("src/lib.rs"), "fn main() {}\n").expect("source");
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
 
-    let result = glob(&workspace, glob_request(&["src", "src/**/*.rs"])).expect("glob");
+    let result = glob(&workspace, build_glob_request(&["src", "src/**/*.rs"])).expect("glob");
     let paths = result
         .0
         .iter()
@@ -81,12 +84,12 @@ fn glob_discovers_files_directories_and_deduplicates_selections() {
 
 #[test]
 fn glob_respects_ignore_hidden_and_result_limits() {
-    let root = workspace();
+    let root = create_workspace();
     fs::write(root.path().join(".gitignore"), "ignored.txt\n").expect("ignore file");
     fs::write(root.path().join("ignored.txt"), "ignored\n").expect("ignored content");
     fs::write(root.path().join(".hidden.txt"), "hidden\n").expect("hidden content");
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
-    let mut request = glob_request(&["."]);
+    let mut request = build_glob_request(&["."]);
     request.limit = 1;
 
     let result = glob(&workspace, request).expect("glob");
@@ -103,9 +106,9 @@ fn glob_respects_ignore_hidden_and_result_limits() {
 
 #[test]
 fn grep_reports_positions_context_and_per_file_truncation() {
-    let root = workspace();
+    let root = create_workspace();
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
-    let mut request = grep_request("needle");
+    let mut request = build_grep_request("needle");
     request.paths = vec!["a.txt".to_owned()];
     request.matches_per_file = 1;
     request.context_before = 1;
@@ -127,9 +130,9 @@ fn grep_reports_positions_context_and_per_file_truncation() {
 
 #[test]
 fn grep_returns_every_complete_line_intersecting_a_multiline_match() {
-    let root = workspace();
+    let root = create_workspace();
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
-    let mut request = grep_request("needle one.*needle two");
+    let mut request = build_grep_request("needle one.*needle two");
     request.paths = vec!["a.txt".to_owned()];
     request.multiline = true;
 
@@ -148,17 +151,17 @@ fn grep_returns_every_complete_line_intersecting_a_multiline_match() {
 
 #[test]
 fn grep_uses_pcre2_and_auto_literal_fallback() {
-    let root = workspace();
+    let root = create_workspace();
     fs::write(root.path().join("pattern.txt"), "foobar\n(\n").expect("patterns");
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
-    let mut pcre = grep_request("foo(?=bar)");
+    let mut pcre = build_grep_request("foo(?=bar)");
     pcre.paths = vec!["pattern.txt".to_owned()];
 
     let pcre_result = grep(&workspace, pcre).expect("PCRE2 grep");
     assert_eq!(pcre_result.1, "pcre2");
     assert_eq!(pcre_result.0[0].1[0].0, "foo");
 
-    let mut auto = grep_request("(");
+    let mut auto = build_grep_request("(");
     auto.paths = vec!["pattern.txt".to_owned()];
     auto.mode = "auto".to_owned();
     let auto_result = grep(&workspace, auto).expect("auto grep");
@@ -169,19 +172,19 @@ fn grep_uses_pcre2_and_auto_literal_fallback() {
 
 #[test]
 fn grep_rejects_invalid_strict_regex() {
-    let root = workspace();
+    let root = create_workspace();
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
 
-    let error = grep(&workspace, grep_request("(")).expect_err("invalid regex");
+    let error = grep(&workspace, build_grep_request("(")).expect_err("invalid regex");
 
     assert!(matches!(error, SearchError::Pattern(_)));
 }
 
 #[test]
 fn grep_paginates_matching_files_and_bounds_hot_files() {
-    let root = workspace();
+    let root = create_workspace();
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
-    let mut first = grep_request("needle");
+    let mut first = build_grep_request("needle");
     first.file_limit = 1;
     first.matches_per_file = 1;
 
@@ -190,7 +193,7 @@ fn grep_paginates_matching_files_and_bounds_hot_files() {
     assert_eq!(first_result.10, Some(1));
     assert!(first_result.11);
 
-    let mut second = grep_request("needle");
+    let mut second = build_grep_request("needle");
     second.file_limit = 1;
     second.file_offset = 1;
     let second_result = grep(&workspace, second).expect("second page");
@@ -199,13 +202,13 @@ fn grep_paginates_matching_files_and_bounds_hot_files() {
 
 #[test]
 fn grep_reports_binary_encoding_and_large_file_coverage() {
-    let root = workspace();
+    let root = create_workspace();
     fs::write(root.path().join("binary.bin"), b"nee\0dle").expect("binary");
     fs::write(root.path().join("encoding.txt"), b"nee\xFFdle").expect("encoding");
     fs::write(root.path().join("large.txt"), "needle trailing data").expect("large");
     fs::write(root.path().join("unicode.txt"), "needleé").expect("unicode");
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
-    let mut request = grep_request("needle");
+    let mut request = build_grep_request("needle");
     request.max_file_bytes = 6;
 
     let result = grep(&workspace, request).expect("grep");
@@ -220,7 +223,7 @@ fn grep_reports_binary_encoding_and_large_file_coverage() {
     assert_eq!(large.5, (6, 20, false));
     assert!(result.11);
 
-    let mut unicode_request = grep_request("needle");
+    let mut unicode_request = build_grep_request("needle");
     unicode_request.paths = vec!["unicode.txt".to_owned()];
     unicode_request.max_file_bytes = 7;
     let unicode = grep(&workspace, unicode_request).expect("Unicode prefix");
@@ -230,10 +233,10 @@ fn grep_reports_binary_encoding_and_large_file_coverage() {
 
 #[test]
 fn grep_skips_large_files_when_requested() {
-    let root = workspace();
+    let root = create_workspace();
     fs::write(root.path().join("large.txt"), "needle trailing data").expect("large");
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
-    let mut request = grep_request("needle");
+    let mut request = build_grep_request("needle");
     request.max_file_bytes = 6;
     request.large_file_mode = "skip".to_owned();
 
@@ -245,10 +248,10 @@ fn grep_skips_large_files_when_requested() {
 
 #[test]
 fn grep_supports_case_insensitive_and_multiline_matching() {
-    let root = workspace();
+    let root = create_workspace();
     fs::write(root.path().join("multi.txt"), "Alpha\nbeta\n").expect("multiline");
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
-    let mut request = grep_request("alpha.*beta");
+    let mut request = build_grep_request("alpha.*beta");
     request.paths = vec!["multi.txt".to_owned()];
     request.case_sensitive = false;
     request.multiline = true;

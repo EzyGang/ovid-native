@@ -1,8 +1,6 @@
 mod content;
 mod directory_read;
 mod directory_tree;
-#[cfg(test)]
-mod directory_tree_tests;
 mod error;
 mod evidence;
 mod file_mutations;
@@ -13,30 +11,20 @@ mod hashline_block;
 mod hashline_locator;
 mod hashline_plan;
 mod hashline_stage;
-#[cfg(test)]
-mod hashline_tests;
 pub(crate) mod hashline_types;
 mod journal;
-#[cfg(test)]
-mod journal_tests;
 mod line_hash;
-#[cfg(test)]
-mod observation_tests;
 mod patch;
 mod patch_commit;
 mod patch_plan;
 pub(crate) mod python;
 mod read_ranges;
 mod rehydration;
-#[cfg(test)]
-mod rehydration_tests;
 mod replace;
 #[cfg(test)]
 mod tests;
 mod text_similarity;
 mod unified_diff;
-#[cfg(test)]
-mod workflow_tests;
 mod workflows;
 mod write;
 
@@ -60,6 +48,7 @@ pub(crate) use rehydration::{RehydrationStatus, rehydrate_observation};
 pub(crate) use replace::replace_text;
 pub(crate) use workflows::{resolve_observation, validate_observed_lines};
 pub(crate) use write::{
-    EditResult, FileChange, FileIdentity, PostEditSource, atomic_replace_path, create_file,
-    ensure_current_file, file_identity, move_file_noclobber, preflight_write, replace_file,
+    EditResult, FileChange, FileIdentity, PostEditSource, create_file, ensure_current_file,
+    move_file_noclobber, preflight_write, read_file_identity, replace_file,
+    replace_path_atomically,
 };

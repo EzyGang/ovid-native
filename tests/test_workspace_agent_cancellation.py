@@ -28,7 +28,7 @@ from ovid_native.command.models import WorkspaceCommandRequest
 from ovid_native.search import SearchCapability
 from ovid_native.workspace.models import WorkspaceCommandProvider
 from ovid_native.workspace.operations import WorkspaceOperation
-from ovid_native.workspace.service import NativeWorkspaceSession, workspace_binding
+from ovid_native.workspace.service import NativeWorkspaceSession, create_workspace_binding
 
 
 class CommandTool(BaseTool[None, WorkspaceCommandRequest, ToolResult]):
@@ -69,14 +69,14 @@ async def cancel_run_during_tool(
         model_factory=cast('ModelFactory', mocker.Mock(build=mocker.AsyncMock(return_value=handle))),
     )
     hook = BaseToolHook[None]()
-    tool_error = mocker.spy(hook, 'on_tool_error')
+    tool_error = mocker.spy(hook, 'handle_tool_error')
     definition = AgentDefinition[None, str](
         model=ModelRef(name='test'),
         deps_type=type(None),
         output_type=str,
         capabilities=(capability,),
         hooks=(hook,),
-        services=AgentServices((workspace_binding(workspace),)),
+        services=AgentServices((create_workspace_binding(workspace),)),
     )
     agent = await factory.build(definition)
 

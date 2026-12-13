@@ -7,7 +7,7 @@ use crate::workspace::hashline_block::resolve_syntax_block;
 use crate::workspace::hashline_types::{
     HashlineContent, HashlineOperation, ResolvedHashlineOperation,
 };
-use crate::workspace::line_hash::short_line_hash;
+use crate::workspace::line_hash::compute_short_line_hash;
 
 pub(crate) fn resolve_operations(
     path: &str,
@@ -20,8 +20,11 @@ pub(crate) fn resolve_operations(
 
     for (order, operation) in operations.iter().enumerate() {
         let item = resolve_operation(path, text, authorization, operation, order)?;
-        if let Some(range) = destructive_range(&item) {
-            if destructive.iter().any(|other| overlaps(range, *other)) {
+        if let Some(range) = get_destructive_range(&item) {
+            if destructive
+                .iter()
+                .any(|other| is_overlapping(range, *other))
+            {
                 return Err(WorkspaceError::Patch(format!(
                     "Hashline destructive locators overlap: {path}"
                 )));
@@ -43,18 +46,18 @@ fn resolve_operation(
 ) -> Result<ResolvedHashlineOperation, WorkspaceError> {
     match operation.kind.as_str() {
         "put_range" => {
-            let (start, end) = range(path, text, authorization, operation)?;
+            let (start, end) = resolve_range(path, text, authorization, operation)?;
             Ok(put(operation, start - 1, Some((start, end)), order))
         }
         "cut_range" => {
-            let (start, end) = range(path, text, authorization, operation)?;
+            let (start, end) = resolve_range(path, text, authorization, operation)?;
             Ok(cut(operation, start, end, order))
         }
         "put_block" | "cut_block" | "put_after_block" => {
             resolve_block(path, text, authorization, operation, order)
         }
         "put_before" | "put_after" => {
-            let line = anchor(path, text, authorization, operation)?;
+            let line = resolve_anchor(path, text, authorization, operation)?;
             let gap = if operation.kind == "put_before" {
                 line - 1
             } else {
@@ -62,7 +65,7 @@ fn resolve_operation(
             };
             Ok(put(operation, gap, None, order))
         }
-        "put_begin" | "put_end" => boundary(path, text, authorization, operation, order),
+        "put_begin" | "put_end" => resolve_boundary(path, text, authorization, operation, order),
         _ => Err(WorkspaceError::Patch(format!(
             "unsupported Hashline operation: {}",
             operation.kind
@@ -70,14 +73,14 @@ fn resolve_operation(
     }
 }
 
-fn range(
+fn resolve_range(
     path: &str,
     text: &NormalizedText,
     authorization: &Authorization,
     operation: &HashlineOperation,
 ) -> Result<(usize, usize), WorkspaceError> {
-    let start = required_line(operation.start, path)?;
-    let end = required_line(operation.end, path)?;
+    let start = require_line(operation.start, path)?;
+    let end = require_line(operation.end, path)?;
     if start > end {
         return Err(WorkspaceError::Patch(format!(
             "Hashline range is reversed: {path}:{start}-{end}"
@@ -96,7 +99,7 @@ fn resolve_block(
     operation: &HashlineOperation,
     order: usize,
 ) -> Result<ResolvedHashlineOperation, WorkspaceError> {
-    let start = anchor(path, text, authorization, operation)?;
+    let start = resolve_anchor(path, text, authorization, operation)?;
     let (block_start, block_end) = resolve_syntax_block(path, &text.source, start)?;
     require_lines(path, text, authorization, block_start, block_end)?;
 
@@ -112,38 +115,38 @@ fn resolve_block(
     }
 }
 
-fn boundary(
+fn resolve_boundary(
     path: &str,
     text: &NormalizedText,
     authorization: &Authorization,
     operation: &HashlineOperation,
     order: usize,
 ) -> Result<ResolvedHashlineOperation, WorkspaceError> {
-    if text.total_lines() == 0 {
+    if text.count_lines() == 0 {
         authorization.require_complete(path)?;
     } else {
         let line = if operation.kind == "put_begin" {
             1
         } else {
-            text.total_lines()
+            text.count_lines()
         };
         require_lines(path, text, authorization, line, line)?;
     }
     let gap = if operation.kind == "put_begin" {
         0
     } else {
-        text.total_lines()
+        text.count_lines()
     };
     Ok(put(operation, gap, None, order))
 }
 
-fn anchor(
+fn resolve_anchor(
     path: &str,
     text: &NormalizedText,
     authorization: &Authorization,
     operation: &HashlineOperation,
 ) -> Result<usize, WorkspaceError> {
-    let line = required_line(operation.start, path)?;
+    let line = require_line(operation.start, path)?;
     validate_hash(path, text, line, operation.start_hash.as_deref())?;
     require_lines(path, text, authorization, line, line)?;
     Ok(line)
@@ -155,12 +158,12 @@ fn validate_hash(
     line: usize,
     expected: Option<&str>,
 ) -> Result<(), WorkspaceError> {
-    let source = text.line(line).ok_or_else(|| {
+    let source = text.get_line(line).ok_or_else(|| {
         WorkspaceError::ObservedLineChanged(format!(
             "Hashline anchor no longer exists; reread {path}:{line}"
         ))
     })?;
-    let actual = format!("{:02X}", short_line_hash(source.as_bytes()));
+    let actual = format!("{:02X}", compute_short_line_hash(source.as_bytes()));
     if expected.is_some_and(|value| !value.eq_ignore_ascii_case(&actual)) {
         return Err(WorkspaceError::ObservedLineChanged(format!(
             "Hashline anchor hash changed; reread {path}:{line}"
@@ -179,7 +182,7 @@ fn require_lines(
     Ok(authorization.require_lines(path, text, &(start..=end).collect::<HashSet<_>>())?)
 }
 
-fn required_line(value: Option<usize>, path: &str) -> Result<usize, WorkspaceError> {
+fn require_line(value: Option<usize>, path: &str) -> Result<usize, WorkspaceError> {
     value.filter(|line| *line > 0).ok_or_else(|| {
         WorkspaceError::Patch(format!("Hashline locator is missing a line number: {path}"))
     })
@@ -218,7 +221,7 @@ fn cut(
     }
 }
 
-fn destructive_range(operation: &ResolvedHashlineOperation) -> Option<(usize, usize)> {
+fn get_destructive_range(operation: &ResolvedHashlineOperation) -> Option<(usize, usize)> {
     match operation {
         ResolvedHashlineOperation::Put {
             remove: Some(range),
@@ -229,6 +232,6 @@ fn destructive_range(operation: &ResolvedHashlineOperation) -> Option<(usize, us
     }
 }
 
-fn overlaps(left: (usize, usize), right: (usize, usize)) -> bool {
+fn is_overlapping(left: (usize, usize), right: (usize, usize)) -> bool {
     left.0 <= right.1 && right.0 <= left.1
 }

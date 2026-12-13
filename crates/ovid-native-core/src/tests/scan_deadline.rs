@@ -6,15 +6,16 @@ use std::time::{Duration, Instant};
 
 use tempfile::TempDir;
 
-use crate::scan_tests::{request, sequential_scan};
 use crate::{Cancellation, WorkCompletion, WorkControl, Workspace, WorkspaceError};
+
+use super::scan::{build_request, scan_sequentially};
 
 #[test]
 fn deadline_scan_returns_a_path_ordered_prefix() {
-    let root = large_fixture();
+    let root = create_large_fixture();
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
-    let request = request(&["."]);
-    let full = sequential_scan(&workspace, &request).expect("full scan");
+    let request = build_request(&["."]);
+    let full = scan_sequentially(&workspace, &request).expect("full scan");
     let mut walk_order = full
         .entries
         .iter()
@@ -40,7 +41,7 @@ fn deadline_scan_returns_a_path_ordered_prefix() {
 
 #[test]
 fn scan_observes_cancellation_within_50_ms() {
-    let root = large_fixture();
+    let root = create_large_fixture();
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
     let cancellation = Cancellation::new();
     let (started, receiver) = mpsc::channel();
@@ -49,7 +50,7 @@ fn scan_observes_cancellation_within_50_ms() {
         thread::spawn(move || {
             loop {
                 let _ = started.send(());
-                if let Err(error) = workspace.scan(&request(&["."]), &control) {
+                if let Err(error) = workspace.scan(&build_request(&["."]), &control) {
                     return (error, Instant::now());
                 }
             }
@@ -66,7 +67,7 @@ fn scan_observes_cancellation_within_50_ms() {
     assert!(observed.duration_since(cancelled) < Duration::from_millis(50));
 }
 
-fn large_fixture() -> TempDir {
+fn create_large_fixture() -> TempDir {
     let root = tempfile::tempdir().expect("workspace");
     for directory in ["a", "a/a", "a-b", "b", "b/a.rs"] {
         fs::create_dir_all(root.path().join(directory)).expect("directory");

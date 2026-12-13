@@ -35,7 +35,7 @@ pub(crate) fn search_entry(
     searcher: &mut Searcher,
     control: &WorkControl,
 ) -> Outcome {
-    match control.checkpoint() {
+    match control.check_stopped() {
         Ok(()) => (),
         Err(WorkStopped::Cancelled) => return Outcome::Failed(SearchError::Cancelled),
         Err(WorkStopped::Deadline) => return Outcome::Deadline,
@@ -91,7 +91,7 @@ fn search_file(
         }
         Err(_) => return Ok(FileSearch::Encoding),
     };
-    let line_starts = line_starts(source);
+    let line_starts = find_line_starts(source);
     let collected = match matcher {
         CompiledMatcher::Rust(matcher) => {
             collect_matches(matcher, searcher, source.as_bytes(), request, control)?
@@ -125,28 +125,28 @@ fn build_match(
     range: Range<usize>,
     request: &GrepRequest,
 ) -> NativeGrepMatch {
-    let start_line = line_index(line_starts, range.start);
+    let start_line = find_line_index(line_starts, range.start);
     let matched_end = if range.end > range.start {
         range.end - 1
     } else {
         range.start
     };
-    let end_line = line_index(line_starts, matched_end);
+    let end_line = find_line_index(line_starts, matched_end);
     let (line_text, line_truncated) =
-        display_line(source, line_starts, start_line, request.max_line_characters);
-    let matched_lines = context_lines(
+        build_display_line(source, line_starts, start_line, request.max_line_characters);
+    let matched_lines = collect_context_lines(
         source,
         line_starts,
         start_line..end_line + 1,
         request.max_line_characters,
     );
-    let context_before = context_lines(
+    let context_before = collect_context_lines(
         source,
         line_starts,
         start_line.saturating_sub(request.context_before)..start_line,
         request.max_line_characters,
     );
-    let context_after = context_lines(
+    let context_after = collect_context_lines(
         source,
         line_starts,
         (end_line + 1)..(end_line + 1 + request.context_after).min(line_starts.len()),
@@ -156,8 +156,8 @@ fn build_match(
     (
         source[range.clone()].to_owned(),
         (
-            position(source, line_starts, range.start),
-            position(source, line_starts, range.end),
+            compute_position(source, line_starts, range.start),
+            compute_position(source, line_starts, range.end),
         ) as NativeGrepRange,
         line_text,
         line_truncated,
@@ -167,7 +167,7 @@ fn build_match(
     )
 }
 
-fn line_starts(source: &str) -> Vec<usize> {
+fn find_line_starts(source: &str) -> Vec<usize> {
     let mut starts = vec![0];
     starts.extend(
         source
@@ -178,19 +178,19 @@ fn line_starts(source: &str) -> Vec<usize> {
     starts
 }
 
-fn line_index(starts: &[usize], offset: usize) -> usize {
+fn find_line_index(starts: &[usize], offset: usize) -> usize {
     starts
         .partition_point(|start| *start <= offset)
         .saturating_sub(1)
 }
 
-fn position(source: &str, starts: &[usize], offset: usize) -> NativeGrepPosition {
-    let index = line_index(starts, offset);
+fn compute_position(source: &str, starts: &[usize], offset: usize) -> NativeGrepPosition {
+    let index = find_line_index(starts, offset);
     let column = source[starts[index]..offset].chars().count() + 1;
     (index + 1, column, offset)
 }
 
-fn context_lines(
+fn collect_context_lines(
     source: &str,
     starts: &[usize],
     range: Range<usize>,
@@ -199,13 +199,13 @@ fn context_lines(
     range
         .filter(|index| *index < starts.len())
         .map(|index| {
-            let (text, truncated) = display_line(source, starts, index, max_characters);
+            let (text, truncated) = build_display_line(source, starts, index, max_characters);
             (index + 1, text, truncated)
         })
         .collect()
 }
 
-fn display_line(
+fn build_display_line(
     source: &str,
     starts: &[usize],
     index: usize,

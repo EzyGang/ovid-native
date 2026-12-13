@@ -36,15 +36,15 @@ _SLEEPER = 'import os, time; print("pid", os.getpid(), flush=True); time.sleep(6
 
 def test_server_job_is_reachable_and_kill_frees_its_port(tmp_path: Path) -> None:
     async def run() -> None:
-        session = _session(tmp_path)
+        session = _create_session(tmp_path)
         try:
             jobs = session.command_jobs
-            started = await jobs.start(WorkspaceCommandJobRequest(command=_python(_SERVER, '-u')))
+            started = await jobs.start(WorkspaceCommandJobRequest(command=_build_python_command(_SERVER, '-u')))
             output = await _read_until(jobs, started.job_id, r'port (\d+)')
-            port = int(_match(output, r'port (\d+)'))
-            pid = int(_match(output, r'pid (\d+)'))
+            port = int(_find_match_group(output, r'port (\d+)'))
+            pid = int(_find_match_group(output, r'pid (\d+)'))
             fetch = f'import urllib.request; print(urllib.request.urlopen("http://127.0.0.1:{port}/").status)'
-            fetched = await session.command.execute(WorkspaceCommandRequest(command=_python(fetch)))
+            fetched = await session.command.execute(WorkspaceCommandRequest(command=_build_python_command(fetch)))
 
             await jobs.signal(started.job_id, 'kill')
             stopped = await jobs.wait(started.job_id, timeout_seconds=10)
@@ -55,7 +55,7 @@ def test_server_job_is_reachable_and_kill_frees_its_port(tmp_path: Path) -> None
         assert fetched.tail.strip() == '200'
         assert stopped.status == 'killed'
         assert stopped.exit_code is None
-        assert _ends_within((pid,), seconds=2)
+        assert _has_ended_within((pid,), seconds=2)
         with pytest.raises(OSError):
             socket.create_connection(('127.0.0.1', port), timeout=1).close()
 
@@ -67,16 +67,18 @@ def test_poll_returns_new_bytes_and_overflow_keeps_the_head(tmp_path: Path) -> N
     flood = 'import sys; sys.stdout.buffer.write(bytes(97 + index % 26 for index in range(2_097_152)))'
 
     async def run() -> None:
-        session = _session(tmp_path)
+        session = _create_session(tmp_path)
         try:
             jobs = session.command_jobs
-            echo = await jobs.start(WorkspaceCommandJobRequest(command=_python('print(input().upper())', '-u')))
+            echo = await jobs.start(
+                WorkspaceCommandJobRequest(command=_build_python_command('print(input().upper())', '-u'))
+            )
             before = await jobs.poll(echo.job_id)
             await jobs.write(echo.job_id, 'ovid\n')
             await jobs.wait(echo.job_id, timeout_seconds=10)
             after = await jobs.poll(echo.job_id, offset=before.next_offset)
             again = await jobs.poll(echo.job_id, offset=after.next_offset)
-            large = await jobs.start(WorkspaceCommandJobRequest(command=_python(flood)))
+            large = await jobs.start(WorkspaceCommandJobRequest(command=_build_python_command(flood)))
             overflowed = await jobs.wait(large.job_id, timeout_seconds=30)
             listed = await jobs.list()
         finally:
@@ -101,16 +103,16 @@ def test_poll_returns_new_bytes_and_overflow_keeps_the_head(tmp_path: Path) -> N
 
 def test_session_close_ends_every_job_quickly(tmp_path: Path) -> None:
     async def run() -> None:
-        session = _session(tmp_path)
+        session = _create_session(tmp_path)
         jobs = session.command_jobs
         pids = []
         for _ in range(2):
-            started = await jobs.start(WorkspaceCommandJobRequest(command=_python(_SLEEPER)))
-            pids.append(int(_match(await _read_until(jobs, started.job_id, r'pid (\d+)'), r'pid (\d+)')))
+            started = await jobs.start(WorkspaceCommandJobRequest(command=_build_python_command(_SLEEPER)))
+            pids.append(int(_find_match_group(await _read_until(jobs, started.job_id, r'pid (\d+)'), r'pid (\d+)')))
 
         closing = time.monotonic()
         await session.close()
-        assert _ends_within(pids, seconds=2 - (time.monotonic() - closing))
+        assert _has_ended_within(pids, seconds=2 - (time.monotonic() - closing))
         with pytest.raises(CommandClosedError):
             await jobs.poll(1)
 
@@ -119,15 +121,17 @@ def test_session_close_ends_every_job_quickly(tmp_path: Path) -> None:
 
 def test_ninth_running_job_is_rejected_and_finished_jobs_do_not_count(tmp_path: Path) -> None:
     async def run() -> None:
-        session = _session(tmp_path)
+        session = _create_session(tmp_path)
         try:
             jobs = session.command_jobs
             finished = await jobs.start(WorkspaceCommandJobRequest(command='exit 3'))
             assert (await jobs.wait(finished.job_id, timeout_seconds=10)).exit_code == 3
-            running = [await jobs.start(WorkspaceCommandJobRequest(command=_python(_SLEEPER))) for _ in range(8)]
+            running = [
+                await jobs.start(WorkspaceCommandJobRequest(command=_build_python_command(_SLEEPER))) for _ in range(8)
+            ]
 
             with pytest.raises(CommandJobLimitError, match='at most 8'):
-                await jobs.start(WorkspaceCommandJobRequest(command=_python(_SLEEPER)))
+                await jobs.start(WorkspaceCommandJobRequest(command=_build_python_command(_SLEEPER)))
             await jobs.signal(running[0].job_id, 'terminate')
             replacement = await jobs.start(WorkspaceCommandJobRequest(command='true'))
         finally:
@@ -140,12 +144,14 @@ def test_ninth_running_job_is_rejected_and_finished_jobs_do_not_count(tmp_path: 
 
 def test_job_timeout_and_typed_failures(tmp_path: Path) -> None:
     async def run() -> None:
-        session = _session(tmp_path)
+        session = _create_session(tmp_path)
         try:
             jobs = session.command_jobs
-            slow = await jobs.start(WorkspaceCommandJobRequest(command=_python(_SLEEPER), timeout_seconds=1))
+            slow = await jobs.start(
+                WorkspaceCommandJobRequest(command=_build_python_command(_SLEEPER), timeout_seconds=1)
+            )
             timed_out = await jobs.wait(slow.job_id, timeout_seconds=10, strip_ansi=True)
-            pending = await jobs.start(WorkspaceCommandJobRequest(command=_python(_SLEEPER)))
+            pending = await jobs.start(WorkspaceCommandJobRequest(command=_build_python_command(_SLEEPER)))
             unfinished = await jobs.wait(pending.job_id, timeout_seconds=0)
 
             with pytest.raises(CommandJobNotFoundError, match='99'):
@@ -184,12 +190,12 @@ def test_command_jobs_operation_can_be_disabled(tmp_path: Path) -> None:
     asyncio.run(run())
 
 
-def _session(root: Path) -> NativeWorkspaceSession:
+def _create_session(root: Path) -> NativeWorkspaceSession:
     operations = frozenset((WorkspaceOperation.COMMAND, WorkspaceOperation.COMMAND_JOBS))
     return NativeWorkspaceSession(root=root, enabled_operations=operations)
 
 
-def _python(script: str, *options: str) -> str:
+def _build_python_command(script: str, *options: str) -> str:
     return shlex.join((sys.executable, *options, '-c', script))
 
 
@@ -207,13 +213,13 @@ async def _read_until(jobs: WorkspaceCommandJobsProvider, job_id: int, pattern: 
     raise AssertionError(f'{pattern!r} did not appear in {output!r}')
 
 
-def _match(output: str, pattern: str) -> str:
+def _find_match_group(output: str, pattern: str) -> str:
     match = re.search(pattern, output)
     assert match is not None
     return match.group(1)
 
 
-def _ends_within(pids: tuple[int, ...] | list[int], *, seconds: float) -> bool:
+def _has_ended_within(pids: tuple[int, ...] | list[int], *, seconds: float) -> bool:
     deadline = time.monotonic() + seconds
     while any(_is_alive(pid) for pid in pids):
         if time.monotonic() >= deadline:

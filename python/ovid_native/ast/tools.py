@@ -62,7 +62,9 @@ class AstGrepTool[Deps](WorkspaceSourceTool[Deps, WorkspaceAstProvider, AstSearc
     ) -> AstSearchToolResult:
         del context
         result = await self._provider.search(arguments)
-        return await self._present_result(result, _ast_source_groups, _ast_notices(result, arguments.offset))
+        return await self._present_result(
+            result, _build_ast_source_groups, _build_ast_notices(result, arguments.offset)
+        )
 
 
 class AstSourceToolset[Deps](WorkspaceSourceToolset[Deps, WorkspaceAstProvider]):
@@ -80,7 +82,7 @@ class AstEditPreviewTool[Deps](
     effect = ToolEffect(kind='read', replay='safe')
     timeout_seconds = 30.0
 
-    async def _content(self, arguments: AstRewritePreviewRequest) -> AstRewritePreviewToolContent:
+    async def _build_content(self, arguments: AstRewritePreviewRequest) -> AstRewritePreviewToolContent:
         return AstRewritePreviewToolContent(preview=await self._provider.preview_rewrite(arguments))
 
 
@@ -96,11 +98,11 @@ class AstEditApplyTool[Deps](
     effect = ToolEffect(kind='workspace_write', replay='unsafe')
     timeout_seconds = 30.0
 
-    async def _content(self, arguments: AstRewriteApplyRequest) -> AstRewriteApplyToolContent:
+    async def _build_content(self, arguments: AstRewriteApplyRequest) -> AstRewriteApplyToolContent:
         return AstRewriteApplyToolContent(result=await self._provider.apply_rewrite(arguments))
 
 
-def _ast_notices(result: AstSearchResult, offset: int) -> list[str]:
+def _build_ast_notices(result: AstSearchResult, offset: int) -> list[str]:
     shown_end = offset + len(result.matches)
     rows: list[str] = []
     if not result.matches:
@@ -122,7 +124,7 @@ def _ast_notices(result: AstSearchResult, offset: int) -> list[str]:
     return rows
 
 
-async def _ast_source_groups(
+async def _build_ast_source_groups(
     result: AstSearchResult,
     presenter: WorkspaceSourcePresenter,
 ) -> tuple[EditableSourceGroup, ...]:

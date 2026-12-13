@@ -1,7 +1,7 @@
 from ovid_native.ast.capability import AstCapability as AstCapability
 from ovid_native.ast.engine import AstEngine as AstEngine
-from ovid_native.ast.engine import ast_grep_version as ast_grep_version
-from ovid_native.ast.engine import supported_ast_languages as supported_ast_languages
+from ovid_native.ast.engine import get_ast_grep_version as get_ast_grep_version
+from ovid_native.ast.engine import list_supported_ast_languages as list_supported_ast_languages
 from ovid_native.ast.errors import AstConfigurationError as AstConfigurationError
 from ovid_native.ast.errors import AstError as AstError
 from ovid_native.ast.errors import AstLanguageError as AstLanguageError
