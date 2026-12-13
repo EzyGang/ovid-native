@@ -12,17 +12,17 @@ pub(crate) struct Inspected {
     pub group: i32,
 }
 
-pub(crate) fn identity(pid: u32) -> Option<ProcessIdentity> {
+pub(crate) fn find_identity(pid: u32) -> Option<ProcessIdentity> {
     processes::inspect(pid).map(|process| process.identity)
 }
 
-pub(crate) fn boot_id() -> Option<String> {
-    processes::boot_id()
+pub(crate) fn read_boot_id() -> Option<String> {
+    processes::read_boot_id()
 }
 
 /// Reads the process list, which skips zombies, so a group of zombies has no live member.
-pub(crate) fn group_has_live_member(group: i32) -> bool {
-    processes::group_members(&[group])
+pub(crate) fn has_live_group_member(group: i32) -> bool {
+    processes::list_group_members(&[group])
         .get(&group)
         .is_some_and(|members| !members.is_empty())
 }
@@ -32,7 +32,8 @@ pub(crate) fn sample(scopes: &[&ProcessScope]) -> Vec<ScopeMembers> {
         .iter()
         .map(|scope| scope.read_members(unix::group).flatten())
         .collect::<Vec<_>>();
-    let members = processes::group_members(&groups.iter().flatten().copied().collect::<Vec<_>>());
+    let members =
+        processes::list_group_members(&groups.iter().flatten().copied().collect::<Vec<_>>());
     groups
         .into_iter()
         .map(|group| ScopeMembers {

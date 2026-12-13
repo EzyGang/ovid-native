@@ -60,7 +60,7 @@ pub(crate) fn spawn(
 
 impl Console {
     pub(crate) fn resize(&self, size: TerminalSize) -> io::Result<()> {
-        let window = window(size);
+        let window = build_winsize(size);
         // SAFETY: The descriptor is an open terminal master and the pointer refers to `window`.
         if unsafe {
             libc::ioctl(
@@ -88,7 +88,7 @@ impl Process {
 fn open(size: TerminalSize) -> io::Result<(OwnedFd, OwnedFd)> {
     let mut master = -1;
     let mut slave = -1;
-    let mut window = window(size);
+    let mut window = build_winsize(size);
     // SAFETY: The out pointers are valid. A null name and null terminal settings are allowed.
     let opened = unsafe {
         libc::openpty(
@@ -113,7 +113,7 @@ fn open(size: TerminalSize) -> io::Result<(OwnedFd, OwnedFd)> {
     Ok((master, slave))
 }
 
-const fn window(size: TerminalSize) -> libc::winsize {
+const fn build_winsize(size: TerminalSize) -> libc::winsize {
     libc::winsize {
         ws_row: size.rows,
         ws_col: size.cols,

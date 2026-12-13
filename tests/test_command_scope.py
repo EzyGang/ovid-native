@@ -26,9 +26,9 @@ _PARENT = (
 
 def test_commands_from_two_sessions_run_at_the_same_time(tmp_path: Path) -> None:
     async def run() -> None:
-        first = _session(tmp_path)
-        second = _session(tmp_path)
-        request = WorkspaceCommandRequest(command=_python('import time; time.sleep(2)'))
+        first = _create_session(tmp_path)
+        second = _create_session(tmp_path)
+        request = WorkspaceCommandRequest(command=_build_python_command('import time; time.sleep(2)'))
         started = time.monotonic()
         try:
             results = await asyncio.gather(first.command.execute(request), second.command.execute(request))
@@ -51,11 +51,12 @@ def test_host_process_survives_the_command(
     tmp_path: Path, command_seconds: int, timeout_seconds: int, cancel: bool
 ) -> None:
     async def run() -> None:
-        session = _session(tmp_path)
+        session = _create_session(tmp_path)
         task = asyncio.create_task(
             session.command.execute(
                 WorkspaceCommandRequest(
-                    command=_python(f'import time; time.sleep({command_seconds})'), timeout_seconds=timeout_seconds
+                    command=_build_python_command(f'import time; time.sleep({command_seconds})'),
+                    timeout_seconds=timeout_seconds,
                 )
             )
         )
@@ -95,8 +96,8 @@ def test_timed_out_command_leaves_no_process_from_its_tree(tmp_path: Path, comma
 
 
 def test_pipeline_of_external_commands_passes_output(tmp_path: Path) -> None:
-    producer = _python("print('alpha')")
-    consumer = _python('import sys; print(sys.stdin.read().strip().upper())')
+    producer = _build_python_command("print('alpha')")
+    consumer = _build_python_command('import sys; print(sys.stdin.read().strip().upper())')
 
     result = _execute(tmp_path, f'{producer} | {consumer}')
 
@@ -104,17 +105,17 @@ def test_pipeline_of_external_commands_passes_output(tmp_path: Path) -> None:
     assert result.exit_code == 0
 
 
-def _session(root: Path) -> NativeWorkspaceSession:
+def _create_session(root: Path) -> NativeWorkspaceSession:
     return NativeWorkspaceSession(root=root, enabled_operations=frozenset((WorkspaceOperation.COMMAND,)))
 
 
-def _python(script: str) -> str:
+def _build_python_command(script: str) -> str:
     return f'{shlex.quote(sys.executable)} -c {shlex.quote(script)}'
 
 
 def _execute(root: Path, command: str, *, timeout_seconds: float = 30) -> WorkspaceCommandResult:
     async def run() -> WorkspaceCommandResult:
-        session = _session(root)
+        session = _create_session(root)
         try:
             return await session.command.execute(
                 WorkspaceCommandRequest(command=command, timeout_seconds=timeout_seconds)

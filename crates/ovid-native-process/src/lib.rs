@@ -17,14 +17,14 @@ mod linux_processes;
 mod macos_processes;
 mod orphans;
 mod terminal;
+#[cfg(test)]
+mod tests;
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
 mod unix_orphans;
 #[cfg(unix)]
 mod unix_terminal;
-#[cfg(all(test, unix))]
-mod unix_tests;
 #[cfg(unix)]
 use unix as platform;
 #[cfg(windows)]
@@ -38,7 +38,7 @@ mod windows_terminal;
 #[cfg(windows)]
 use windows as platform;
 
-pub use orphans::{ProcessIdentity, ScopeMembers, boot_id, sample_scopes, stop_orphans};
+pub use orphans::{ProcessIdentity, ScopeMembers, read_boot_id, sample_scopes, stop_orphans};
 pub use terminal::{Terminal, TerminalChild, TerminalOutput, TerminalProcess, TerminalSize};
 
 /// Owns every process that one command starts.
@@ -77,7 +77,7 @@ impl ProcessScope {
     /// On Linux, the child gets `SIGKILL` when the thread that calls this method exits, and it
     /// exits at once if the host is already gone. Call it from a thread that outlives the child.
     pub fn spawn(&self, command: Command, kill_on_drop: bool) -> io::Result<(Child, Option<i32>)> {
-        platform::spawn(&mut self.open_state()?.members, command, kill_on_drop)
+        platform::spawn(&mut self.lock_open_state()?.members, command, kill_on_drop)
     }
 
     /// Starts `command` attached to a new pseudoterminal inside the scope.
@@ -92,7 +92,7 @@ impl ProcessScope {
         command: Command,
         size: TerminalSize,
     ) -> io::Result<TerminalProcess> {
-        platform::spawn_terminal(&mut self.open_state()?.members, command, size)
+        platform::spawn_terminal(&mut self.lock_open_state()?.members, command, size)
     }
 
     /// Stops every process in the scope and refuses later spawns.
@@ -102,13 +102,13 @@ impl ProcessScope {
     /// members are not reaped. On Windows, the scope stops the job at once. This call blocks the
     /// thread for at most `grace`.
     pub fn terminate(&self, grace: Duration) -> io::Result<()> {
-        let mut state = self.state()?;
+        let mut state = self.lock_state()?;
         state.terminated = true;
         platform::terminate(&mut state.members, grace)
     }
 
-    fn open_state(&self) -> io::Result<MutexGuard<'_, ScopeState>> {
-        let state = self.state()?;
+    fn lock_open_state(&self) -> io::Result<MutexGuard<'_, ScopeState>> {
+        let state = self.lock_state()?;
         if state.terminated {
             return Err(io::Error::other("process scope is terminated"));
         }
@@ -119,10 +119,10 @@ impl ProcessScope {
     where
         F: FnOnce(&platform::Members) -> T,
     {
-        self.state().ok().map(|state| read(&state.members))
+        self.lock_state().ok().map(|state| read(&state.members))
     }
 
-    fn state(&self) -> io::Result<MutexGuard<'_, ScopeState>> {
+    fn lock_state(&self) -> io::Result<MutexGuard<'_, ScopeState>> {
         self.state
             .lock()
             .map_err(|_| io::Error::other("process scope state is poisoned"))

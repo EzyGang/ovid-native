@@ -90,24 +90,26 @@ class CommandEngine:
             request.max_buffer_bytes,
             request.owner_tag,
         )
-        values = await self._job_operation(lambda: self._jobs.start(native_request))
-        self._job_paths[values[0]] = self._command_path(request.cwd)
-        return self._snapshot(values)
+        values = await self._run_job_operation(lambda: self._jobs.start(native_request))
+        self._job_paths[values[0]] = self._resolve_command_path(request.cwd)
+        return self._convert_snapshot(values)
 
     async def poll(self, job_id: int, *, offset: int = 0, strip_ansi: bool = False) -> WorkspaceCommandJobSnapshot:
         _require_range('offset', offset, 0, _MAX_OFFSET)
-        return self._snapshot(await self._job_operation(lambda: self._jobs.poll(job_id, offset, strip_ansi)))
+        return self._convert_snapshot(
+            await self._run_job_operation(lambda: self._jobs.poll(job_id, offset, strip_ansi))
+        )
 
     async def write(self, job_id: int, data: str) -> None:
-        await self._job_operation(lambda: self._jobs.write(job_id, data))
+        await self._run_job_operation(lambda: self._jobs.write(job_id, data))
 
     async def resize(self, job_id: int, *, cols: int, rows: int) -> None:
         _require_range('cols', cols, 1, 1_000)
         _require_range('rows', rows, 1, 1_000)
-        await self._job_operation(lambda: self._jobs.resize(job_id, cols, rows))
+        await self._run_job_operation(lambda: self._jobs.resize(job_id, cols, rows))
 
     async def signal(self, job_id: int, signal: CommandJobSignal) -> None:
-        await self._job_operation(lambda: self._jobs.signal(job_id, signal))
+        await self._run_job_operation(lambda: self._jobs.signal(job_id, signal))
 
     async def wait(
         self,
@@ -125,10 +127,10 @@ class CommandEngine:
             cancellation=cancellation,
             translator=_ERROR_TRANSLATOR,
         )
-        return self._snapshot(values)
+        return self._convert_snapshot(values)
 
     async def list(self) -> tuple[WorkspaceCommandJobSnapshot, ...]:
-        return tuple(self._snapshot(values) for values in await self._job_operation(self._jobs.list_jobs))
+        return tuple(self._convert_snapshot(values) for values in await self._run_job_operation(self._jobs.list_jobs))
 
     async def close(self) -> None:
         async with self._condition:
@@ -141,7 +143,7 @@ class CommandEngine:
     async def reap_orphans(self) -> WorkspaceReapReport:
         return await reap_orphans(self._workspace)
 
-    async def _job_operation[Result](self, operation: Callable[[], Result]) -> Result:
+    async def _run_job_operation[Result](self, operation: Callable[[], Result]) -> Result:
         return await run_native_translated(operation, translator=_ERROR_TRANSLATOR)
 
     async def _run(
@@ -161,19 +163,19 @@ class CommandEngine:
         )
         try:
             result = await run_native_translated(
-                lambda: _native.command_execute(self._workspace, native_request),
+                lambda: _native.execute_command(self._workspace, native_request),
                 cancellation=cancellation,
                 translator=_ERROR_TRANSLATOR,
             )
         except CommandCancelledError, asyncio.CancelledError:
-            self._invalidate(self._command_path(request.cwd), _native.workspace_revision(self._workspace))
+            self._invalidate(self._resolve_command_path(request.cwd), _native.get_workspace_revision(self._workspace))
             raise
-        self._invalidate(self._command_path(request.cwd), result[6])
+        self._invalidate(self._resolve_command_path(request.cwd), result[6])
         return result
 
-    def _snapshot(self, values: _native.NativeCommandJobSnapshot) -> WorkspaceCommandJobSnapshot:
+    def _convert_snapshot(self, values: _native.NativeCommandJobSnapshot) -> WorkspaceCommandJobSnapshot:
         if values[1] != 'running' and (path := self._job_paths.pop(values[0], None)) is not None:
-            self._invalidate(path, _native.workspace_revision(self._workspace))
+            self._invalidate(path, _native.get_workspace_revision(self._workspace))
         return WorkspaceCommandJobSnapshot(
             job_id=values[0],
             status=values[1],
@@ -186,7 +188,7 @@ class CommandEngine:
             wall_time_ms=values[8],
         )
 
-    def _command_path(self, cwd: str | None) -> str:
+    def _resolve_command_path(self, cwd: str | None) -> str:
         return (self._root / (cwd or '.')).resolve().relative_to(self._root).as_posix()
 
     def _invalidate(self, path: str, revision: int) -> None:
@@ -208,7 +210,7 @@ async def reap_orphans(workspace: _native.NativeWorkspace) -> WorkspaceReapRepor
     Reaping is explicit. An application that wants processes to outlive a crashed host does not call it.
     """
     stopped, skipped_live_owners = await run_native_translated(
-        lambda: _native.command_reap_orphans(workspace),
+        lambda: _native.reap_command_orphans(workspace),
         translator=_ERROR_TRANSLATOR,
     )
     return WorkspaceReapReport(

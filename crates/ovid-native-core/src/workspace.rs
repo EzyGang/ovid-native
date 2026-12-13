@@ -6,7 +6,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use fs2::FileExt;
 
-use crate::{ObservationLedger, PolicyGeneration, WorkspaceError, WorkspacePolicy, path, sha256};
+use crate::{
+    ObservationLedger, PolicyGeneration, WorkspaceError, WorkspacePolicy, compute_sha256, path,
+};
 
 /// A shared handle to one workspace root.
 ///
@@ -53,7 +55,10 @@ impl Workspace {
     ///
     /// Returns [`WorkspaceError::Configuration`] when `value` is not an existing directory.
     pub fn new(value: &str, state_dir: Option<PathBuf>) -> Result<Self, WorkspaceError> {
-        Ok(Self::with_root(path::canonical_root(value)?, state_dir))
+        Ok(Self::with_root(
+            path::resolve_canonical_root(value)?,
+            state_dir,
+        ))
     }
 
     /// Opens the workspace at a `root` that the caller already made canonical.
@@ -110,7 +115,7 @@ impl Workspace {
     /// The call blocks until no other thread or process holds the lock. Returns
     /// [`WorkspaceError::Closed`] for a closed workspace and [`WorkspaceError::Write`] when the
     /// lock file fails.
-    pub fn write_guard(&self) -> Result<WorkspaceWriteGuard, WorkspaceError> {
+    pub fn acquire_write_guard(&self) -> Result<WorkspaceWriteGuard, WorkspaceError> {
         self.ensure_open()?;
         let locked = self.lock(&self.state.write_locked)?;
         let mut locked = self
@@ -127,7 +132,7 @@ impl Workspace {
         };
         let name = format!(
             "ovid-native-workspace-{}.lock",
-            sha256(self.root().to_string_lossy().as_bytes())
+            compute_sha256(self.root().to_string_lossy().as_bytes())
         );
         let file = OpenOptions::new()
             .create(true)
@@ -150,20 +155,20 @@ impl Workspace {
     /// Locks and returns the observation ledger of the workspace.
     ///
     /// Release the guard before a call that locks the ledger again.
-    pub fn observations(&self) -> Result<MutexGuard<'_, ObservationLedger>, WorkspaceError> {
+    pub fn lock_observations(&self) -> Result<MutexGuard<'_, ObservationLedger>, WorkspaceError> {
         self.ensure_open()?;
         self.lock(&self.state.observations)
     }
 
     /// Returns the generation of the normalized workspace-relative `path`.
-    pub fn file_generation(&self, path: &str) -> Result<u64, WorkspaceError> {
+    pub fn get_file_generation(&self, path: &str) -> Result<u64, WorkspaceError> {
         let mut generations = self.lock(&self.state.file_generations)?;
         Ok(*generations.entry(path.to_owned()).or_insert(1))
     }
 
     /// Records a change of `path` and returns its new generation and the new workspace revision.
     ///
-    /// Call it under [`Workspace::write_guard`] after each write of a workspace file.
+    /// Call it under [`Workspace::acquire_write_guard`] after each write of a workspace file.
     pub fn mark_file_changed(&self, path: &str) -> Result<(u64, u64), WorkspaceError> {
         let mut generations = self.lock(&self.state.file_generations)?;
         let generation = generations.entry(path.to_owned()).or_insert(1);
@@ -172,7 +177,7 @@ impl Workspace {
     }
 
     /// Returns the current workspace policy and its generation.
-    pub fn policy(&self) -> Result<PolicyGeneration<WorkspacePolicy>, WorkspaceError> {
+    pub fn get_policy(&self) -> Result<PolicyGeneration<WorkspacePolicy>, WorkspaceError> {
         self.ensure_open()?;
         Ok(self.lock(&self.state.policy)?.clone())
     }
@@ -184,7 +189,7 @@ impl Workspace {
         &self,
         policy: WorkspacePolicy,
     ) -> Result<PolicyGeneration<WorkspacePolicy>, WorkspaceError> {
-        let _coordinator = self.write_guard()?;
+        let _coordinator = self.acquire_write_guard()?;
 
         self.ensure_open()?;
         let mut current = self.lock(&self.state.policy)?;

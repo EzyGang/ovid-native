@@ -18,7 +18,7 @@ class CoreRead:
 
     tool: ReadTool[None]
 
-    async def result(self, path: str, *, offset: int | None = None, limit: int | None = None) -> ToolResult:
+    async def execute_read(self, path: str, *, offset: int | None = None, limit: int | None = None) -> ToolResult:
         run = RunContext(deps=None, run_id=RunId.new(), conversation_id=ConversationId.new())
         context = ToolExecutionContext(run=run, tool_call_id='read-1')
         return await self.tool.execute(context, ReadArguments(path=path, offset=offset, limit=limit))
@@ -27,11 +27,11 @@ class CoreRead:
         self, path: str, *, offset: int | None = None, limit: int | None = None
     ) -> tuple[str, dict[str, JsonValue]]:
         """Return the complete tool output and the handler metadata."""
-        result = await self.result(path, offset=offset, limit=limit)
+        result = await self.execute_read(path, offset=offset, limit=limit)
         return str(result.content), cast('dict[str, JsonValue]', result.metadata['resource'])
 
 
-def core_read(
+def create_core_read(
     workspace: WorkspaceSession,
     *,
     formats: tuple[FormatHandler, ...] = (),

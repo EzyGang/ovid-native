@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use ovid_native_core::{LineRange, NormalizedText};
 
 use crate::workspace::WorkspaceError;
-use crate::workspace::text_similarity::similarity;
+use crate::workspace::text_similarity::compute_similarity;
 
 pub(super) fn apply_unified_diff(
     current: &NormalizedText,
@@ -12,17 +12,17 @@ pub(super) fn apply_unified_diff(
     threshold: f64,
 ) -> Result<(String, HashSet<usize>, Option<LineRange>), WorkspaceError> {
     let hunks = parse_hunks(diff)?;
-    let source_lines = (1..=current.total_lines())
-        .filter_map(|number| current.line(number).map(str::to_owned))
+    let source_lines = (1..=current.count_lines())
+        .filter_map(|number| current.get_line(number).map(str::to_owned))
         .collect::<Vec<_>>();
     let mut matches = Vec::with_capacity(hunks.len());
     let mut required = HashSet::new();
     for hunk in &hunks {
-        let old = hunk.lines_except('+').collect::<Vec<_>>();
-        let positions = exact_positions(&source_lines, &old);
+        let old = hunk.get_lines_except('+').collect::<Vec<_>>();
+        let positions = find_exact_positions(&source_lines, &old);
         let start = match positions.as_slice() {
             [position] => *position,
-            [] if allow_fuzzy => fuzzy_position(&source_lines, &old, threshold)?,
+            [] if allow_fuzzy => find_fuzzy_position(&source_lines, &old, threshold)?,
             [] => {
                 return Err(WorkspaceError::Patch(
                     "patch context was not found".to_owned(),
@@ -52,7 +52,7 @@ pub(super) fn apply_unified_diff(
     let mut result = source_lines;
     for (start, old_length, hunk) in matches.into_iter().rev() {
         let replacement = hunk
-            .lines_except('-')
+            .get_lines_except('-')
             .map(str::to_owned)
             .collect::<Vec<_>>();
         result.splice(start..start + old_length, replacement);
@@ -80,7 +80,7 @@ struct Hunk {
 }
 
 impl Hunk {
-    fn lines_except(&self, excluded: char) -> impl Iterator<Item = &str> {
+    fn get_lines_except(&self, excluded: char) -> impl Iterator<Item = &str> {
         self.lines
             .iter()
             .filter(move |line| line.kind != excluded)
@@ -139,7 +139,7 @@ fn validate_hunk(lines: &[HunkLine]) -> Result<(), WorkspaceError> {
     Ok(())
 }
 
-fn exact_positions(source: &[String], pattern: &[&str]) -> Vec<usize> {
+fn find_exact_positions(source: &[String], pattern: &[&str]) -> Vec<usize> {
     if pattern.is_empty() {
         return Vec::new();
     }
@@ -156,7 +156,7 @@ fn exact_positions(source: &[String], pattern: &[&str]) -> Vec<usize> {
         .collect()
 }
 
-fn fuzzy_position(
+fn find_fuzzy_position(
     source: &[String],
     pattern: &[&str],
     threshold: f64,
@@ -170,7 +170,7 @@ fn fuzzy_position(
     let mut candidates = source
         .windows(pattern.len())
         .enumerate()
-        .map(|(index, lines)| (index, similarity(&expected, &lines.join("\n"))))
+        .map(|(index, lines)| (index, compute_similarity(&expected, &lines.join("\n"))))
         .filter(|(_, confidence)| *confidence >= threshold)
         .collect::<Vec<_>>();
     candidates.sort_by(|left, right| right.1.total_cmp(&left.1));

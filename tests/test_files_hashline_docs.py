@@ -11,7 +11,7 @@ from ovid_native.workspace.errors import WorkspacePatchError
 from ovid_native.workspace.service import NativeWorkspaceSession
 
 
-def numbered(count: int) -> str:
+def build_numbered_lines(count: int) -> str:
     return ''.join(f'value_{line} = {line}\n' for line in range(1, count + 1))
 
 
@@ -36,16 +36,16 @@ def test_hashline_examples_apply_through_installed_extension(tmp_path: Path) -> 
         (tmp_path / 'src').mkdir()
         app = tmp_path / 'src' / 'app.py'
         util = tmp_path / 'src' / 'util.py'
-        app.write_text(numbered(20))
-        util.write_text(numbered(30))
+        app.write_text(build_numbered_lines(20))
+        util.write_text(build_numbered_lines(30))
         workspace = NativeWorkspaceSession(root=tmp_path, edit_mode='hashline')
 
         for example in HASHLINE_EXAMPLES:
-            await workspace.files.hashline(HashlineEditRequest(input=await bind_example(workspace, example)))
+            await workspace.files.apply_hashline(HashlineEditRequest(input=await bind_example(workspace, example)))
         await workspace.close()
 
-        app_lines = numbered(20).splitlines(keepends=True)
-        util_lines = numbered(30).splitlines(keepends=True)
+        app_lines = build_numbered_lines(20).splitlines(keepends=True)
+        util_lines = build_numbered_lines(30).splitlines(keepends=True)
         expected_app = [*app_lines[:11], '    return compute(value)\n', *app_lines[13:], "    log.debug('done')\n"]
         expected_util = [*util_lines[:4], *util_lines[8:29], *util_lines[4:8], util_lines[29]]
         assert app.read_text() == ''.join(expected_app)

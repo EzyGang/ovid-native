@@ -23,11 +23,11 @@ from ovid_native.files.edit_modes import EditMode
 from ovid_native.workspace.service import NativeWorkspaceSession
 
 
-def context() -> ToolExecutionContext[None]:
+def create_tool_context() -> ToolExecutionContext[None]:
     return cast('ToolExecutionContext[None]', None)
 
 
-def source_grep(workspace: NativeWorkspaceSession) -> BaseTool[None, Any, Any]:
+def create_source_grep_tool(workspace: NativeWorkspaceSession) -> BaseTool[None, Any, Any]:
     toolset = AstSourceToolset[None](
         provider=workspace.ast,
         state=workspace.edit_mode,
@@ -39,7 +39,7 @@ def source_grep(workspace: NativeWorkspaceSession) -> BaseTool[None, Any, Any]:
 
 def test_tool_contracts_and_approval(tmp_path: Path) -> None:
     workspace = NativeWorkspaceSession(root=tmp_path)
-    grep = source_grep(workspace)
+    grep = create_source_grep_tool(workspace)
     preview = AstEditPreviewTool[None](provider=workspace.ast)
     apply = AstEditApplyTool[None](provider=workspace.ast)
 
@@ -61,16 +61,16 @@ def test_tools_execute_search_preview_and_apply(tmp_path: Path) -> None:
     source = tmp_path / 'sample.py'
     source.write_text('print(1)\n')
     workspace = NativeWorkspaceSession(root=tmp_path)
-    grep = source_grep(workspace)
+    grep = create_source_grep_tool(workspace)
     preview_tool = AstEditPreviewTool[None](provider=workspace.ast)
     apply_tool = AstEditApplyTool[None](provider=workspace.ast)
 
-    search = asyncio.run(grep.execute(context(), AstSearchRequest(pattern='print($A)')))
+    search = asyncio.run(grep.execute(create_tool_context(), AstSearchRequest(pattern='print($A)')))
     assert search.content['result']['matches'][0]['text'] == 'print(1)'
 
     preview = asyncio.run(
         preview_tool.execute(
-            context(),
+            create_tool_context(),
             AstRewritePreviewRequest(
                 operations=(AstRewriteOperation(pattern='print($A)', replacement='log($A)'),),
                 scan=AstScanOptions(paths=('sample.py',)),
@@ -81,7 +81,7 @@ def test_tools_execute_search_preview_and_apply(tmp_path: Path) -> None:
     assert preview.content['preview']['total_replacements'] == 1
     proposal_id = preview.content['preview']['proposal_id']
 
-    applied = asyncio.run(apply_tool.execute(context(), AstRewriteApplyRequest(proposal_id=proposal_id)))
+    applied = asyncio.run(apply_tool.execute(create_tool_context(), AstRewriteApplyRequest(proposal_id=proposal_id)))
     assert applied.content['result']['files'][0]['path'] == 'sample.py'
     assert source.read_text() == 'log(1)\n'
     asyncio.run(workspace.close())
@@ -92,12 +92,14 @@ def test_hashline_ast_grep_content_reports_pagination_skips_issues_and_empty_res
     (tmp_path / 'notes.txt').write_text('print(9)\n')
     (tmp_path / 'sample.py').write_text('print(1)\nprint(2)\nprint(3)\n')
     workspace = NativeWorkspaceSession(root=tmp_path, ast_limits=AstLimits(max_matches=2), edit_mode=EditMode.HASHLINE)
-    grep = source_grep(workspace)
+    grep = create_source_grep_tool(workspace)
 
-    first = asyncio.run(grep.execute(context(), AstSearchRequest(pattern='print($A)', limit=1)))
-    past_end = asyncio.run(grep.execute(context(), AstSearchRequest(pattern='print($A)', offset=5)))
+    first = asyncio.run(grep.execute(create_tool_context(), AstSearchRequest(pattern='print($A)', limit=1)))
+    past_end = asyncio.run(grep.execute(create_tool_context(), AstSearchRequest(pattern='print($A)', offset=5)))
     missing = asyncio.run(
-        grep.execute(context(), AstSearchRequest(pattern='absent($A)', scan=AstScanOptions(paths=('sample.py',))))
+        grep.execute(
+            create_tool_context(), AstSearchRequest(pattern='absent($A)', scan=AstScanOptions(paths=('sample.py',)))
+        )
     )
 
     issues = [

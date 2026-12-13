@@ -38,7 +38,7 @@ class WorkspaceFilesWorkflows(WorkspaceEditResultMapper):
 
     async def create_file(self, request: WorkspaceCreateRequest) -> WorkspaceWriteResult:
         return await self._write(
-            lambda cancellation: _native.files_create_file(
+            lambda cancellation: _native.create_workspace_file(
                 self._files,
                 request.path,
                 request.content,
@@ -49,7 +49,7 @@ class WorkspaceFilesWorkflows(WorkspaceEditResultMapper):
 
     async def replace_file(self, request: WorkspaceReplaceRequest) -> WorkspaceWriteResult:
         return await self._write(
-            lambda cancellation: _native.files_replace_file(
+            lambda cancellation: _native.replace_workspace_file(
                 self._files,
                 request.path,
                 request.content,
@@ -60,12 +60,12 @@ class WorkspaceFilesWorkflows(WorkspaceEditResultMapper):
 
     async def delete_file(self, request: WorkspaceDeleteRequest) -> WorkspaceWriteResult:
         return await self._write(
-            lambda cancellation: _native.files_delete_file(self._files, request.path, cancellation)
+            lambda cancellation: _native.delete_workspace_file(self._files, request.path, cancellation)
         )
 
     async def move_file(self, request: WorkspaceMoveRequest) -> WorkspaceWriteResult:
         return await self._write(
-            lambda cancellation: _native.files_move_file(
+            lambda cancellation: _native.move_workspace_file(
                 self._files,
                 request.path,
                 request.destination,
@@ -81,7 +81,7 @@ class WorkspaceFilesWorkflows(WorkspaceEditResultMapper):
     ) -> WorkspaceEditResult:
         captured = self._capture(mutation, mode='replace')
         native = await self._mutate(
-            lambda cancellation: _native.files_replace_text(
+            lambda cancellation: _native.replace_workspace_text(
                 self._files,
                 captured,
                 request.path,
@@ -89,7 +89,7 @@ class WorkspaceFilesWorkflows(WorkspaceEditResultMapper):
                 cancellation,
             )
         )
-        return self._edit_result(native)
+        return self._convert_edit_result(native)
 
     async def patch(
         self,
@@ -102,7 +102,7 @@ class WorkspaceFilesWorkflows(WorkspaceEditResultMapper):
             (entry.operation, entry.diff, entry.destination) for entry in request.edits
         ]
         native = await self._mutate(
-            lambda cancellation: _native.files_patch(
+            lambda cancellation: _native.patch_workspace_file(
                 self._files,
                 captured,
                 request.path,
@@ -110,7 +110,7 @@ class WorkspaceFilesWorkflows(WorkspaceEditResultMapper):
                 cancellation,
             )
         )
-        return self._edit_result(native)
+        return self._convert_edit_result(native)
 
     async def apply_patch(
         self,
@@ -120,16 +120,16 @@ class WorkspaceFilesWorkflows(WorkspaceEditResultMapper):
     ) -> WorkspaceEditResult:
         captured = self._capture(mutation, mode='apply_patch')
         native = await self._mutate(
-            lambda cancellation: _native.files_apply_patch(
+            lambda cancellation: _native.apply_workspace_patch(
                 self._files,
                 captured,
                 request.input,
                 cancellation,
             )
         )
-        return self._edit_result(native)
+        return self._convert_edit_result(native)
 
-    async def hashline(
+    async def apply_hashline(
         self,
         request: HashlineEditRequest,
         *,
@@ -138,25 +138,25 @@ class WorkspaceFilesWorkflows(WorkspaceEditResultMapper):
         captured = self._capture(mutation, mode='hashline')
         sections = parse_hashline(request.input)
         native = await self._mutate(
-            lambda cancellation: _native.files_hashline(
+            lambda cancellation: _native.apply_workspace_hashline(
                 self._files,
                 captured,
                 sections,
                 cancellation,
             )
         )
-        return self._edit_result(native)
+        return self._convert_edit_result(native)
 
     def _capture(self, mutation: WorkspaceMutation | None, *, mode: str) -> _native.NativeWorkspaceMutation:
         if mutation is not None:
             return cast(_native.NativeWorkspaceMutation, mutation)
-        return _native.files_capture_mutation(self._files, mode)
+        return _native.capture_files_mutation(self._files, mode)
 
     async def _write(
         self,
         operation: Callable[[_native.NativeWorkspaceCancellation], _native.NativeWorkspaceEditResult],
     ) -> WorkspaceWriteResult:
-        return self._write_result(await self._mutate(operation))
+        return self._convert_write_result(await self._mutate(operation))
 
     async def _mutate[Result](
         self,
@@ -168,11 +168,11 @@ class WorkspaceFilesWorkflows(WorkspaceEditResultMapper):
             return await run_native(lambda: operation(cancellation), cancellation=cancellation)
         except _native.NativeWorkspacePartialCommitError as error:
             _, _, _, native_changes = error.args
-            self._publish_changes(tuple(self._change(change) for change in native_changes))
+            self._publish_changes(tuple(self._convert_change(change) for change in native_changes))
             raise translate_native_workspace_error(error) from error
         except _ERROR_TRANSLATOR.native_errors as error:
             raise translate_native_workspace_error(error) from error
 
     def _ensure_open(self) -> None:
-        if _native.workspace_is_closed(self._workspace):
+        if _native.is_workspace_closed(self._workspace):
             raise WorkspaceClosedError('Workspace session is closed')

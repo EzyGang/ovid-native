@@ -111,7 +111,7 @@ impl BorrowedWorkspace {
     }
 
     /// Returns the canonical workspace root.
-    pub fn root(&self) -> Result<&str, ExtensionError> {
+    pub fn get_root(&self) -> Result<&str, ExtensionError> {
         let mut pointer = ptr::null();
         let mut length = 0;
         // SAFETY: `self` holds a handle reference, and both outputs are valid locals.
@@ -128,7 +128,7 @@ impl BorrowedWorkspace {
     }
 
     /// Returns the current workspace revision.
-    pub fn revision(&self) -> Result<u64, ExtensionError> {
+    pub fn get_revision(&self) -> Result<u64, ExtensionError> {
         let mut revision = 0;
         // SAFETY: `self` holds a handle reference, and the output is a valid local.
         check("revision", unsafe {
@@ -139,9 +139,9 @@ impl BorrowedWorkspace {
 
     /// Records a change of the workspace-relative `path` and raises the workspace revision.
     ///
-    /// Call it under [`BorrowedWorkspace::write_lock`] after each write of a workspace file. The
-    /// call does not publish a change event. Publish one with the `WorkspaceChangePublisher` of
-    /// the `ExtensionWorkspace`.
+    /// Call it under [`BorrowedWorkspace::acquire_write_lock`] after each write of a workspace
+    /// file. The call does not publish a change event. Publish one with the
+    /// `WorkspaceChangePublisher` of the `ExtensionWorkspace`.
     pub fn mark_file_changed(&self, path: &str) -> Result<FileChange, ExtensionError> {
         let mut change = FileChange {
             generation: 0,
@@ -166,7 +166,7 @@ impl BorrowedWorkspace {
     ///
     /// The lock excludes native writes in this process and in other processes that open the
     /// same root. Do not call it while you hold the Python lock.
-    pub fn write_lock(&self) -> Result<WriteLockGuard, ExtensionError> {
+    pub fn acquire_write_lock(&self) -> Result<WriteLockGuard, ExtensionError> {
         // SAFETY: `self` holds a handle reference.
         check("retain", unsafe { (self.api.retain)(self.api.handle) })?;
         let workspace = Self { api: self.api };
@@ -182,8 +182,9 @@ impl BorrowedWorkspace {
 
     /// Checks that a reader saw each of `lines` in the current content of `path` under `tag`.
     ///
-    /// `lines` holds one-based line numbers. Call it under [`BorrowedWorkspace::write_lock`]
-    /// before an edit that depends on what the reader saw.
+    /// `lines` holds one-based line numbers. Call it under
+    /// [`BorrowedWorkspace::acquire_write_lock`] before an edit that depends on what the reader
+    /// saw.
     pub fn validate_observed_lines(
         &self,
         path: &str,

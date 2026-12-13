@@ -82,14 +82,14 @@ pub(crate) fn glob(
 
     Ok((
         matches,
-        completion(scan.completion).to_owned(),
+        format_completion(scan.completion).to_owned(),
         scan.scanned_entries,
         scan.skipped_entries,
         truncated,
     ))
 }
 
-pub(crate) fn completion(value: WorkCompletion) -> &'static str {
+pub(crate) fn format_completion(value: WorkCompletion) -> &'static str {
     match value {
         WorkCompletion::Complete => "complete",
         WorkCompletion::FileLimitReached => "file_limit_reached",

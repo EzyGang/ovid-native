@@ -8,8 +8,8 @@ from pathlib import Path
 import pyperf
 
 from benchmarks.fixtures import build_fixtures, validate_fixtures
-from benchmarks.history import environment, rebuild_index, sanitize_result, validate_recording
-from benchmarks.scenarios import scenarios, select_scenarios
+from benchmarks.history import detect_environment, rebuild_index, sanitize_result, validate_recording
+from benchmarks.scenarios import build_scenarios, select_scenarios
 
 
 _TEMPORARY_ROOT: Path | None = None
@@ -35,7 +35,7 @@ def main() -> None:
     args = runner.parse_args()
 
     profile = 'release' if args.release_extension else 'development'
-    current = environment(profile)
+    current = detect_environment(profile)
     destination = None
     pending = None
     if args.record_version and not args.worker:
@@ -47,12 +47,12 @@ def main() -> None:
 
     fixture_root, work_root, fixture_digest = _prepare_workspace(args.fixture_root)
     args.fixture_root = fixture_root
-    suite = scenarios(fixture_root, work_root)
+    suite = build_scenarios(fixture_root, work_root)
     try:
         selected = select_scenarios(suite.cases, args.scenario)
         for scenario in selected:
             metadata = {
-                **current.pyperf_metadata(fixture_digest),
+                **current.build_pyperf_metadata(fixture_digest),
                 'ovid_operation': scenario.operation,
                 'ovid_purpose': scenario.purpose,
                 'ovid_work_items': scenario.work_items,

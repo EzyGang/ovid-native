@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::command::output::{head_end, tail_start};
+use crate::command::output::{find_head_end, find_tail_start};
 
 /// Bytes that all output rings of one registry may hold together.
 pub(super) struct BufferBudget {
@@ -77,7 +77,7 @@ impl OutputRing {
             rest = back;
             if self.head.len() == self.head_limit {
                 self.sealed = true;
-                let end = head_end(&self.head);
+                let end = find_head_end(&self.head);
                 self.tail.extend(self.head.drain(end..));
             }
         }
@@ -104,7 +104,7 @@ impl OutputRing {
         let mut tail: Vec<u8> = self.tail.range(skipped..).copied().collect();
         let mut omitted_bytes = tail_offset.saturating_sub(offset.max(head_length));
         if omitted_bytes > 0 {
-            let cut = tail_start(&tail);
+            let cut = find_tail_start(&tail);
             tail.drain(..cut);
             omitted_bytes += cut as u64;
         }
@@ -116,7 +116,7 @@ impl OutputRing {
             } else {
                 &mut tail
             };
-            let kept = head_end(part);
+            let kept = find_head_end(part);
             next_offset -= (part.len() - kept) as u64;
             part.truncate(kept);
         }

@@ -38,9 +38,9 @@ class WorkspaceChangePublisher:
         destination: str | None = None,
     ) -> None:
         self._events.publish(
-            path=_relative(path),
+            path=_validate_relative_path(path),
             operation=operation,
-            destination=None if destination is None else _relative(destination),
+            destination=None if destination is None else _validate_relative_path(destination),
             generation=generation,
             revision=revision,
         )
@@ -54,7 +54,7 @@ class ExtensionWorkspace:
     changes: WorkspaceChangePublisher
 
 
-def _relative(path: str) -> str:
+def _validate_relative_path(path: str) -> str:
     pure = PurePosixPath(path)
     if pure.is_absolute() or '..' in pure.parts or '\\' in path or str(pure) != path:
         raise WorkspacePathError(f'Workspace change path must be a normalized relative path: {path}')

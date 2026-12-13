@@ -3,8 +3,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use ovid_native_core::{
-    Cancellation, NormalizedText, ObservationReceipt, RenderedLine, resolve_contained_file,
-    resolve_new_file, sha256,
+    Cancellation, NormalizedText, ObservationReceipt, RenderedLine, compute_sha256,
+    resolve_contained_file, resolve_new_file,
 };
 
 use crate::workspace::WorkspaceError;
@@ -50,7 +50,10 @@ pub(crate) struct EditResult {
     pub confidence: Option<f64>,
 }
 
-pub(crate) fn file_identity(target: &Path, relative: &str) -> Result<FileIdentity, WorkspaceError> {
+pub(crate) fn read_file_identity(
+    target: &Path,
+    relative: &str,
+) -> Result<FileIdentity, WorkspaceError> {
     same_file::Handle::from_path(target)
         .map(FileIdentity)
         .map_err(|error| WorkspaceError::Stale(format!("cannot inspect {relative}: {error}")))
@@ -133,7 +136,7 @@ pub(crate) fn create_file(
     Ok(target)
 }
 
-pub(crate) fn atomic_replace_path(
+pub(crate) fn replace_path_atomically(
     target: &Path,
     relative: &str,
     expected_sha256: &str,
@@ -165,7 +168,7 @@ pub(crate) fn ensure_current_path(
 ) -> Result<(), WorkspaceError> {
     let current = fs::read(target)
         .map_err(|_| WorkspaceError::Stale(format!("cannot read rewrite target: {relative}")))?;
-    if sha256(NormalizedText::decode(current)?.source.as_bytes()) != expected_sha256 {
+    if compute_sha256(NormalizedText::decode(current)?.source.as_bytes()) != expected_sha256 {
         return Err(WorkspaceError::Stale(format!(
             "rewrite target changed: {relative}"
         )));
@@ -200,7 +203,7 @@ fn prepare_write(
         .map_err(|_| WorkspaceError::Stale(format!("rewrite target is unavailable: {relative}")))?;
     let contents = fs::read(&target)
         .map_err(|_| WorkspaceError::Stale(format!("cannot read rewrite target: {relative}")))?;
-    if sha256(&contents) != expected_sha256 {
+    if compute_sha256(&contents) != expected_sha256 {
         return Err(WorkspaceError::Stale(format!(
             "rewrite target changed: {relative}"
         )));

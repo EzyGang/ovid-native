@@ -3,7 +3,7 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::WorkspaceError;
 
-pub(crate) fn canonical_root(value: &str) -> Result<PathBuf, WorkspaceError> {
+pub(crate) fn resolve_canonical_root(value: &str) -> Result<PathBuf, WorkspaceError> {
     if value.contains('\0') {
         return Err(WorkspaceError::Configuration(
             "workspace root contains a NUL byte".to_owned(),
@@ -23,7 +23,7 @@ pub(crate) fn canonical_root(value: &str) -> Result<PathBuf, WorkspaceError> {
 }
 
 /// Returns `path` relative to `root` with `/` separators, or [`WorkspaceError::Path`].
-pub fn relative_path(root: &Path, path: &Path) -> Result<String, WorkspaceError> {
+pub fn format_relative_path(root: &Path, path: &Path) -> Result<String, WorkspaceError> {
     let relative = path.strip_prefix(root).map_err(|_| {
         WorkspaceError::Path("workspace scanner returned an external path".to_owned())
     })?;
@@ -74,7 +74,7 @@ pub fn resolve_new_file(
 
 /// Normalizes a relative file path to `/` separators, or returns [`WorkspaceError::Path`].
 pub fn normalize_relative(value: &str) -> Result<String, WorkspaceError> {
-    let normalized = normalized_components(value)?;
+    let normalized = split_normalized_components(value)?;
     if normalized.is_empty() {
         return Err(WorkspaceError::Path(format!(
             "workspace paths must identify a file: {value}"
@@ -86,7 +86,7 @@ pub fn normalize_relative(value: &str) -> Result<String, WorkspaceError> {
 
 /// Normalizes a relative directory path with `.` as the root, or returns [`WorkspaceError::Path`].
 pub fn normalize_relative_directory(value: &str) -> Result<String, WorkspaceError> {
-    let normalized = normalized_components(value)?;
+    let normalized = split_normalized_components(value)?;
     Ok(if normalized.is_empty() {
         ".".to_owned()
     } else {
@@ -223,7 +223,7 @@ fn validate_new_parent(
     Ok(())
 }
 
-fn normalized_components(value: &str) -> Result<Vec<String>, WorkspaceError> {
+fn split_normalized_components(value: &str) -> Result<Vec<String>, WorkspaceError> {
     let separators = value.replace('\\', "/");
     validate_relative(&separators)?;
     let mut normalized = Vec::new();

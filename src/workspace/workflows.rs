@@ -2,12 +2,12 @@ use std::fs;
 use std::path::PathBuf;
 
 use ovid_native_core::{
-    LineRange, NormalizedText, ObservationReceipt, Workspace, WorkspacePolicy, normalize_relative,
-    resolve_contained_file, sha256,
+    LineRange, NormalizedText, ObservationReceipt, Workspace, WorkspacePolicy, compute_sha256,
+    normalize_relative, resolve_contained_file,
 };
 
 use crate::files::MutationContext;
-use crate::workspace::read_ranges::{ReadBudget, bounded_render};
+use crate::workspace::read_ranges::{ReadBudget, render_bounded};
 use crate::workspace::{EditResult, FileChange, PostEditSource, WorkspaceError};
 
 pub(crate) struct RecordedEdit {
@@ -22,11 +22,11 @@ pub(crate) fn resolve_observation(
     tag: &str,
 ) -> Result<ObservationReceipt, WorkspaceError> {
     let path = normalize_relative(path)?;
-    let policy = workspace.policy()?;
+    let policy = workspace.get_policy()?;
     let (_, text) = load_current(workspace, &path, &policy.policy)?;
-    let digest = sha256(text.source.as_bytes());
+    let digest = compute_sha256(text.source.as_bytes());
     Ok(workspace
-        .observations()?
+        .lock_observations()?
         .resolve(&path, tag, &digest)?
         .receipt)
 }
@@ -38,10 +38,12 @@ pub(crate) fn validate_observed_lines(
     lines: &[usize],
 ) -> Result<ObservationReceipt, WorkspaceError> {
     let path = normalize_relative(path)?;
-    let policy = workspace.policy()?;
+    let policy = workspace.get_policy()?;
     let (_, text) = load_current(workspace, &path, &policy.policy)?;
-    let digest = sha256(text.source.as_bytes());
-    let authorization = workspace.observations()?.resolve(&path, tag, &digest)?;
+    let digest = compute_sha256(text.source.as_bytes());
+    let authorization = workspace
+        .lock_observations()?
+        .resolve(&path, tag, &digest)?;
     authorization.require_lines(&path, &text, &lines.iter().copied().collect())?;
     Ok(authorization.receipt)
 }
@@ -58,9 +60,9 @@ pub(crate) fn record_post_edit(
         return Ok(None);
     }
     let range = changed.or_else(|| {
-        (text.total_lines() > 0).then_some(LineRange {
+        (text.count_lines() > 0).then_some(LineRange {
             start: 1,
-            end: text.total_lines(),
+            end: text.count_lines(),
         })
     });
     let ranges = range.into_iter().collect::<Vec<_>>();
@@ -68,9 +70,9 @@ pub(crate) fn record_post_edit(
         bytes: policy.max_read_bytes,
         rendered: u64::MAX,
     };
-    let lines = bounded_render(text, &ranges, budget);
-    let complete_presentation = lines.len() == text.total_lines();
-    let observation = workspace.observations()?.record(
+    let lines = render_bounded(text, &ranges, budget);
+    let complete_presentation = lines.len() == text.count_lines();
+    let observation = workspace.lock_observations()?.record(
         path,
         text,
         generation,
@@ -112,10 +114,10 @@ pub(crate) fn load_complete_file(
     policy: &WorkspacePolicy,
 ) -> Result<(PathBuf, NormalizedText, String), WorkspaceError> {
     let (target, current) = load_current(workspace, path, policy)?;
-    let before = sha256(current.source.as_bytes());
+    let before = compute_sha256(current.source.as_bytes());
     workspace
-        .observations()?
-        .current(path, &before)?
+        .lock_observations()?
+        .authorize_current(path, &before)?
         .require_complete(path)?;
     Ok((target, current, before))
 }
@@ -147,7 +149,7 @@ pub(crate) fn load_current(
     Ok((target, NormalizedText::decode(bytes)?))
 }
 
-pub(crate) fn edit_result(
+pub(crate) fn build_edit_result(
     context: &MutationContext,
     changes: Vec<FileChange>,
     post_edit_sources: Vec<PostEditSource>,

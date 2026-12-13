@@ -16,7 +16,7 @@ from ovid_native.files.models import (
     WorkspaceReadRequest,
     WorkspaceReadResult,
 )
-from ovid_native.files.results import rendered_line
+from ovid_native.files.results import convert_rendered_line
 from ovid_native.files.workflows import WorkspaceFilesWorkflows
 from ovid_native.workspace.errors import (
     _ERROR_TRANSLATOR,
@@ -56,15 +56,15 @@ class WorkspaceFilesEngine(WorkspaceFilesWorkflows):
     async def read_file(self, request: WorkspaceFileReadRequest) -> WorkspaceReadFileResult:
         native_ranges = [(line_range.start, line_range.end) for line_range in request.ranges]
         native = await self._call(
-            lambda: _native.workspace_read_file(
+            lambda: _native.read_workspace_file(
                 self._workspace, request.path, native_ranges, request.max_rendered_bytes
             )
         )
         path, receipt, lines, total_lines, complete, editable, total_bytes, observation_limit, serialization = native
         return WorkspaceReadFileResult(
             path=path,
-            observation=None if receipt is None else self._receipt(receipt),
-            lines=tuple(rendered_line(line) for line in lines),
+            observation=None if receipt is None else self._convert_receipt(receipt),
+            lines=tuple(convert_rendered_line(line) for line in lines),
             total_lines=total_lines,
             complete_presentation=complete,
             editable=editable,
@@ -79,13 +79,13 @@ class WorkspaceFilesEngine(WorkspaceFilesWorkflows):
 
     async def read_bytes(self, request: WorkspaceBytesReadRequest) -> WorkspaceBytesReadResult:
         path, data, size = await self._call(
-            lambda: _native.workspace_read_bytes(self._workspace, request.path, request.max_bytes, request.prefix)
+            lambda: _native.read_workspace_bytes(self._workspace, request.path, request.max_bytes, request.prefix)
         )
         return WorkspaceBytesReadResult(path=path, data=data, size=size)
 
     async def list_directory(self, request: WorkspaceDirectoryReadRequest) -> WorkspaceReadDirectoryResult:
         native = await self._call(
-            lambda: _native.workspace_list_directory(self._workspace, request.path, request.depth)
+            lambda: _native.list_workspace_directory(self._workspace, request.path, request.depth)
         )
         path, entries, truncated = native
         return WorkspaceReadDirectoryResult(
@@ -106,7 +106,7 @@ class WorkspaceFilesEngine(WorkspaceFilesWorkflows):
         request: WorkspaceDirectoryTreeReadRequest,
     ) -> WorkspaceReadDirectoryTreeResult:
         native = await self._call(
-            lambda: _native.workspace_read_directory_tree(
+            lambda: _native.read_workspace_directory_tree(
                 self._workspace,
                 request.path,
                 request.depth,

@@ -11,7 +11,7 @@ pub struct Cancellation {
     cancelled: Arc<AtomicBool>,
 }
 
-/// The reason that a [`WorkControl`] checkpoint stops work.
+/// The reason that a [`WorkControl`] check stops work.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WorkStopped {
     /// The shared [`Cancellation`] is cancelled.
@@ -61,7 +61,7 @@ impl WorkControl {
     }
 
     /// Checks the cancellation first, then the deadline.
-    pub fn checkpoint(&self) -> Result<(), WorkStopped> {
+    pub fn check_stopped(&self) -> Result<(), WorkStopped> {
         self.check_cancellation()?;
         self.check_deadline()
     }
@@ -69,7 +69,7 @@ impl WorkControl {
     /// Checks the cancellation at each call and the deadline once in each `interval` iterations.
     ///
     /// The deadline check runs when `iteration` is a multiple of `interval`.
-    pub fn checkpoint_periodic(
+    pub fn check_stopped_periodically(
         &self,
         iteration: usize,
         interval: usize,

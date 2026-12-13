@@ -6,7 +6,7 @@ use pyo3::{
 
 use crate::python_boundary::add_exceptions;
 use crate::workspace::WorkspaceError;
-use crate::workspace::python::results::{NativeFileChange, native_items};
+use crate::workspace::python::results::{NativeFileChange, convert_native_items};
 
 create_exception!(_native, NativeWorkspaceReadError, PyException);
 create_exception!(
@@ -73,7 +73,7 @@ pub(crate) fn to_python_error(error: WorkspaceError) -> PyErr {
             "workspace patch committed only part of its operations",
             landed,
             pending,
-            native_items::<_, NativeFileChange>(changes),
+            convert_native_items::<_, NativeFileChange>(changes),
         )),
         WorkspaceError::Write(message) => NativeWorkspaceWriteError::new_err(message),
         WorkspaceError::Cancelled => {

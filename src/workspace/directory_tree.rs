@@ -25,9 +25,9 @@ pub(crate) fn build_directory_tree(
     listing: WorkspaceDirectoryRead,
     child_limit: usize,
 ) -> WorkspaceDirectoryTreeRead {
-    let mut root = DirectoryNode::root();
+    let mut root = DirectoryNode::create_root();
     for entry in &listing.entries {
-        let relative = relative_entry_path(&listing.path, &entry.path);
+        let relative = get_relative_entry_path(&listing.path, &entry.path);
         if !relative.is_empty() {
             root.insert(relative, &entry.kind);
         }
@@ -56,7 +56,7 @@ struct DirectoryNode {
 }
 
 impl DirectoryNode {
-    fn root() -> Self {
+    fn create_root() -> Self {
         Self {
             name: String::new(),
             kind: "directory".to_owned(),
@@ -91,7 +91,7 @@ struct TreeLimits {
     entries: usize,
 }
 
-fn relative_entry_path<'a>(root: &str, entry: &'a str) -> &'a str {
+fn get_relative_entry_path<'a>(root: &str, entry: &'a str) -> &'a str {
     if root == "." {
         return entry;
     }

@@ -27,7 +27,7 @@ pub(crate) fn spawn(
     mut command: Command,
     kill_on_drop: bool,
 ) -> io::Result<(Child, Option<i32>)> {
-    let job = job(members)?;
+    let job = ensure_job(members)?;
     // A suspended child cannot start a grandchild before the job contains it.
     command.creation_flags(CREATE_SUSPENDED);
     let mut command = tokio::process::Command::from(command);
@@ -46,10 +46,10 @@ pub(crate) fn spawn_terminal(
     command: Command,
     size: TerminalSize,
 ) -> io::Result<TerminalProcess> {
-    windows_terminal::spawn(job(members)?, &command, size)
+    windows_terminal::spawn(ensure_job(members)?, &command, size)
 }
 
-fn job(members: &mut Members) -> io::Result<&OwnedHandle> {
+fn ensure_job(members: &mut Members) -> io::Result<&OwnedHandle> {
     let job = match members.job.take() {
         Some(job) => job,
         None => create_job()?,
@@ -69,7 +69,7 @@ pub(crate) fn terminate(members: &mut Members, _grace: Duration) -> io::Result<(
 }
 
 /// Lists the process IDs in the job of the scope.
-pub(crate) fn job_pids(members: &Members) -> io::Result<Vec<u32>> {
+pub(crate) fn list_job_pids(members: &Members) -> io::Result<Vec<u32>> {
     let Some(job) = &members.job else {
         return Ok(Vec::new());
     };

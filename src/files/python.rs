@@ -60,8 +60,8 @@ impl NativeFilesState {
         let cancellation = cancellation.token();
         self.run(py, move |files| {
             let context = MutationContext::write(
-                files.workspace().policy()?,
-                files.edit_policy()?,
+                files.workspace().get_policy()?,
+                files.get_edit_policy()?,
                 cancellation,
             );
             operation(files, context)

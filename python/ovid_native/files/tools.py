@@ -4,7 +4,7 @@ from ovid_core.tools.base import ToolExecutionContext, ToolPresentation
 from ovid_core.tools.models import ToolApproval, ToolEffect
 
 from ovid_native.files.edit_modes import EditModeState
-from ovid_native.files.edit_tools import tool_edit_result
+from ovid_native.files.edit_tools import build_tool_edit_result
 from ovid_native.files.models import (
     WorkspaceCreateRequest,
     WorkspaceFilesToolResult,
@@ -61,12 +61,12 @@ class WriteTool[Deps](WorkspaceTool[Deps, WorkspaceWriteRequest, WorkspaceFilesT
                 )
             )
         else:
-            result = await self._provider.replace_file(_replace_request(arguments))
+            result = await self._provider.replace_file(_build_replace_request(arguments))
         selection = self._state.current
-        return tool_edit_result(result, capture_source_presentation(selection.mode, selection.generation))
+        return build_tool_edit_result(result, capture_source_presentation(selection.mode, selection.generation))
 
 
-def _replace_request(arguments: WorkspaceWriteRequest) -> WorkspaceReplaceRequest:
+def _build_replace_request(arguments: WorkspaceWriteRequest) -> WorkspaceReplaceRequest:
     return WorkspaceReplaceRequest(
         path=arguments.path,
         content=arguments.content,

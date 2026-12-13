@@ -5,7 +5,7 @@ use ovid_native_core::{
 };
 
 use crate::workspace::WorkspaceError;
-use crate::workspace::line_hash::short_line_hash;
+use crate::workspace::line_hash::compute_short_line_hash;
 use crate::workspace::workflows::load_current;
 
 pub(crate) fn observe_source_lines(
@@ -16,7 +16,7 @@ pub(crate) fn observe_source_lines(
     complete_presentation: bool,
 ) -> Result<(ObservationReceipt, Vec<RenderedLine>), WorkspaceError> {
     let path = normalize_relative(path)?;
-    let policy = workspace.policy()?;
+    let policy = workspace.get_policy()?;
     let (_, text) = load_current(workspace, &path, &policy.policy)?;
     let mut claimed = HashMap::new();
     for (line, value) in claims {
@@ -36,8 +36,8 @@ pub(crate) fn observe_source_lines(
     }
     validate_spans(&path, &text, &claimed, spans)?;
     if complete_presentation
-        && (claimed.len() != text.total_lines()
-            || (1..=text.total_lines()).any(|line| !claimed.contains_key(&line)))
+        && (claimed.len() != text.count_lines()
+            || (1..=text.count_lines()).any(|line| !claimed.contains_key(&line)))
     {
         return Err(WorkspaceError::ObservationNotFound(format!(
             "complete source evidence does not cover the current file: {path}"
@@ -47,7 +47,7 @@ pub(crate) fn observe_source_lines(
     let mut lines = claimed
         .into_iter()
         .map(|(number, value)| {
-            let current = text.line(number).ok_or_else(|| {
+            let current = text.get_line(number).ok_or_else(|| {
                 WorkspaceError::Stale(format!(
                     "source evidence line no longer exists: {path}:{number}"
                 ))
@@ -59,14 +59,14 @@ pub(crate) fn observe_source_lines(
             }
             Ok(RenderedLine {
                 number,
-                short_hash: format!("{:02X}", short_line_hash(current.as_bytes())),
+                short_hash: format!("{:02X}", compute_short_line_hash(current.as_bytes())),
                 text: current.to_owned(),
             })
         })
         .collect::<Result<Vec<_>, WorkspaceError>>()?;
     lines.sort_unstable_by_key(|line| line.number);
-    let generation = workspace.file_generation(&path)?;
-    let receipt = workspace.observations()?.record(
+    let generation = workspace.get_file_generation(&path)?;
+    let receipt = workspace.lock_observations()?.record(
         &path,
         &text,
         generation,
@@ -96,8 +96,8 @@ fn validate_spans(
             && end_byte >= start_byte
             && source.is_char_boundary(start_byte)
             && source.is_char_boundary(end_byte);
-        let start_bounds = text.serialized_line_bounds(start_line);
-        let end_bounds = text.serialized_line_bounds(end_line);
+        let start_bounds = text.get_serialized_line_bounds(start_line);
+        let end_bounds = text.get_serialized_line_bounds(end_line);
         let valid_boundaries = start_bounds.zip(end_bounds).is_some_and(|(start, end)| {
             (start.contains(&start_byte) || start_byte == start.end)
                 && (end.contains(&end_byte) || end_byte == end.end)
@@ -113,7 +113,7 @@ fn validate_spans(
 }
 
 fn normalize_terminal_span_end(text: &NormalizedText, end_line: usize, end_byte: usize) -> usize {
-    let Some(bounds) = text.serialized_line_bounds(end_line) else {
+    let Some(bounds) = text.get_serialized_line_bounds(end_line) else {
         return end_byte;
     };
     let ending_bytes = match text.serialization.line_ending {

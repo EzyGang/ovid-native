@@ -13,7 +13,7 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pytest_mock import MockerFixture
 
 from ovid_native.ast import AstCapability, AstRewriteApplyRequest
-from ovid_native.workspace.service import NativeWorkspaceSession, workspace_binding
+from ovid_native.workspace.service import NativeWorkspaceSession, create_workspace_binding
 
 
 def test_ast_capability_runs_through_real_agent_factory(tmp_path: Path, mocker: MockerFixture) -> None:
@@ -22,7 +22,7 @@ def test_ast_capability_runs_through_real_agent_factory(tmp_path: Path, mocker: 
     workspace = NativeWorkspaceSession(root=tmp_path)
     proposal_id = ''
 
-    def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+    def build_model_response(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         nonlocal proposal_id
         parts = [part for message in messages for part in message.parts]
         names = {tool.name for tool in info.function_tools}
@@ -65,7 +65,7 @@ def test_ast_capability_runs_through_real_agent_factory(tmp_path: Path, mocker: 
             image_output=False,
             thinking=False,
         ),
-        runtime=FunctionModel(model),
+        runtime=FunctionModel(build_model_response),
     )
     model_factory = mocker.Mock()
     model_factory.build = mocker.AsyncMock(return_value=handle)
@@ -78,7 +78,7 @@ def test_ast_capability_runs_through_real_agent_factory(tmp_path: Path, mocker: 
         deps_type=type(None),
         output_type=str,
         capabilities=(AstCapability[None](),),
-        services=AgentServices((workspace_binding(workspace),)),
+        services=AgentServices((create_workspace_binding(workspace),)),
     )
 
     async def run() -> str:

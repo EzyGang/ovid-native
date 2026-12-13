@@ -49,7 +49,7 @@ where
     thread::scope(|scope| {
         let walker = scope.spawn(move || {
             walk(&mut |entry| {
-                if queue.halted() || candidates.send(entry).is_err() {
+                if queue.is_halted() || candidates.send(entry).is_err() {
                     return ControlFlow::Break(());
                 }
                 ControlFlow::Continue(())
@@ -110,7 +110,7 @@ fn search_worker(
         let searched = group
             .iter()
             .map_while(|entry| {
-                (!queue.halted())
+                (!queue.is_halted())
                     .then(|| search_entry(entry, request, matcher, &mut searcher, control))
             })
             .collect();
@@ -163,7 +163,7 @@ impl Queue {
 
     fn take(&self) -> Option<(usize, Vec<WorkspaceEntry>)> {
         let mut taker = self.taker.lock().unwrap_or_else(PoisonError::into_inner);
-        let room = self.room(taker.next)?;
+        let room = self.compute_room(taker.next)?;
         let mut group = vec![taker.receiver.recv().ok()?];
         while group.len() < room.min(CANDIDATE_GROUP) {
             match taker.receiver.try_recv() {
@@ -176,10 +176,10 @@ impl Queue {
         Some((start, group))
     }
 
-    fn room(&self, next: usize) -> Option<usize> {
+    fn compute_room(&self, next: usize) -> Option<usize> {
         let mut emitted = self.emitted.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
-            if self.halted() {
+            if self.is_halted() {
                 return None;
             }
             let room = (*emitted + self.window).saturating_sub(next);
@@ -198,7 +198,7 @@ impl Queue {
         self.advanced.notify_all();
     }
 
-    fn halted(&self) -> bool {
+    fn is_halted(&self) -> bool {
         self.halted.load(Ordering::Relaxed)
     }
 

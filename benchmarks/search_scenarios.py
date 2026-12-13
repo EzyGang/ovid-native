@@ -9,7 +9,7 @@ if TYPE_CHECKING:
     from benchmarks.scenarios import AsyncMeasure, BenchmarkCase
 
 
-def search_benchmark_cases(fixture_root: Path, measure: AsyncMeasure) -> tuple[BenchmarkCase, ...]:
+def build_search_benchmark_cases(fixture_root: Path, measure: AsyncMeasure) -> tuple[BenchmarkCase, ...]:
     search_root = fixture_root / 'search'
     search_engine = SearchEngine(
         root=search_root,

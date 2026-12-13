@@ -10,8 +10,8 @@ from ovid_core.tools.models import ToolEffect, ToolResult
 from ovid_native.workspace.evidence import (
     EditableSourceGroup,
     WorkspaceSourcePresenter,
+    build_observation_metadata,
     capture_source_presentation,
-    observation_metadata,
 )
 from ovid_native.workspace.observations import WorkspaceObservationService
 
@@ -42,11 +42,11 @@ class WorkspaceResultTool[Deps, Provider, Args: BaseModel, Result: ToolResult](W
 
     async def execute(self, context: ToolExecutionContext[Deps], arguments: Args) -> Result:
         del context
-        content = await self._content(arguments)
+        content = await self._build_content(arguments)
         return self.result_type(content=content.model_dump(mode='json'))
 
     @abstractmethod
-    async def _content(self, arguments: Args) -> BaseModel: ...
+    async def _build_content(self, arguments: Args) -> BaseModel: ...
 
 
 class WorkspaceSourceTool[Deps, Provider, Args: BaseModel, Result: ToolResult](WorkspaceTool[Deps, Args, Result]):
@@ -66,7 +66,7 @@ class WorkspaceSourceTool[Deps, Provider, Args: BaseModel, Result: ToolResult](W
         structured = {'result': result.model_dump(mode='json')}
         groups = await observe(result, self._presenter)
         observations = [
-            observation_metadata(group.observation, [line.line_number for line in group.lines])
+            build_observation_metadata(group.observation, [line.line_number for line in group.lines])
             for group in groups
             if group.editable and group.observation is not None
         ]
@@ -83,10 +83,10 @@ class WorkspaceSourceTool[Deps, Provider, Args: BaseModel, Result: ToolResult](W
 
 class WorkspaceStepToolset[Deps](BaseToolset[Deps]):
     @abstractmethod
-    async def for_step(self, context: RunContext[Deps]) -> BaseToolset[Deps]: ...
+    async def prepare_for_step(self, context: RunContext[Deps]) -> BaseToolset[Deps]: ...
 
     async def get_tools(self, context: RunContext[Deps]) -> Sequence[BaseTool[Deps, Any, Any]]:
-        return await (await self.for_step(context)).get_tools(context)
+        return await (await self.prepare_for_step(context)).get_tools(context)
 
 
 class WorkspaceSourceToolset[Deps, Provider](WorkspaceStepToolset[Deps]):
@@ -103,7 +103,7 @@ class WorkspaceSourceToolset[Deps, Provider](WorkspaceStepToolset[Deps]):
         self._observations = observations
         self._tools = tools
 
-    async def for_step(self, context: RunContext[Deps]) -> BaseToolset[Deps]:
+    async def prepare_for_step(self, context: RunContext[Deps]) -> BaseToolset[Deps]:
         del context
         selection = self._state.current
         presenter = WorkspaceSourcePresenter(
@@ -120,15 +120,15 @@ class BoundWorkspaceToolset[Deps](BaseToolset[Deps]):
         self._owner = owner
         self._tools = tuple(tools)
 
-    async def for_step(self, context: RunContext[Deps]) -> BaseToolset[Deps]:
-        return await self._owner.for_step(context)
+    async def prepare_for_step(self, context: RunContext[Deps]) -> BaseToolset[Deps]:
+        return await self._owner.prepare_for_step(context)
 
     async def get_tools(self, context: RunContext[Deps]) -> Sequence[BaseTool[Deps, Any, Any]]:
         del context
         return self._tools
 
 
-def file_page_notices(incomplete_reason: str | None, next_file_offset: int | None) -> list[str]:
+def build_file_page_notices(incomplete_reason: str | None, next_file_offset: int | None) -> list[str]:
     rows = [] if incomplete_reason is None else [f'Incomplete: {incomplete_reason}.']
     if next_file_offset is not None:
         rows.append(f'More files may match: continue with file_offset={next_file_offset}.')

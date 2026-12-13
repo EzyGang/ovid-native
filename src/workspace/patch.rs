@@ -23,7 +23,7 @@ pub(crate) enum PatchOperationKind {
     Delete,
 }
 impl PatchOperation {
-    fn normalized(&self) -> Result<Self, WorkspaceError> {
+    fn normalize(&self) -> Result<Self, WorkspaceError> {
         Ok(Self {
             kind: self.kind,
             path: normalize_relative(&self.path)?,
@@ -68,9 +68,9 @@ pub(crate) fn apply_patch_operations(
     }
     let operations = operations
         .iter()
-        .map(PatchOperation::normalized)
+        .map(PatchOperation::normalize)
         .collect::<Result<Vec<_>, _>>()?;
-    let _coordinator = workspace.write_guard()?;
+    let _coordinator = workspace.acquire_write_guard()?;
     context.validate_mode(expected_mode)?;
     let prepared = preflight_patch(workspace, &operations, context)?;
     commit_patch(workspace, prepared, context)

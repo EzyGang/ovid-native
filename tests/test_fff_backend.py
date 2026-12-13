@@ -7,7 +7,7 @@ from pytest_mock import MockerFixture
 from ovid_native.fff import FffCapability, FffConfig, FffEngine, select_fff_search_backend
 from ovid_native.fff.errors import FffIndexNotReadyError
 from ovid_native.search import SearchCapability
-from ovid_native.workspace.service import NativeWorkspaceSession, workspace_binding
+from ovid_native.workspace.service import NativeWorkspaceSession, create_workspace_binding
 
 
 def test_selects_ready_fff_backend(tmp_path: Path) -> None:
@@ -17,7 +17,7 @@ def test_selects_ready_fff_backend(tmp_path: Path) -> None:
         workspace = NativeWorkspaceSession(root=tmp_path, fff_provider=fff_engine)
 
         selected = await select_fff_search_backend(workspace=workspace)
-        bound = selected.bind(AgentServices((workspace_binding(workspace),)))
+        bound = selected.bind(AgentServices((create_workspace_binding(workspace),)))
 
         assert isinstance(selected, FffCapability)
         assert [tool.id for tool in bound.contributions.tools] == ['ovid_native.fff.glob', 'ovid_native.fff.find_files']
@@ -36,7 +36,7 @@ def test_readiness_failure_selects_native_backend(tmp_path: Path, mocker: Mocker
         close = mocker.patch.object(fff_engine, 'close', return_value=None)
 
         selected = await select_fff_search_backend(workspace=workspace)
-        bound = selected.bind(AgentServices((workspace_binding(workspace),)))
+        bound = selected.bind(AgentServices((create_workspace_binding(workspace),)))
 
         assert isinstance(selected, SearchCapability)
         assert [tool.id for tool in bound.contributions.tools] == ['ovid_native.search.glob']

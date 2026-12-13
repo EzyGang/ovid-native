@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use ovid_native_core::sha256;
+use ovid_native_core::compute_sha256;
 use ovid_native_process::{ProcessScope, sample_scopes};
 use tokio::time::{self, MissedTickBehavior};
 
@@ -28,7 +28,7 @@ pub(crate) fn track(
     else {
         return;
     };
-    let mut tracker = tracker();
+    let mut tracker = lock_tracker();
     let id = tracker.next_id;
     tracker.next_id += 1;
     tracker.scopes.insert(
@@ -39,7 +39,7 @@ pub(crate) fn track(
             entry: ScopeEntry {
                 kind,
                 owner_tag: owner_tag.map(str::to_owned),
-                command_hash: sha256(command.as_bytes()),
+                command_hash: compute_sha256(command.as_bytes()),
                 started_ms: SystemTime::now()
                     .duration_since(UNIX_EPOCH)
                     .map_or(0, |elapsed| {
@@ -59,7 +59,7 @@ pub(crate) fn track(
 /// Stops every process of `scope`, as [`ProcessScope::terminate`] does, and removes its record.
 pub(crate) fn terminate(scope: &ProcessScope, grace: Duration) -> io::Result<()> {
     let stopped = scope.terminate(grace);
-    let mut tracker = tracker();
+    let mut tracker = lock_tracker();
     let Some(id) = tracker
         .scopes
         .iter()
@@ -93,7 +93,7 @@ static TRACKER: Mutex<Tracker> = Mutex::new(Tracker {
     scopes: BTreeMap::new(),
 });
 
-fn tracker() -> MutexGuard<'static, Tracker> {
+fn lock_tracker() -> MutexGuard<'static, Tracker> {
     TRACKER.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -106,7 +106,7 @@ async fn sample_until_idle() {
             Ok(true) => (),
             Ok(false) => break,
             Err(_) => {
-                tracker().running = false;
+                lock_tracker().running = false;
                 break;
             }
         }
@@ -118,7 +118,7 @@ async fn sample_until_idle() {
 fn sample() -> bool {
     let mut changed = BTreeSet::new();
     let mut scopes = Vec::new();
-    tracker()
+    lock_tracker()
         .scopes
         .retain(|id, tracked| match tracked.scope.upgrade() {
             Some(scope) => {
@@ -135,7 +135,7 @@ fn sample() -> bool {
     // Sampling waits for each scope lock, and a terminating scope holds its lock for its grace.
     let samples = sample_scopes(&scopes.iter().map(|(_, scope)| &**scope).collect::<Vec<_>>());
 
-    let mut tracker = tracker();
+    let mut tracker = lock_tracker();
     for ((id, _), sample) in scopes.iter().zip(samples) {
         let Some(tracked) = tracker.scopes.get_mut(id) else {
             continue;

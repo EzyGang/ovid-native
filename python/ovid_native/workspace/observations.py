@@ -118,7 +118,7 @@ class NativeWorkspaceObservationService:
 
     async def observe_file(self, request: WorkspaceObservationRequest) -> ObservedWorkspaceFile:
         if request.expected_revision is not None:
-            revision = str(_native.workspace_revision(self._workspace))
+            revision = str(_native.get_workspace_revision(self._workspace))
             if revision != request.expected_revision:
                 message = f'Workspace revision changed: expected {request.expected_revision}, got {revision}'
                 raise WorkspaceStaleError(message)
@@ -126,12 +126,12 @@ class NativeWorkspaceObservationService:
             (line_range.start, line_range.end) for line_range in request.visible_ranges
         ]
         native = await self._call(
-            lambda: _native.workspace_read_file(self._workspace, request.path, native_ranges, None)
+            lambda: _native.read_workspace_file(self._workspace, request.path, native_ranges, None)
         )
         path, receipt, lines, total_lines, complete, editable, _, _, _ = native
         return ObservedWorkspaceFile(
             path=path,
-            observation=None if receipt is None else self._receipt(receipt),
+            observation=None if receipt is None else self._convert_receipt(receipt),
             lines=tuple(WorkspaceRenderedLine(line_number=line[0], short_hash=line[1], text=line[2]) for line in lines),
             total_lines=total_lines,
             complete_presentation=complete,
@@ -147,7 +147,7 @@ class NativeWorkspaceObservationService:
         complete_presentation: bool,
     ) -> ObservedWorkspaceFile:
         receipt, lines = await self._call(
-            lambda: _native.workspace_observe_source_lines(
+            lambda: _native.observe_workspace_source_lines(
                 self._workspace,
                 path,
                 list(claims),
@@ -157,7 +157,7 @@ class NativeWorkspaceObservationService:
         )
         return ObservedWorkspaceFile(
             path=path,
-            observation=self._receipt(receipt),
+            observation=self._convert_receipt(receipt),
             lines=tuple(WorkspaceRenderedLine(line_number=line[0], short_hash=line[1], text=line[2]) for line in lines),
             total_lines=len(lines),
             complete_presentation=complete_presentation,
@@ -165,29 +165,29 @@ class NativeWorkspaceObservationService:
         )
 
     async def resolve_observation(self, path: str, tag: str) -> WorkspaceObservationReceipt:
-        native = await self._call(lambda: _native.workspace_resolve_observation(self._workspace, path, tag))
-        return self._receipt(native)
+        native = await self._call(lambda: _native.resolve_workspace_observation(self._workspace, path, tag))
+        return self._convert_receipt(native)
 
     async def validate_observed_lines(
         self,
         request: WorkspaceLineValidationRequest,
     ) -> WorkspaceLineValidationResult:
         native = await self._call(
-            lambda: _native.workspace_validate_observed_lines(
+            lambda: _native.validate_workspace_observed_lines(
                 self._workspace,
                 request.path,
                 request.tag,
                 list(request.line_numbers),
             )
         )
-        return WorkspaceLineValidationResult(observation=self._receipt(native))
+        return WorkspaceLineValidationResult(observation=self._convert_receipt(native))
 
     async def rehydrate(self, requests: Sequence[WorkspaceRehydrationRequest]) -> WorkspaceRehydrationReport:
         return await rehydrate_newest_first(requests, self._restore)
 
     async def _restore(self, request: WorkspaceRehydrationRequest) -> WorkspaceRehydrationStatus:
         return await self._call(
-            lambda: _native.workspace_rehydrate_observation(
+            lambda: _native.rehydrate_workspace_observation(
                 self._workspace,
                 request.path,
                 request.content_sha256,
@@ -196,7 +196,7 @@ class NativeWorkspaceObservationService:
             )
         )
 
-    def _receipt(self, native: _native.NativeWorkspaceObservationReceipt) -> WorkspaceObservationReceipt:
+    def _convert_receipt(self, native: _native.NativeWorkspaceObservationReceipt) -> WorkspaceObservationReceipt:
         path, tag, content_sha256, generation, ranges, complete = native
         return WorkspaceObservationReceipt(
             session_id=self._session_id,

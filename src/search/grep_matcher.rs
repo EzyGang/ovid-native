@@ -45,7 +45,7 @@ where
         _searcher: &Searcher,
         matched_lines: &SinkMatch<'_>,
     ) -> Result<bool, Self::Error> {
-        if let Err(stopped) = self.control.checkpoint() {
+        if let Err(stopped) = self.control.check_stopped() {
             self.stopped = Some(stopped);
             return Ok(false);
         }
@@ -53,7 +53,7 @@ where
             .map_err(|_| io::Error::other("match offset exceeds platform limits"))?;
         self.matcher
             .find_iter(matched_lines.bytes(), |matched| {
-                if let Err(stopped) = self.control.checkpoint() {
+                if let Err(stopped) = self.control.check_stopped() {
                     self.stopped = Some(stopped);
                     return false;
                 }
@@ -126,7 +126,7 @@ where
 
 pub(crate) fn compile_pattern(request: &GrepRequest) -> Result<CompiledPattern, SearchError> {
     let literal = request.mode == "literal";
-    let rust_error = match rust_matcher(
+    let rust_error = match build_rust_matcher(
         &request.pattern,
         request.case_sensitive,
         request.multiline,
@@ -144,7 +144,7 @@ pub(crate) fn compile_pattern(request: &GrepRequest) -> Result<CompiledPattern, 
 
     if request.mode != "literal"
         && let Ok(matcher) =
-            pcre2_matcher(&request.pattern, request.case_sensitive, request.multiline)
+            build_pcre2_matcher(&request.pattern, request.case_sensitive, request.multiline)
     {
         return Ok(CompiledPattern {
             matcher: CompiledMatcher::Pcre2(matcher),
@@ -153,7 +153,7 @@ pub(crate) fn compile_pattern(request: &GrepRequest) -> Result<CompiledPattern, 
         });
     }
     if request.mode == "auto" {
-        let matcher = rust_matcher(
+        let matcher = build_rust_matcher(
             &request.pattern,
             request.case_sensitive,
             request.multiline,
@@ -170,7 +170,7 @@ pub(crate) fn compile_pattern(request: &GrepRequest) -> Result<CompiledPattern, 
     Err(SearchError::Pattern(rust_error.to_string()))
 }
 
-fn rust_matcher(
+fn build_rust_matcher(
     pattern: &str,
     case_sensitive: bool,
     multiline: bool,
@@ -188,7 +188,7 @@ fn rust_matcher(
     builder.build(pattern)
 }
 
-fn pcre2_matcher(
+fn build_pcre2_matcher(
     pattern: &str,
     case_sensitive: bool,
     multiline: bool,

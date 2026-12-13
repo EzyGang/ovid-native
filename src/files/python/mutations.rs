@@ -23,7 +23,7 @@ type NativeHashlineOperation = (
 type NativeHashlineSection = (String, String, Vec<NativeHashlineOperation>);
 
 #[pyfunction]
-fn files_create_file(
+fn create_workspace_file(
     py: Python<'_>,
     files: PyRef<'_, NativeFilesState>,
     path: String,
@@ -37,7 +37,7 @@ fn files_create_file(
 }
 
 #[pyfunction]
-fn files_replace_file(
+fn replace_workspace_file(
     py: Python<'_>,
     files: PyRef<'_, NativeFilesState>,
     path: String,
@@ -57,7 +57,7 @@ fn files_replace_file(
 }
 
 #[pyfunction]
-fn files_delete_file(
+fn delete_workspace_file(
     py: Python<'_>,
     files: PyRef<'_, NativeFilesState>,
     path: String,
@@ -69,7 +69,7 @@ fn files_delete_file(
 }
 
 #[pyfunction]
-fn files_move_file(
+fn move_workspace_file(
     py: Python<'_>,
     files: PyRef<'_, NativeFilesState>,
     path: String,
@@ -82,7 +82,7 @@ fn files_move_file(
 }
 
 #[pyfunction]
-fn files_replace_text(
+fn replace_workspace_text(
     py: Python<'_>,
     files: PyRef<'_, NativeFilesState>,
     mutation: PyRef<'_, NativeWorkspaceMutation>,
@@ -103,7 +103,7 @@ fn files_replace_text(
 }
 
 #[pyfunction]
-fn files_patch(
+fn patch_workspace_file(
     py: Python<'_>,
     files: PyRef<'_, NativeFilesState>,
     mutation: PyRef<'_, NativeWorkspaceMutation>,
@@ -118,7 +118,7 @@ fn files_patch(
 }
 
 #[pyfunction]
-fn files_apply_patch(
+fn apply_workspace_patch(
     py: Python<'_>,
     files: PyRef<'_, NativeFilesState>,
     mutation: PyRef<'_, NativeWorkspaceMutation>,
@@ -132,7 +132,7 @@ fn files_apply_patch(
 }
 
 #[pyfunction]
-fn files_hashline(
+fn apply_workspace_hashline(
     py: Python<'_>,
     files: PyRef<'_, NativeFilesState>,
     mutation: PyRef<'_, NativeWorkspaceMutation>,
@@ -170,8 +170,8 @@ fn files_hashline(
 
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     register_exports!(module, classes [], functions [
-        files_create_file, files_replace_file, files_delete_file, files_move_file,
-        files_replace_text, files_patch, files_apply_patch, files_hashline,
+        create_workspace_file, replace_workspace_file, delete_workspace_file, move_workspace_file,
+        replace_workspace_text, patch_workspace_file, apply_workspace_patch, apply_workspace_hashline,
     ]);
     Ok(())
 }

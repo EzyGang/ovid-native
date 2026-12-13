@@ -11,11 +11,11 @@ use crate::ast::types::{
     Limits, NativeAstCancellation, RewriteRequest, ScanOptions, SearchRequest, SourceScope,
 };
 
-fn cancellation() -> Cancellation {
+fn create_cancellation() -> Cancellation {
     NativeAstCancellation::new().token()
 }
 
-fn scope(paths: &[&str], language: Option<&str>) -> SourceScope {
+fn build_scope(paths: &[&str], language: Option<&str>) -> SourceScope {
     SourceScope {
         scan: ScanOptions {
             paths: paths.iter().map(|path| (*path).to_owned()).collect(),
@@ -32,38 +32,42 @@ fn scope(paths: &[&str], language: Option<&str>) -> SourceScope {
             max_replacements: 100,
             max_changed_files: 100,
         },
-        cancellation: cancellation(),
+        cancellation: create_cancellation(),
     }
 }
 
-fn search_request(pattern: &str, paths: &[&str]) -> SearchRequest {
+fn build_search_request(pattern: &str, paths: &[&str]) -> SearchRequest {
     SearchRequest {
         pattern: pattern.to_owned(),
-        scope: scope(paths, None),
+        scope: build_scope(paths, None),
         offset: 0,
         limit: 50,
         include_captures: true,
     }
 }
 
-fn workspace() -> TempDir {
+fn create_workspace() -> TempDir {
     tempfile::tempdir().expect("temporary workspace")
 }
 
-fn canonical(root: &TempDir) -> PathBuf {
+fn canonicalize_root(root: &TempDir) -> PathBuf {
     root.path().canonicalize().expect("canonical workspace")
 }
 
 #[test]
 fn search_matches_structure_captures_and_utf8_ranges() {
-    let root = workspace();
+    let root = create_workspace();
     fs::write(
         root.path().join("sample.py"),
         "é = 1\nprint(é)\n# print(ignored)\ntext = 'print(ignored)'\n",
     )
     .expect("source file");
 
-    let result = search(&canonical(&root), search_request("print($A)", &["."])).expect("search");
+    let result = search(
+        &canonicalize_root(&root),
+        build_search_request("print($A)", &["."]),
+    )
+    .expect("search");
 
     assert_eq!(result.1, 1);
     assert_eq!(result.0[0].2, "print(é)");
@@ -74,30 +78,30 @@ fn search_matches_structure_captures_and_utf8_ranges() {
 
 #[test]
 fn search_supports_variadic_repeated_and_pagination() {
-    let root = workspace();
+    let root = create_workspace();
     fs::write(
         root.path().join("sample.js"),
         "same(a, a);\nsame(a, b);\ncall(1, 2, 3);\nsame(c, c);\n",
     )
     .expect("source file");
     let repeated = search(
-        &canonical(&root),
-        search_request("same($A, $A)", &["sample.js"]),
+        &canonicalize_root(&root),
+        build_search_request("same($A, $A)", &["sample.js"]),
     )
     .expect("search");
     assert_eq!(repeated.1, 2);
 
     let variadic = search(
-        &canonical(&root),
-        search_request("call($$$ARGS)", &["sample.js"]),
+        &canonicalize_root(&root),
+        build_search_request("call($$$ARGS)", &["sample.js"]),
     )
     .expect("search");
     assert_eq!(variadic.0[0].4[0].1, "1, 2, 3");
 
-    let mut paged = search_request("same($A, $A)", &["sample.js"]);
+    let mut paged = build_search_request("same($A, $A)", &["sample.js"]);
     paged.offset = 1;
     paged.limit = 1;
-    let paged = search(&canonical(&root), paged).expect("search");
+    let paged = search(&canonicalize_root(&root), paged).expect("search");
     assert_eq!(paged.1, 2);
     assert_eq!(paged.0[0].2, "same(c, c)");
     assert!(!paged.5);
@@ -105,37 +109,45 @@ fn search_supports_variadic_repeated_and_pagination() {
 
 #[test]
 fn search_reports_unsupported_parse_and_file_limits() {
-    let root = workspace();
+    let root = create_workspace();
     fs::write(root.path().join("notes.txt"), "print(value)\n").expect("text file");
     fs::write(root.path().join("broken.py"), "def broken(\n").expect("broken source");
-    let result = search(&canonical(&root), search_request("print($A)", &["."])).expect("search");
+    let result = search(
+        &canonicalize_root(&root),
+        build_search_request("print($A)", &["."]),
+    )
+    .expect("search");
     assert_eq!(result.4, 1);
     assert_eq!(result.6[0].2, "parse_error");
 
     fs::write(root.path().join("other.py"), "print(1)\n").expect("second file");
-    let mut request = search_request("print($A)", &["."]);
+    let mut request = build_search_request("print($A)", &["."]);
     request.scope.limits.max_files = 1;
     assert!(matches!(
-        search(&canonical(&root), request),
+        search(&canonicalize_root(&root), request),
         Err(AstError::Limit(_))
     ));
 }
 
 #[test]
 fn scanner_respects_hidden_gitignore_and_path_containment() {
-    let root = workspace();
+    let root = create_workspace();
     fs::create_dir(root.path().join(".git")).expect("git directory");
     fs::write(root.path().join(".gitignore"), "ignored.py\n").expect("gitignore");
     fs::write(root.path().join("ignored.py"), "print(1)\n").expect("ignored file");
     fs::write(root.path().join(".hidden.py"), "print(2)\n").expect("hidden file");
     fs::write(root.path().join("visible.py"), "print(3)\n").expect("visible file");
-    let result = search(&canonical(&root), search_request("print($A)", &["."])).expect("search");
+    let result = search(
+        &canonicalize_root(&root),
+        build_search_request("print($A)", &["."]),
+    )
+    .expect("search");
     assert_eq!(result.1, 1);
     assert_eq!(result.0[0].0, "visible.py");
 
-    let request = search_request("print($A)", &["../outside.py"]);
+    let request = build_search_request("print($A)", &["../outside.py"]);
     assert!(matches!(
-        search(&canonical(&root), request),
+        search(&canonicalize_root(&root), request),
         Err(AstError::Path(_))
     ));
 }
@@ -145,33 +157,33 @@ fn scanner_respects_hidden_gitignore_and_path_containment() {
 fn scanner_rejects_symlink_escape() {
     use std::os::unix::fs::symlink;
 
-    let root = workspace();
-    let outside = workspace();
+    let root = create_workspace();
+    let outside = create_workspace();
     fs::write(outside.path().join("outside.py"), "print(1)\n").expect("outside file");
     symlink(
         outside.path().join("outside.py"),
         root.path().join("linked.py"),
     )
     .expect("symlink");
-    let request = search_request("print($A)", &["linked.py"]);
+    let request = build_search_request("print($A)", &["linked.py"]);
     assert!(matches!(
-        search(&canonical(&root), request),
+        search(&canonicalize_root(&root), request),
         Err(AstError::Path(_))
     ));
 }
 
 #[test]
 fn preview_deduplicates_edits_and_applies_in_reverse_order() {
-    let root = workspace();
+    let root = create_workspace();
     fs::write(root.path().join("sample.py"), "print(1)\nprint(2)\n").expect("source file");
     let request = RewriteRequest {
         operations: vec![
             ("print($A)".to_owned(), "log($A)".to_owned()),
             ("print($A)".to_owned(), "log($A)".to_owned()),
         ],
-        scope: scope(&["sample.py"], Some("python")),
+        scope: build_scope(&["sample.py"], Some("python")),
     };
-    let result = preview(&canonical(&root), request).expect("preview");
+    let result = preview(&canonicalize_root(&root), request).expect("preview");
     assert_eq!(result.3, 2);
     assert_eq!(result.1.len(), 2);
     assert_eq!(
@@ -179,7 +191,12 @@ fn preview_deduplicates_edits_and_applies_in_reverse_order() {
         "print(1)\nprint(2)\n"
     );
 
-    let applied = apply(&canonical(&root), result.0.inner, &cancellation()).expect("apply");
+    let applied = apply(
+        &canonicalize_root(&root),
+        result.0.inner,
+        &create_cancellation(),
+    )
+    .expect("apply");
     assert_eq!(applied.1, 2);
     assert_eq!(
         fs::read_to_string(root.path().join("sample.py")).expect("updated"),
@@ -189,40 +206,44 @@ fn preview_deduplicates_edits_and_applies_in_reverse_order() {
 
 #[test]
 fn preview_rejects_divergent_overlap_and_limits() {
-    let root = workspace();
+    let root = create_workspace();
     fs::write(root.path().join("sample.py"), "print(1)\n").expect("source file");
     let mut request = RewriteRequest {
         operations: vec![
             ("print($A)".to_owned(), "log($A)".to_owned()),
             ("$F($A)".to_owned(), "trace($A)".to_owned()),
         ],
-        scope: scope(&["sample.py"], Some("python")),
+        scope: build_scope(&["sample.py"], Some("python")),
     };
     assert!(matches!(
-        preview(&canonical(&root), request.clone()),
+        preview(&canonicalize_root(&root), request.clone()),
         Err(AstError::Pattern(_))
     ));
     request.operations.pop();
     request.scope.limits.max_replacements = 0;
     assert!(matches!(
-        preview(&canonical(&root), request),
+        preview(&canonicalize_root(&root), request),
         Err(AstError::Limit(_))
     ));
 }
 
 #[test]
 fn apply_rejects_stale_content_before_writing() {
-    let root = workspace();
+    let root = create_workspace();
     fs::write(root.path().join("one.py"), "print(1)\n").expect("first source");
     fs::write(root.path().join("two.py"), "print(2)\n").expect("second source");
     let request = RewriteRequest {
         operations: vec![("print($A)".to_owned(), "log($A)".to_owned())],
-        scope: scope(&["."], Some("python")),
+        scope: build_scope(&["."], Some("python")),
     };
-    let result = preview(&canonical(&root), request).expect("preview");
+    let result = preview(&canonicalize_root(&root), request).expect("preview");
     fs::write(root.path().join("two.py"), "print(3)\n").expect("stale source");
     assert!(matches!(
-        apply(&canonical(&root), result.0.inner, &cancellation()),
+        apply(
+            &canonicalize_root(&root),
+            result.0.inner,
+            &create_cancellation()
+        ),
         Err(AstError::Stale(_))
     ));
     assert_eq!(
@@ -233,15 +254,15 @@ fn apply_rejects_stale_content_before_writing() {
 
 #[test]
 fn cancellation_stops_search_before_work() {
-    let root = workspace();
+    let root = create_workspace();
     fs::write(root.path().join("sample.py"), "print(1)\n").expect("source file");
     let cancellation = NativeAstCancellation::new();
-    let mut request = search_request("print($A)", &["sample.py"]);
+    let mut request = build_search_request("print($A)", &["sample.py"]);
     request.scope.cancellation = cancellation.token();
     cancellation.cancel();
 
     assert!(matches!(
-        search(&canonical(&root), request),
+        search(&canonicalize_root(&root), request),
         Err(AstError::Cancelled)
     ));
 }
@@ -249,10 +270,10 @@ fn cancellation_stops_search_before_work() {
 #[test]
 fn strictness_mapping_accepts_the_public_contract() {
     for value in ["cst", "smart", "ast", "relaxed", "signature", "template"] {
-        assert!(crate::ast::language::strictness(value).is_ok());
+        assert!(crate::ast::language::parse_strictness(value).is_ok());
     }
     assert!(matches!(
-        crate::ast::language::strictness("unknown"),
+        crate::ast::language::parse_strictness("unknown"),
         Err(AstError::Configuration(_))
     ));
 }

@@ -39,14 +39,14 @@ fn write_text(
     text: String,
 ) -> PyResult<(String, bool, u64, u64)> {
     let workspace = BorrowedWorkspace::from_py(workspace)?;
-    let path = normalize_relative(path).map_err(path_error)?;
+    let path = normalize_relative(path).map_err(convert_path_error)?;
     py.detach(move || {
-        let _lock = workspace.write_lock()?;
-        let root = Path::new(workspace.root()?);
+        let _lock = workspace.acquire_write_lock()?;
+        let root = Path::new(workspace.get_root()?);
         let (target, created) = match resolve_contained_file(root, &path) {
             Ok(target) => (target, false),
             Err(_) => (
-                resolve_new_file(root, &path, false).map_err(path_error)?,
+                resolve_new_file(root, &path, false).map_err(convert_path_error)?,
                 true,
             ),
         };
@@ -60,7 +60,7 @@ fn write_text(
 #[pyfunction]
 fn hold_write_lock(py: Python<'_>, workspace: &Bound<'_, PyAny>) -> PyResult<HeldWriteLock> {
     let workspace = BorrowedWorkspace::from_py(workspace)?;
-    let guard = py.detach(move || workspace.write_lock())?;
+    let guard = py.detach(move || workspace.acquire_write_lock())?;
     Ok(HeldWriteLock {
         guard: Mutex::new(Some(guard)),
     })
@@ -74,6 +74,6 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     Ok(())
 }
 
-fn path_error(error: WorkspaceError) -> PyErr {
+fn convert_path_error(error: WorkspaceError) -> PyErr {
     PyValueError::new_err(error.to_string())
 }

@@ -77,7 +77,7 @@ impl FilesState {
         }
     }
 
-    pub(crate) fn edit_mode(&self) -> Result<EditModeSelection, WorkspaceError> {
+    pub(crate) fn get_edit_mode(&self) -> Result<EditModeSelection, WorkspaceError> {
         self.workspace.ensure_open()?;
         Ok(lock(&self.edit_mode)?.clone())
     }
@@ -108,7 +108,7 @@ impl FilesState {
         Ok(())
     }
 
-    pub(crate) fn edit_policy(&self) -> Result<PolicyGeneration<EditPolicy>, WorkspaceError> {
+    pub(crate) fn get_edit_policy(&self) -> Result<PolicyGeneration<EditPolicy>, WorkspaceError> {
         self.workspace.ensure_open()?;
         Ok(lock(&self.edit_policy)?.clone())
     }
@@ -128,15 +128,15 @@ impl FilesState {
         &self,
         mode: Option<String>,
     ) -> Result<MutationContext, WorkspaceError> {
-        let selection = self.edit_mode()?;
+        let selection = self.get_edit_mode()?;
         let mode = mode.unwrap_or(selection.mode);
         if !lock(&self.registered_edit_modes)?.contains(&mode) {
             return Err(WorkspaceError::EditMode(format!(
                 "workspace edit mode is not registered: {mode}"
             )));
         }
-        let policy = self.workspace.policy()?;
-        let edit_policy = self.edit_policy()?;
+        let policy = self.workspace.get_policy()?;
+        let edit_policy = self.get_edit_policy()?;
 
         Ok(MutationContext {
             mode,

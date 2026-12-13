@@ -5,9 +5,10 @@ use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use ovid_native_core::{Workspace, sha256};
+use ovid_native_core::{Workspace, compute_sha256};
 
 use crate::workspace::WorkspaceError;
 
@@ -40,6 +41,14 @@ pub(crate) struct MutationJournal {
     record: File,
     blobs: Vec<String>,
 }
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum CrashPoint {
+    Landed(usize),
+    Staged,
+}
+
+pub(crate) static CRASH_HOOK: OnceLock<fn(CrashPoint) -> bool> = OnceLock::new();
 
 impl JournalEntry {
     pub(crate) fn new(
@@ -91,7 +100,7 @@ where
         }
         record.push_str(&encode(&entry));
     }
-    let id = mutation_id();
+    let id = generate_mutation_id();
     let record_path = mutations.join(format!("{id}.record"));
     let record = write_synced(&mutations, &record_path, record.as_bytes())?;
     Ok(Some(MutationJournal {
@@ -104,8 +113,8 @@ where
 }
 
 impl MutationJournal {
-    pub(crate) fn staging_name(&self, index: usize) -> String {
-        staging_directory(&self.id, index)
+    pub(crate) fn build_staging_name(&self, index: usize) -> String {
+        build_staging_directory(&self.id, index)
     }
 }
 
@@ -116,12 +125,13 @@ pub(crate) fn mark_landed(journal: Option<&MutationJournal>, index: usize) {
     };
     // Recovery decides by digests, so a lost progress line cannot change its outcome.
     let _ = (&journal.record).write_all(format!("landed\t{index}\n").as_bytes());
-    #[cfg(test)]
-    if crate::workspace::journal_tests::crash_requested(
-        crate::workspace::journal_tests::CrashPoint::Landed(index),
-    ) {
+    if is_crash_requested(CrashPoint::Landed(index)) {
         panic!("simulated process loss after file {index}");
     }
+}
+
+pub(crate) fn is_crash_requested(point: CrashPoint) -> bool {
+    CRASH_HOOK.get().is_some_and(|hook| hook(point))
 }
 
 /// Deletes the record and its unshared blobs, then returns the mutation result.
@@ -144,7 +154,7 @@ pub(crate) fn finish_mutation<T>(
     finished.map(|()| value)
 }
 
-fn staging_directory(id: &str, index: usize) -> String {
+fn build_staging_directory(id: &str, index: usize) -> String {
     format!(".ovid-hashline-{id}-{index}")
 }
 
@@ -152,7 +162,7 @@ fn store_pre_image(blob_dir: &Path, source: &Path, path: &str) -> Result<String,
     let bytes = fs::read(source).map_err(|error| {
         WorkspaceError::Stale(format!("cannot read pre-image of {path}: {error}"))
     })?;
-    let blob = sha256(&bytes);
+    let blob = compute_sha256(&bytes);
     let target = blob_dir.join(&blob);
     if !target.exists() {
         write_synced(blob_dir, &target, &bytes)?;
@@ -174,7 +184,7 @@ fn write_synced(directory: &Path, target: &Path, bytes: &[u8]) -> Result<File, W
         .map_err(|error| journal_error(error.error))
 }
 
-fn mutation_id() -> String {
+fn generate_mutation_id() -> String {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_nanos())

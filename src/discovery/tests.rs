@@ -7,7 +7,7 @@ use crate::discovery::{
     DiscoveryError, NamedFileRequest, discover_named_files, find_ancestor_entry, read_text_files,
 };
 
-fn request(limit: usize) -> NamedFileRequest {
+fn build_request(limit: usize) -> NamedFileRequest {
     NamedFileRequest {
         filename: "AGENTS.md".to_owned(),
         max_depth: 4,
@@ -92,7 +92,7 @@ fn discovers_named_files_with_ignore_and_requested_directory_exclusions() {
                 .iter()
                 .map(|name| (*name).to_owned())
                 .collect(),
-            ..request(200)
+            ..build_request(200)
         };
         discover_named_files(
             root.path(),
@@ -130,7 +130,7 @@ fn named_file_discovery_reports_limits_deadlines_and_cancellation() {
 
     let limited = discover_named_files(
         root.path(),
-        &request(1),
+        &build_request(1),
         &WorkControl::new(Cancellation::new(), None),
     )
     .expect("limited discovery");
@@ -139,7 +139,7 @@ fn named_file_discovery_reports_limits_deadlines_and_cancellation() {
 
     let deadline = discover_named_files(
         root.path(),
-        &request(200),
+        &build_request(200),
         &WorkControl::new(Cancellation::new(), Some(Duration::ZERO)),
     )
     .expect("deadline result");
@@ -150,7 +150,7 @@ fn named_file_discovery_reports_limits_deadlines_and_cancellation() {
     cancellation.cancel();
     let cancelled = discover_named_files(
         root.path(),
-        &request(200),
+        &build_request(200),
         &WorkControl::new(cancellation, None),
     );
     assert!(matches!(cancelled, Err(DiscoveryError::Cancelled)));

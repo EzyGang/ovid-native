@@ -82,7 +82,7 @@ impl NativeCommandRequest {
 }
 
 #[pyfunction]
-fn command_execute(
+fn execute_command(
     py: Python<'_>,
     workspace: PyRef<'_, NativeWorkspace>,
     request: PyRef<'_, NativeCommandRequest>,
@@ -90,12 +90,12 @@ fn command_execute(
     let workspace = workspace.inner.clone();
     let request = request.inner.clone();
     py.detach(move || execute(&workspace, request))
-        .map(result_tuple)
+        .map(convert_result_to_tuple)
         .map_err(to_python_error)
 }
 
 #[pyfunction]
-fn command_reap_orphans(
+fn reap_command_orphans(
     py: Python<'_>,
     workspace: PyRef<'_, NativeWorkspace>,
 ) -> PyResult<(Vec<NativeReapedProcess>, u64)> {
@@ -118,12 +118,12 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
             NativeCommandJobRequest,
             NativeCommandJobs,
         ],
-        functions [command_execute, command_reap_orphans]
+        functions [execute_command, reap_command_orphans]
     );
     add_exceptions(module)
 }
 
-fn result_tuple(result: CommandResult) -> NativeCommandResult {
+fn convert_result_to_tuple(result: CommandResult) -> NativeCommandResult {
     (
         result.head,
         result.tail,

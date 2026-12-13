@@ -49,15 +49,18 @@ impl From<ovid_native_core::WorkspaceError> for AstError {
     }
 }
 
-pub fn source_range(source: &str, range: std::ops::Range<usize>) -> types::Range {
-    (position(source, range.start), position(source, range.end))
+pub fn compute_source_range(source: &str, range: std::ops::Range<usize>) -> types::Range {
+    (
+        compute_position(source, range.start),
+        compute_position(source, range.end),
+    )
 }
 
 pub fn register_module(module: &Bound<'_, PyModule>) -> PyResult<()> {
     register(module)
 }
 
-fn position(source: &str, offset: usize) -> types::Position {
+fn compute_position(source: &str, offset: usize) -> types::Position {
     let prefix = &source[..offset];
     let line = prefix.bytes().filter(|byte| *byte == b'\n').count() + 1;
     let column = prefix

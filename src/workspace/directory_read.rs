@@ -1,7 +1,7 @@
 use std::{fs, path::Path};
 
 use ovid_native_core::{
-    Workspace, normalize_relative_directory, relative_path, resolve_contained_directory,
+    Workspace, format_relative_path, normalize_relative_directory, resolve_contained_directory,
 };
 
 use crate::workspace::{
@@ -80,7 +80,7 @@ fn collect_directory_entries(
         let metadata = fs::symlink_metadata(&target).map_err(|error| {
             WorkspaceError::Read(format!("cannot inspect workspace entry: {error}"))
         })?;
-        let relative = relative_path(root, &target)?;
+        let relative = format_relative_path(root, &target)?;
         let file_type = metadata.file_type();
         let kind = if file_type.is_symlink() {
             "symlink"

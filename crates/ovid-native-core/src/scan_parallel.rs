@@ -11,7 +11,7 @@ use std::{
 
 use ignore::{DirEntry, ParallelVisitor, ParallelVisitorBuilder, WalkState};
 
-use crate::scan::{walk_builder, walk_failed, within_deadline};
+use crate::scan::{create_walk_builder, create_walk_error, is_within_deadline};
 use crate::scan_entry::ScanCandidate;
 use crate::scan_found::{Found, merge};
 use crate::selection::Selection;
@@ -24,7 +24,7 @@ pub(crate) fn scan(
     request: &ScanRequest,
     control: &WorkControl,
 ) -> Result<ScanResult, WorkspaceError> {
-    let (mut builder, selections) = walk_builder(root, request)?;
+    let (mut builder, selections) = create_walk_builder(root, request)?;
     builder.threads(
         thread::available_parallelism()
             .map_or(1, NonZero::get)
@@ -55,7 +55,9 @@ pub(crate) fn scan(
         .unwrap_or_else(PoisonError::into_inner);
 
     let mut result = merge(found, request, capacity)?;
-    if result.completion == WorkCompletion::Complete && !within_deadline(control.checkpoint())? {
+    if result.completion == WorkCompletion::Complete
+        && !is_within_deadline(control.check_stopped())?
+    {
         result.completion = WorkCompletion::DeadlineReached;
     }
     Ok(result)
@@ -94,7 +96,10 @@ impl<'s> ParallelVisitorBuilder<'s> for Visitors<'s> {
 
 impl ParallelVisitor for Worker<'_> {
     fn visit(&mut self, walked: Result<DirEntry, ignore::Error>) -> WalkState {
-        let checked = self.shared.control.checkpoint_periodic(self.walked, 128);
+        let checked = self
+            .shared
+            .control
+            .check_stopped_periodically(self.walked, 128);
         self.walked += 1;
         match checked {
             Ok(()) => (),
@@ -107,14 +112,16 @@ impl ParallelVisitor for Worker<'_> {
         let entry = match walked {
             Ok(entry) => entry,
             Err(error) => {
-                let position = error_path(&error).unwrap_or(self.shared.root).to_path_buf();
-                return self.fail(position, walk_failed());
+                let position = find_error_path(&error)
+                    .unwrap_or(self.shared.root)
+                    .to_path_buf();
+                return self.fail(position, create_walk_error());
             }
         };
         if self.shared.draining.load(Ordering::Relaxed) {
             return self.drain(entry);
         }
-        if self.found.beyond(entry.path()) {
+        if self.found.is_beyond(entry.path()) {
             return WalkState::Skip;
         }
         let position = entry.path().to_path_buf();
@@ -161,7 +168,7 @@ impl Worker<'_> {
         else {
             return Ok(None);
         };
-        let identity = candidate.identity(root)?;
+        let identity = candidate.resolve_identity(root)?;
         let entry = candidate.into_entry(request.metadata)?;
         let link = (identity != entry.path).then_some(identity);
         self.found.keep(entry, link, *capacity);
@@ -185,12 +192,12 @@ impl Drop for Worker<'_> {
     }
 }
 
-fn error_path(error: &ignore::Error) -> Option<&Path> {
+fn find_error_path(error: &ignore::Error) -> Option<&Path> {
     match error {
         ignore::Error::WithPath { path, .. } => Some(path),
         ignore::Error::Loop { child, .. } => Some(child),
         ignore::Error::WithLineNumber { err, .. } | ignore::Error::WithDepth { err, .. } => {
-            error_path(err)
+            find_error_path(err)
         }
         ignore::Error::Partial(_)
         | ignore::Error::Io(_)

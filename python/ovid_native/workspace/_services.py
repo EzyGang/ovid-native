@@ -83,11 +83,11 @@ class NativeWorkspaceServices:
 
         self.search = overrides.search
         if self.search is None and WorkspaceOperation.SEARCH in operations:
-            self.search = SearchEngine._from_workspace(identity.workspace)
+            self.search = SearchEngine._create_from_workspace(identity.workspace)
 
         self.ast = overrides.ast
         if self.ast is None and WorkspaceOperation.AST in operations:
-            self.ast = AstEngine._from_workspace(
+            self.ast = AstEngine._create_from_workspace(
                 identity.workspace, session_id=identity.session_id.root, limits=ast_limits
             )
         if isinstance(self.ast, NativeViewAstProvider) and files_state is not None:
@@ -95,13 +95,13 @@ class NativeWorkspaceServices:
 
         self.fff = overrides.fff
         if self.fff is None and WorkspaceOperation.FFF in operations:
-            self.fff = FffEngine._from_workspace(identity.workspace, change_events=identity.change_events)
+            self.fff = FffEngine._create_from_workspace(identity.workspace, change_events=identity.change_events)
         self.view = overrides.view
         self.observations = self._bind_observations(
             identity, operations=operations, store=observation_store, custom_files=overrides.files is not None
         )
 
-    def extension_workspace(self, *, rootless: bool) -> ExtensionWorkspace:
+    def create_extension_workspace(self, *, rootless: bool) -> ExtensionWorkspace:
         if rootless:
             raise WorkspaceConfigurationError('Rootless workspace session has no extension workspace')
         if any(getattr(self._overrides, field.name) is not None for field in fields(self._overrides)):
@@ -112,7 +112,7 @@ class NativeWorkspaceServices:
 
     async def recover(self) -> tuple[WorkspaceRecoveryReport, ...]:
         reports = await run_native_translated(
-            lambda: _native.workspace_recover(self._identity.workspace),
+            lambda: _native.recover_workspace(self._identity.workspace),
             translator=_ERROR_TRANSLATOR,
         )
         return tuple(

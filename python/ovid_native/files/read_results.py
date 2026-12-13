@@ -15,7 +15,7 @@ from ovid_native.files.tool_metadata import (
     WorkspaceReadTruncationMetadata,
     WorkspaceReadTruncationReason,
 )
-from ovid_native.workspace.evidence import WorkspaceSourcePresentation, observation_metadata
+from ovid_native.workspace.evidence import WorkspaceSourcePresentation, build_observation_metadata
 from ovid_native.workspace.observations import WorkspaceRenderedLine
 
 
@@ -38,8 +38,8 @@ def render_file_read(
             f'[Not editable: {result.total_bytes} bytes exceeds the {result.observation_limit}-byte edit limit]'
         )
     numbers = tuple(line.line_number for line in result.lines)
-    visible_ranges = _line_ranges(numbers)
-    notices, truncation, unmatched = _file_read_notices(result, target)
+    visible_ranges = _build_line_ranges(numbers)
+    notices, truncation, unmatched = _build_file_read_notices(result, target)
     rows.extend(notices)
 
     metadata: WorkspaceFileReadToolMetadata = {
@@ -54,7 +54,7 @@ def render_file_read(
         'editable': result.editable,
         'complete_presentation': result.complete_presentation,
         'truncated': bool(truncation['reasons']),
-        'observations': [] if result.observation is None else [observation_metadata(result.observation, numbers)],
+        'observations': [] if result.observation is None else [build_observation_metadata(result.observation, numbers)],
     }
     if truncation['reasons']:
         metadata['truncation'] = truncation
@@ -63,14 +63,14 @@ def render_file_read(
     return RenderedReadTarget(content='\n'.join(rows), metadata=metadata)
 
 
-def _file_read_notices(
+def _build_file_read_notices(
     result: WorkspaceReadFileResult,
     target: PlannedReadTarget,
 ) -> tuple[list[str], WorkspaceReadTruncationMetadata, tuple[ReadLineRange, ...]]:
-    expected = _expected_lines(target.ranges, result.total_lines)
+    expected = _compute_expected_lines(target.ranges, result.total_lines)
     returned = {line.line_number for line in result.lines}
     missing = tuple(number for number in expected if number not in returned)
-    remaining = _remaining_ranges(target, result.total_lines)
+    remaining = _compute_remaining_ranges(target, result.total_lines)
     unmatched = tuple(line_range for line_range in target.requested_ranges if line_range.start > result.total_lines)
     rows: list[str] = []
     reasons: list[WorkspaceReadTruncationReason] = []
@@ -79,7 +79,7 @@ def _file_read_notices(
     if missing:
         reasons.append('byte_limit')
         if result.lines:
-            continuations.append(format_selector(result.path, _line_ranges(missing)))
+            continuations.append(format_selector(result.path, _build_line_ranges(missing)))
         else:
             rows.append(f'[Line {missing[0]} exceeds the read byte limit and was not rendered]')
     if remaining:
@@ -101,11 +101,11 @@ def render_directory_read(
     max_chars: int,
 ) -> RenderedReadTarget:
     tree_lines = tuple(_format_directory_line(line) for line in result.lines)
-    target = replace(target, ranges=_fitted_ranges(tree_lines, target.ranges, max_chars))
+    target = replace(target, ranges=_fit_ranges(tree_lines, target.ranges, max_chars))
     selected = _select_lines(tree_lines, target.ranges)
     rows = [f'[{result.path}]', *selected]
     available = len(tree_lines)
-    remaining = _remaining_ranges(target, available)
+    remaining = _compute_remaining_ranges(target, available)
     unmatched = tuple(line_range for line_range in target.requested_ranges if line_range.start > available)
     continuations = [format_selector(result.path, remaining)] if remaining else []
     reasons: list[WorkspaceReadTruncationReason] = []
@@ -192,7 +192,7 @@ def _select_lines(lines: tuple[str, ...], ranges: tuple[ReadLineRange, ...]) -> 
     )
 
 
-def _fitted_ranges(lines: tuple[str, ...], ranges: tuple[ReadLineRange, ...], budget: int) -> tuple[ReadLineRange, ...]:
+def _fit_ranges(lines: tuple[str, ...], ranges: tuple[ReadLineRange, ...], budget: int) -> tuple[ReadLineRange, ...]:
     """Keep the leading lines of `ranges` whose text and line break fit in `budget` characters."""
     fitted: list[ReadLineRange] = []
     for line_range in ranges:
@@ -208,13 +208,13 @@ def _fitted_ranges(lines: tuple[str, ...], ranges: tuple[ReadLineRange, ...], bu
     return tuple(fitted)
 
 
-def _expected_lines(ranges: tuple[ReadLineRange, ...], total: int) -> tuple[int, ...]:
+def _compute_expected_lines(ranges: tuple[ReadLineRange, ...], total: int) -> tuple[int, ...]:
     return tuple(
         number for line_range in ranges for number in range(line_range.start, min(line_range.end or total, total) + 1)
     )
 
 
-def _remaining_ranges(target: PlannedReadTarget, total: int) -> tuple[ReadLineRange, ...]:
+def _compute_remaining_ranges(target: PlannedReadTarget, total: int) -> tuple[ReadLineRange, ...]:
     remaining: list[ReadLineRange] = []
     planned_by_start = {line_range.start: line_range for line_range in target.ranges}
     for requested in target.requested_ranges:
@@ -231,7 +231,7 @@ def _remaining_ranges(target: PlannedReadTarget, total: int) -> tuple[ReadLineRa
     return tuple(remaining)
 
 
-def _line_ranges(numbers: tuple[int, ...]) -> tuple[ReadLineRange, ...]:
+def _build_line_ranges(numbers: tuple[int, ...]) -> tuple[ReadLineRange, ...]:
     ranges: list[ReadLineRange] = []
     for number in numbers:
         if ranges and ranges[-1].end == number - 1:

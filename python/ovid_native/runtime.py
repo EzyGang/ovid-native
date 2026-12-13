@@ -13,11 +13,11 @@ class NativeRuntimeInfo(BaseModel):
     api_version: int
 
 
-_EXPECTED_NATIVE_API_VERSION = 23
+_EXPECTED_NATIVE_API_VERSION = 24
 
 
-def runtime_info() -> NativeRuntimeInfo:
-    operating_system, architecture, api_version = _native.runtime_info()
+def get_runtime_info() -> NativeRuntimeInfo:
+    operating_system, architecture, api_version = _native.get_runtime_info()
 
     return NativeRuntimeInfo(
         operating_system=operating_system,
@@ -27,7 +27,7 @@ def runtime_info() -> NativeRuntimeInfo:
 
 
 def ensure_native_compatibility() -> None:
-    actual_version = runtime_info().api_version
+    actual_version = get_runtime_info().api_version
 
     if actual_version != _EXPECTED_NATIVE_API_VERSION:
         raise NativeCompatibilityError(

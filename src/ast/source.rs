@@ -9,7 +9,7 @@ use ovid_native_core::{
 
 use crate::ast::{
     AstError,
-    language::{canonical_name, infer_language, resolve_language, strictness},
+    language::{get_canonical_name, infer_language, parse_strictness, resolve_language},
     types::{Issue, ScanOptions, SourceScope},
 };
 use crate::workspace::{ReadExtent, read_content};
@@ -34,7 +34,7 @@ pub(crate) fn select<'a>(root: &Path, scope: &'a SourceScope) -> Result<Selectio
         .as_deref()
         .map(resolve_language)
         .transpose()?;
-    let strictness = strictness(&scope.strictness)?;
+    let strictness = parse_strictness(&scope.strictness)?;
     let selected = discover_files(
         root,
         &scope.scan,
@@ -125,7 +125,7 @@ impl TreeReader<'_> {
             .dfs()
             .any(|node| node.is_error() || node.is_missing())
         {
-            self.issues.push(parse_issue(candidate, language));
+            self.issues.push(build_parse_issue(candidate, language));
             return Ok(None);
         }
         self.files_searched += 1;
@@ -146,23 +146,29 @@ pub(crate) fn read_source(
         },
         &control,
     )
-    .map_err(|error| issue(candidate, "read_error", workspace_read_message(error)))?;
+    .map_err(|error| {
+        build_issue(
+            candidate,
+            "read_error",
+            format_workspace_read_message(error),
+        )
+    })?;
     if !content.complete {
-        return Err(issue(
+        return Err(build_issue(
             candidate,
             "limit_reached",
             format!("file exceeds the {max_bytes} byte limit"),
         ));
     }
     if content.binary {
-        return Err(issue(
+        return Err(build_issue(
             candidate,
             "read_error",
             "file contains a NUL byte".to_owned(),
         ));
     }
     String::from_utf8(content.bytes).map_err(|_| {
-        issue(
+        build_issue(
             candidate,
             "read_error",
             "file is not valid UTF-8".to_owned(),
@@ -170,16 +176,16 @@ pub(crate) fn read_source(
     })
 }
 
-pub(crate) fn parse_issue(candidate: &WorkspaceEntry, language: SupportLang) -> Issue {
+pub(crate) fn build_parse_issue(candidate: &WorkspaceEntry, language: SupportLang) -> Issue {
     (
         Some(candidate.relative.clone()),
-        Some(canonical_name(language).to_owned()),
+        Some(get_canonical_name(language).to_owned()),
         "parse_error".to_owned(),
         "source contains syntax-tree error nodes".to_owned(),
     )
 }
 
-fn issue(candidate: &WorkspaceEntry, kind: &str, message: String) -> Issue {
+fn build_issue(candidate: &WorkspaceEntry, kind: &str, message: String) -> Issue {
     (
         Some(candidate.relative.clone()),
         None,
@@ -188,7 +194,7 @@ fn issue(candidate: &WorkspaceEntry, kind: &str, message: String) -> Issue {
     )
 }
 
-fn workspace_read_message(error: crate::workspace::WorkspaceError) -> String {
+fn format_workspace_read_message(error: crate::workspace::WorkspaceError) -> String {
     match error {
         crate::workspace::WorkspaceError::Read(message) => message,
         crate::workspace::WorkspaceError::Cancelled => "AST operation cancelled".to_owned(),

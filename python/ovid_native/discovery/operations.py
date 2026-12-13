@@ -28,7 +28,7 @@ _ERROR_TRANSLATOR = NativeErrorTranslator(
 async def find_ancestor_entry(*, start: Path, name: str) -> Path | None:
     ensure_native_compatibility()
     value = await run_native_translated(
-        lambda: _native.discovery_find_ancestor_entry(str(start), name),
+        lambda: _native.find_discovery_ancestor_entry(str(start), name),
         translator=_ERROR_TRANSLATOR,
     )
     return None if value is None else Path(value)
@@ -38,7 +38,7 @@ async def read_text_files(paths: Sequence[Path]) -> tuple[TextFile, ...]:
     ensure_native_compatibility()
     cancellation = _native.NativeDiscoveryCancellation()
     files = await run_native_translated(
-        lambda: _native.discovery_read_text_files([str(path) for path in paths], cancellation),
+        lambda: _native.read_discovery_text_files([str(path) for path in paths], cancellation),
         cancellation=cancellation,
         translator=_ERROR_TRANSLATOR,
     )
@@ -53,7 +53,7 @@ async def discover_named_files(
     ensure_native_compatibility()
     cancellation = _native.NativeDiscoveryCancellation()
     paths, completion = await run_native_translated(
-        lambda: _native.discovery_find_named_files(
+        lambda: _native.find_discovery_named_files(
             str(root),
             request.filename,
             list(request.exclude_directories),

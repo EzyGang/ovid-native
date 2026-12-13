@@ -110,7 +110,7 @@ class WorkspaceSourcePresenter:
             path=path,
             revision=revision,
             lines=tuple(WorkspaceSourceLineClaim(line_number=line, text=text) for line, text in sorted(lines.items())),
-            visible_ranges=source_line_ranges(lines),
+            visible_ranges=build_source_line_ranges(lines),
             spans=spans,
         )
         return await self.observe(
@@ -121,7 +121,7 @@ class WorkspaceSourcePresenter:
         evidence = request.evidence
         stale_reason = self._validate_request(request)
         if stale_reason is not None:
-            return _uneditable(evidence, stale_reason)
+            return _build_uneditable_group(evidence, stale_reason)
 
         try:
             observed = await self._observations.observe_claims(
@@ -134,7 +134,7 @@ class WorkspaceSourcePresenter:
             )
             self._validate_trusted(request, observed.observation)
         except WorkspaceError as error:
-            return _uneditable(evidence, str(error))
+            return _build_uneditable_group(evidence, str(error))
 
         return EditableSourceGroup(
             path=observed.path,
@@ -196,7 +196,7 @@ def normalize_terminal_span_end(
     return end_line - 1, end_byte
 
 
-def source_line_ranges(lines: Collection[int]) -> tuple[WorkspaceLineRange, ...]:
+def build_source_line_ranges(lines: Collection[int]) -> tuple[WorkspaceLineRange, ...]:
     ranges: list[WorkspaceLineRange] = []
     for line in sorted(lines):
         if ranges and line == ranges[-1].end + 1:
@@ -206,7 +206,7 @@ def source_line_ranges(lines: Collection[int]) -> tuple[WorkspaceLineRange, ...]
     return tuple(ranges)
 
 
-def observation_metadata(
+def build_observation_metadata(
     receipt: WorkspaceObservationReceipt,
     line_numbers: Collection[int],
 ) -> WorkspaceObservationToolMetadata:
@@ -214,12 +214,12 @@ def observation_metadata(
         'path': receipt.path,
         'tag': receipt.tag,
         'content_sha256': receipt.content_sha256,
-        'visible_ranges': [[line_range.start, line_range.end] for line_range in source_line_ranges(line_numbers)],
+        'visible_ranges': [[line_range.start, line_range.end] for line_range in build_source_line_ranges(line_numbers)],
         'complete_presentation': receipt.complete_presentation,
     }
 
 
-def _uneditable(evidence: WorkspaceEvidence, reason: str) -> EditableSourceGroup:
+def _build_uneditable_group(evidence: WorkspaceEvidence, reason: str) -> EditableSourceGroup:
     lines = tuple(
         WorkspaceRenderedLine(line_number=line.line_number, short_hash='--', text=line.text) for line in evidence.lines
     )

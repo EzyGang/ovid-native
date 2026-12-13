@@ -32,7 +32,7 @@ pub(crate) fn update_paths(
             continue;
         }
         let known = picker.get_file_by_path(&path).is_some();
-        if (known || admitted(&base, &relative, git_repository))
+        if (known || is_admitted(&base, &relative, git_repository))
             && picker.handle_create_or_modify(&path).is_none()
         {
             return Ok(false);
@@ -43,7 +43,7 @@ pub(crate) fn update_paths(
 }
 
 /// Walks only the ancestors of `relative` with the walker settings of the FFF scan.
-fn admitted(base: &Path, relative: &str, git_repository: bool) -> bool {
+fn is_admitted(base: &Path, relative: &str, git_repository: bool) -> bool {
     let relative = Path::new(relative);
     if relative
         .components()

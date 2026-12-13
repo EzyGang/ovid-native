@@ -10,7 +10,7 @@ pub(crate) fn add_exceptions<const N: usize>(
     Ok(())
 }
 
-pub(crate) fn request_operation<C, T, R, E, F>(
+pub(crate) fn run_request_operation<C, T, R, E, F>(
     py: Python<'_>,
     context: &C,
     request: &T,

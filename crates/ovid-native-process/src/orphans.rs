@@ -34,8 +34,8 @@ pub struct ScopeMembers {
 impl ProcessIdentity {
     /// Returns the identity of the live process `pid`, or `None` when no such process runs.
     #[must_use]
-    pub fn of(pid: u32) -> Option<Self> {
-        platform::identity(pid)
+    pub fn find(pid: u32) -> Option<Self> {
+        platform::find_identity(pid)
     }
 }
 
@@ -43,8 +43,8 @@ impl ProcessIdentity {
 ///
 /// Other platforms return `None`, because their process start times do not depend on the boot.
 #[must_use]
-pub fn boot_id() -> Option<String> {
-    platform::boot_id()
+pub fn read_boot_id() -> Option<String> {
+    platform::read_boot_id()
 }
 
 /// Lists the live processes of each scope, in the order of `scopes`.

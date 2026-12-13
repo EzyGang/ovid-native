@@ -26,11 +26,11 @@ class WorkspacePolicyState:
     @property
     def current(self) -> WorkspacePolicyGeneration:
         self._ensure_open()
-        return _policy_generation(_native.workspace_policy(self._workspace))
+        return _convert_policy_generation(_native.get_workspace_policy(self._workspace))
 
     def set(self, policy: WorkspacePolicy) -> WorkspacePolicyGeneration:
         self._ensure_open()
-        native = _native.workspace_set_policy(
+        native = _native.set_workspace_policy(
             self._workspace,
             (
                 policy.max_read_bytes,
@@ -39,7 +39,7 @@ class WorkspacePolicyState:
                 policy.max_observation_store_bytes,
             ),
         )
-        return _policy_generation(native)
+        return _convert_policy_generation(native)
 
     def update(self, **changes: int) -> WorkspacePolicyGeneration:
         values = self.current.policy.model_dump()
@@ -47,11 +47,11 @@ class WorkspacePolicyState:
         return self.set(WorkspacePolicy.model_validate(values))
 
     def _ensure_open(self) -> None:
-        if _native.workspace_is_closed(self._workspace):
+        if _native.is_workspace_closed(self._workspace):
             raise WorkspaceClosedError('Workspace session is closed')
 
 
-def _policy_generation(native: _native.NativeWorkspacePolicy) -> WorkspacePolicyGeneration:
+def _convert_policy_generation(native: _native.NativeWorkspacePolicy) -> WorkspacePolicyGeneration:
     max_read_bytes, max_observation_file_bytes, max_observation_entries, max_observation_store_bytes, generation = (
         native
     )

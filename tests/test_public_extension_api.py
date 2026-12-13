@@ -27,7 +27,7 @@ from ovid_native.workspace.builder import WorkspaceSessionBuilder
 from ovid_native.workspace.capability import WorkspaceCapability
 from ovid_native.workspace.models import WorkspaceSession
 from ovid_native.workspace.operations import WORKSPACE_SERVICE_KEY, WorkspaceOperation
-from ovid_native.workspace.service import NativeWorkspaceSession, workspace_binding
+from ovid_native.workspace.service import NativeWorkspaceSession, create_workspace_binding
 from ovid_native.workspace.toolsets import WorkspaceResultTool
 
 
@@ -46,7 +46,7 @@ class RootTool(WorkspaceResultTool[None, WorkspaceSession, RootArgs, ToolResult]
     args_type = RootArgs
     result_type = ToolResult
 
-    async def _content(self, arguments: RootArgs) -> BaseModel:
+    async def _build_content(self, arguments: RootArgs) -> BaseModel:
         read = await self._provider.files.read_file(WorkspaceFileReadRequest(path=arguments.path))
         return RootContent(root=str(self._provider.root), first_line=read.lines[0].text)
 
@@ -56,14 +56,14 @@ class RootCapability(WorkspaceCapability[None]):
     id: str = field(default='root_reader', init=False)
     description: str = field(default='Root reader', init=False)
 
-    def _required_operations(self) -> frozenset[WorkspaceOperation]:
+    def _get_required_operations(self) -> frozenset[WorkspaceOperation]:
         return frozenset((WorkspaceOperation.FILES,))
 
     def _contribute(self, session: WorkspaceSession) -> CapabilityContributions[None]:
         return CapabilityContributions(tools=(RootTool(provider=session),))
 
 
-def handle(model: FunctionModel) -> ModelHandle:
+def create_model_handle(model: FunctionModel) -> ModelHandle:
     return ModelHandle(
         model_id='test',
         model_name='function',
@@ -79,7 +79,7 @@ def test_public_capability_mounts_and_reads_root_and_files(tmp_path: Path, mocke
     workspace = NativeWorkspaceSession(root=tmp_path)
     assert workspace.root == tmp_path.resolve()
 
-    def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+    def build_model_response(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         assert {tool.name for tool in info.function_tools} == {'root_line'}
         returns = [part for message in messages for part in message.parts if isinstance(part, ToolReturnPart)]
         if not returns:
@@ -88,7 +88,7 @@ def test_public_capability_mounts_and_reads_root_and_files(tmp_path: Path, mocke
         return ModelResponse(parts=[TextPart('done')])
 
     model_factory = mocker.Mock()
-    model_factory.build = mocker.AsyncMock(return_value=handle(FunctionModel(model)))
+    model_factory.build = mocker.AsyncMock(return_value=create_model_handle(FunctionModel(build_model_response)))
     factory = AgentFactory(
         config=OvidConfig(models={'test': ModelConfig(provider='test', model='function')}),
         model_factory=cast('ModelFactory', model_factory),
@@ -98,7 +98,7 @@ def test_public_capability_mounts_and_reads_root_and_files(tmp_path: Path, mocke
         deps_type=type(None),
         output_type=str,
         capabilities=(RootCapability(),),
-        services=AgentServices((workspace_binding(workspace),)),
+        services=AgentServices((create_workspace_binding(workspace),)),
     )
 
     async def run() -> str:

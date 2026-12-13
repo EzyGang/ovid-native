@@ -58,9 +58,9 @@ def test_reap_stops_the_processes_of_a_killed_host(tmp_path: Path) -> None:
     host.wait()
 
     if sys.platform == 'win32':
-        assert _ends_within((*leaders, *grandchildren), seconds=10)
+        assert _has_ended_within((*leaders, *grandchildren), seconds=10)
     if sys.platform == 'linux':  # [UNVERIFIED locally]
-        assert _ends_within(leaders, seconds=10)
+        assert _has_ended_within(leaders, seconds=10)
     report = _reap(tmp_path)
 
     stopped = {process.pid for process in report.stopped}
@@ -70,7 +70,7 @@ def test_reap_stops_the_processes_of_a_killed_host(tmp_path: Path) -> None:
         assert stopped >= set(grandchildren)
         assert {process.owner_tag for process in report.stopped} == {'job-call', 'command-call'}
         assert all(len(process.command_hash_prefix) == 12 for process in report.stopped)
-    assert _ends_within((*leaders, *grandchildren), seconds=10)
+    assert _has_ended_within((*leaders, *grandchildren), seconds=10)
     assert not list((tmp_path / 'state' / 'processes').glob('*.record'))
 
 
@@ -110,14 +110,16 @@ def test_reap_never_signals_a_process_that_reuses_a_recorded_pid(tmp_path: Path)
 
 
 def test_jobs_outlive_the_threads_that_start_them(tmp_path: Path) -> None:
-    session = _session(tmp_path, state_dir=None)
+    session = _create_session(tmp_path, state_dir=None)
     pty_marker, background_marker = tmp_path / 'pty.done', tmp_path / 'background.done'
     pty_command = (subprocess.list2cmdline if sys.platform == 'win32' else shlex.join)(
-        (sys.executable, '-c', _write_later(pty_marker))
+        (sys.executable, '-c', _build_write_later_script(pty_marker))
     )
     requests = (
         WorkspaceCommandJobRequest(command=pty_command, pty=True),
-        WorkspaceCommandJobRequest(command=f'{shlex.join((sys.executable, "-c", _write_later(background_marker)))} &'),
+        WorkspaceCommandJobRequest(
+            command=f'{shlex.join((sys.executable, "-c", _build_write_later_script(background_marker)))} &'
+        ),
     )
     try:
         for request in requests:
@@ -142,7 +144,7 @@ def test_engine_reaps_nothing_without_a_state_directory_and_rejects_a_closed_wor
             assert await engine.reap_orphans() == WorkspaceReapReport()
         finally:
             await engine.close()
-        session = _session(tmp_path, state_dir=tmp_path / 'state')
+        session = _create_session(tmp_path, state_dir=tmp_path / 'state')
         await session.close()
         with pytest.raises(CommandClosedError):
             await session.reap_orphans()
@@ -166,7 +168,7 @@ def _start_host(root: Path) -> tuple[subprocess.Popen[bytes], tuple[tuple[int, i
     try:
         assert _wait_for(lambda: job_file.exists() and command_file.exists(), seconds=30)
         job, command = (tuple(int(pid) for pid in path.read_text().split()) for path in (job_file, command_file))
-        assert _wait_for(lambda: _recorded(state, (*job, *command)), seconds=10)
+        assert _wait_for(lambda: _is_recorded(state, (*job, *command)), seconds=10)
     except BaseException:
         host.kill()
         host.wait()
@@ -174,14 +176,14 @@ def _start_host(root: Path) -> tuple[subprocess.Popen[bytes], tuple[tuple[int, i
     return host, ((job[0], job[1]), (command[0], command[1]))
 
 
-def _recorded(state: Path, pids: tuple[int, ...]) -> bool:
+def _is_recorded(state: Path, pids: tuple[int, ...]) -> bool:
     text = ''.join(path.read_text() for path in (state / 'processes').glob('*.record'))
     return all(f'{pid}:' in text for pid in pids)
 
 
 def _reap(root: Path) -> WorkspaceReapReport:
     async def run() -> WorkspaceReapReport:
-        session = _session(root, state_dir=root / 'state')
+        session = _create_session(root, state_dir=root / 'state')
         try:
             return await session.reap_orphans()
         finally:
@@ -190,7 +192,7 @@ def _reap(root: Path) -> WorkspaceReapReport:
     return asyncio.run(run())
 
 
-def _session(root: Path, *, state_dir: Path | None) -> NativeWorkspaceSession:
+def _create_session(root: Path, *, state_dir: Path | None) -> NativeWorkspaceSession:
     operations = frozenset((WorkspaceOperation.COMMAND, WorkspaceOperation.COMMAND_JOBS))
     return NativeWorkspaceSession(root=root, state_dir=state_dir, enabled_operations=operations)
 
@@ -204,11 +206,11 @@ def _wait_for(condition: Callable[[], bool], *, seconds: float) -> bool:
     return True
 
 
-def _write_later(marker: Path) -> str:
+def _build_write_later_script(marker: Path) -> str:
     return f'import time; from pathlib import Path; time.sleep(2); Path({str(marker)!r}).write_text("x")'
 
 
-def _ends_within(pids: tuple[int, ...], *, seconds: float) -> bool:
+def _has_ended_within(pids: tuple[int, ...], *, seconds: float) -> bool:
     return _wait_for(lambda: not any(_is_alive(pid) for pid in pids), seconds=seconds)
 
 

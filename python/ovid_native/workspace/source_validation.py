@@ -30,8 +30,8 @@ def validate_complete_source(
     if not result.complete_presentation or actual_lines != expected_lines or serialization is None:
         raise WorkspaceObservationNotFoundError(f'Complete source evidence is unavailable: {path}')
 
-    normalized = _normalized_source(result.lines, serialization)
-    if _digest(normalized) != receipt.content_sha256:
+    normalized = _normalize_source(result.lines, serialization)
+    if _compute_digest(normalized) != receipt.content_sha256:
         raise WorkspaceStaleError(f'Complete source identity changed before presentation: {path}')
     return serialization
 
@@ -44,12 +44,12 @@ def validate_serialized_spans(
 ) -> None:
 
     ordered_lines = tuple(lines[number] for number in sorted(lines))
-    source = _serialized_source(_normalized_source(ordered_lines, serialization), serialization)
-    bounds = _serialized_line_bounds(lines, serialization)
+    source = _serialize_source(_normalize_source(ordered_lines, serialization), serialization)
+    bounds = _find_serialized_line_bounds(lines, serialization)
     for start_line, start_byte, end_line, end_byte in spans:
         start = bounds[start_line]
         end = bounds[end_line]
-        end_byte = _terminal_span_end(end_byte, end, serialization)
+        end_byte = _find_terminal_span_end(end_byte, end, serialization)
         valid_boundaries = (
             start[0] <= start_byte <= start[1]
             and end[0] <= end_byte <= end[1]
@@ -62,7 +62,7 @@ def validate_serialized_spans(
             )
 
 
-def _terminal_span_end(
+def _find_terminal_span_end(
     end_byte: int,
     bounds: tuple[int, int],
     serialization: WorkspaceTextSerialization,
@@ -73,11 +73,11 @@ def _terminal_span_end(
     return end_byte
 
 
-def _digest(text: str) -> str:
+def _compute_digest(text: str) -> str:
     return sha256(text.encode()).hexdigest()
 
 
-def _normalized_source(
+def _normalize_source(
     lines: tuple[WorkspaceRenderedLine, ...],
     serialization: WorkspaceTextSerialization,
 ) -> str:
@@ -85,13 +85,13 @@ def _normalized_source(
     return f'{source}\n' if serialization.terminal_newline else source
 
 
-def _serialized_source(source: str, serialization: WorkspaceTextSerialization) -> bytes:
+def _serialize_source(source: str, serialization: WorkspaceTextSerialization) -> bytes:
     ending = {'lf': '\n', 'crlf': '\r\n', 'cr': '\r'}[serialization.line_ending]
     encoded = source.replace('\n', ending).encode()
     return b'\xef\xbb\xbf' + encoded if serialization.bom else encoded
 
 
-def _serialized_line_bounds(
+def _find_serialized_line_bounds(
     lines: dict[int, WorkspaceRenderedLine],
     serialization: WorkspaceTextSerialization,
 ) -> dict[int, tuple[int, int]]:

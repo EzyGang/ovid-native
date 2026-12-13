@@ -12,12 +12,12 @@ from pytest_mock import MockerFixture
 from ovid_native.workspace.builder import WorkspaceSessionBuilder
 from ovid_native.workspace.errors import WorkspaceClosedError
 from ovid_native.workspace.models import WorkspaceSession, WorkspaceSessionId
-from ovid_native.workspace.operations import workspace_ref
+from ovid_native.workspace.operations import create_workspace_ref
 from ovid_native.workspace.plugins import (
     ActivatedWorkspaceServices,
     activate_workspace_services,
+    create_workspace_builder_binding,
     require_workspace_builder,
-    workspace_builder_binding,
 )
 
 
@@ -32,8 +32,8 @@ def test_plugin_activation_configures_builder_before_freeze_and_owns_lifecycle(t
         assert context.services.bindings == ()
         assert config == {'selected': True}
         events.append('provider')
-        return workspace_builder_binding(
-            WorkspaceSessionBuilder.native(root=tmp_path),
+        return create_workspace_builder_binding(
+            WorkspaceSessionBuilder.create_native(root=tmp_path),
             provider_id='example.workspace',
         )
 
@@ -69,12 +69,12 @@ def test_plugin_activation_configures_builder_before_freeze_and_owns_lifecycle(t
                 'example.workspace.configure': {'mode': 'replace'},
             },
         )
-        session = activated.services.resolve(workspace_ref())
+        session = activated.services.resolve(create_workspace_ref())
 
         assert events == ['provider', 'configurator']
         assert session.edit_mode.current.mode == 'replace'
-        assert activated.services.binding(workspace_ref()).provider == 'example.workspace'
-        assert activated.services.binding(workspace_ref()).identity == session.id.root
+        assert activated.services.get_binding(create_workspace_ref()).provider == 'example.workspace'
+        assert activated.services.get_binding(create_workspace_ref()).identity == session.id.root
 
         await activated.close()
         await activated.close()
@@ -91,8 +91,8 @@ def test_plugin_activation_rejects_binding_replacement_and_unknown_configuration
         config: dict[str, JsonValue],
     ) -> AgentServiceBinding[Any]:
         del context, config
-        return workspace_builder_binding(
-            WorkspaceSessionBuilder.native(root=tmp_path),
+        return create_workspace_builder_binding(
+            WorkspaceSessionBuilder.create_native(root=tmp_path),
             provider_id='example.workspace',
         )
 
@@ -105,7 +105,7 @@ def test_plugin_activation_rejects_binding_replacement_and_unknown_configuration
         del context, config
         return AgentServiceBinding(
             ref=binding.ref,
-            value=WorkspaceSessionBuilder.native(root=tmp_path),
+            value=WorkspaceSessionBuilder.create_native(root=tmp_path),
             provider=binding.provider,
         )
 
@@ -164,18 +164,20 @@ def test_plugin_adapter_validates_boundaries_and_closes_failures(tmp_path: Path,
 
         with pytest.raises(PluginError, match='unbuilt'):
             require_workspace_builder(
-                AgentServiceBinding(ref=workspace_ref(), value='built', provider='example.workspace')
+                AgentServiceBinding(ref=create_workspace_ref(), value='built', provider='example.workspace')
             )
         with pytest.raises(PluginError, match='globally namespaced'):
-            workspace_builder_binding(WorkspaceSessionBuilder.native(root=tmp_path), provider_id='workspace')
+            create_workspace_builder_binding(
+                WorkspaceSessionBuilder.create_native(root=tmp_path), provider_id='workspace'
+            )
 
         mismatched = PluginRegistrar()
         mismatched.register_service_provider_factory(
             id='example.workspace',
             factory=mocker.Mock(
                 return_value=AgentServiceBinding(
-                    ref=workspace_ref(),
-                    value=WorkspaceSessionBuilder.native(root=tmp_path),
+                    ref=create_workspace_ref(),
+                    value=WorkspaceSessionBuilder.create_native(root=tmp_path),
                     provider='example.other',
                 )
             ),
@@ -192,7 +194,7 @@ def test_plugin_adapter_validates_boundaries_and_closes_failures(tmp_path: Path,
             factory=mocker.Mock(
                 return_value=AgentServiceBinding(
                     ref=AgentServiceRef(key=AgentServiceKey(id='example.other', api_version=1)),
-                    value=WorkspaceSessionBuilder.native(root=tmp_path),
+                    value=WorkspaceSessionBuilder.create_native(root=tmp_path),
                     provider='example.workspace',
                 )
             ),
@@ -208,8 +210,8 @@ def test_plugin_adapter_validates_boundaries_and_closes_failures(tmp_path: Path,
         skipped.register_service_provider_factory(
             id='example.workspace',
             factory=mocker.Mock(
-                return_value=workspace_builder_binding(
-                    WorkspaceSessionBuilder.native(root=tmp_path),
+                return_value=create_workspace_builder_binding(
+                    WorkspaceSessionBuilder.create_native(root=tmp_path),
                     provider_id='example.workspace',
                     name='first',
                 )
@@ -218,8 +220,8 @@ def test_plugin_adapter_validates_boundaries_and_closes_failures(tmp_path: Path,
         skipped.register_service_provider_factory(
             id='example.other',
             factory=mocker.Mock(
-                return_value=workspace_builder_binding(
-                    WorkspaceSessionBuilder.native(root=tmp_path),
+                return_value=create_workspace_builder_binding(
+                    WorkspaceSessionBuilder.create_native(root=tmp_path),
                     provider_id='example.other',
                     name='second',
                 )
@@ -249,8 +251,8 @@ def test_plugin_adapter_validates_boundaries_and_closes_failures(tmp_path: Path,
         cleanup.register_service_provider_factory(
             id='example.first',
             factory=mocker.Mock(
-                return_value=workspace_builder_binding(
-                    WorkspaceSessionBuilder.native(root=tmp_path),
+                return_value=create_workspace_builder_binding(
+                    WorkspaceSessionBuilder.create_native(root=tmp_path),
                     provider_id='example.first',
                     name='first',
                 )

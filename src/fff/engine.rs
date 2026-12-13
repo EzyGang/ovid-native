@@ -75,7 +75,7 @@ impl FffEngineState {
             self.started.store(true, Ordering::Release);
         }
 
-        self.status()
+        self.get_status()
     }
 
     pub(crate) fn wait_ready(
@@ -92,10 +92,10 @@ impl FffEngineState {
             return Err(FffError::IndexNotReady);
         }
 
-        self.status()
+        self.get_status()
     }
 
-    pub(crate) fn status(&self) -> Result<NativeFffIndexStatus, FffError> {
+    pub(crate) fn get_status(&self) -> Result<NativeFffIndexStatus, FffError> {
         self.ensure_open()?;
         if !self.started.load(Ordering::Acquire) {
             return Ok((
@@ -107,7 +107,7 @@ impl FffEngineState {
             ));
         }
 
-        let progress = self.with_picker(|picker| Ok(picker.get_scan_progress()))?;
+        let progress = self.run_with_picker(|picker| Ok(picker.get_scan_progress()))?;
         let complete = !progress.is_scanning && progress.is_warmup_complete;
         let state = if complete { "ready" } else { "indexing" };
 
@@ -120,7 +120,7 @@ impl FffEngineState {
         ))
     }
 
-    pub(crate) fn with_picker<T, F>(&self, operation: F) -> Result<T, FffError>
+    pub(crate) fn run_with_picker<T, F>(&self, operation: F) -> Result<T, FffError>
     where
         F: FnOnce(&FilePicker) -> Result<T, FffError>,
     {
@@ -137,7 +137,7 @@ impl FffEngineState {
     /// Removes the watcher-added entries whose file is gone, then runs `operation` under the same write lock.
     ///
     /// Thus a search lists no watcher-added file that is gone when the search starts.
-    pub(crate) fn with_current_picker<T, F>(&self, operation: F) -> Result<T, FffError>
+    pub(crate) fn run_with_current_picker<T, F>(&self, operation: F) -> Result<T, FffError>
     where
         F: FnOnce(&FilePicker) -> Result<T, FffError>,
     {
@@ -170,7 +170,7 @@ impl FffEngineState {
         self.picker
             .trigger_full_rescan_async(&self.frecency)
             .map_err(|error| FffError::Runtime(error.to_string()))?;
-        self.status()
+        self.get_status()
     }
 
     pub(crate) fn close(&self) -> Result<(), FffError> {

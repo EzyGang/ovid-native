@@ -7,14 +7,14 @@ use crate::{unix, unix_orphans};
 
 #[test]
 fn eperm_without_live_member_is_success() {
-    let result = unix::signal_result(io::Error::from_raw_os_error(libc::EPERM), || false);
+    let result = unix::map_signal_error(io::Error::from_raw_os_error(libc::EPERM), || false);
 
     assert!(result.is_ok());
 }
 
 #[test]
 fn eperm_with_live_member_stays_permission_denied() {
-    let error = unix::signal_result(io::Error::from_raw_os_error(libc::EPERM), || true)
+    let error = unix::map_signal_error(io::Error::from_raw_os_error(libc::EPERM), || true)
         .expect_err("a live member should keep the error");
 
     assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
@@ -22,7 +22,7 @@ fn eperm_with_live_member_stays_permission_denied() {
 
 #[test]
 fn esrch_is_success_without_probe() {
-    let result = unix::signal_result(io::Error::from_raw_os_error(libc::ESRCH), || {
+    let result = unix::map_signal_error(io::Error::from_raw_os_error(libc::ESRCH), || {
         panic!("the probe should not run for ESRCH")
     });
 
@@ -31,7 +31,7 @@ fn esrch_is_success_without_probe() {
 
 #[test]
 fn other_errors_stay_errors() {
-    let error = unix::signal_result(io::Error::from_raw_os_error(libc::EINVAL), || false)
+    let error = unix::map_signal_error(io::Error::from_raw_os_error(libc::EINVAL), || false)
         .expect_err("EINVAL should stay an error");
 
     assert_eq!(error.raw_os_error(), Some(libc::EINVAL));
@@ -39,9 +39,9 @@ fn other_errors_stay_errors() {
 
 #[test]
 fn live_member_check_sees_a_live_group() {
-    let (mut child, group) = sleeper();
+    let (mut child, group) = spawn_sleeper();
 
-    assert!(unix_orphans::group_has_live_member(group));
+    assert!(unix_orphans::has_live_group_member(group));
 
     child.kill().expect("child should get SIGKILL");
     child.wait().expect("child should be reaped");
@@ -49,7 +49,7 @@ fn live_member_check_sees_a_live_group() {
 
 #[test]
 fn stop_group_accepts_a_group_of_zombies() {
-    let (mut child, group) = sleeper();
+    let (mut child, group) = spawn_sleeper();
     // SAFETY: kill takes plain integers. The group leader is a child of this test.
     assert_eq!(unsafe { libc::kill(group, libc::SIGKILL) }, 0);
     let pid = libc::id_t::try_from(group).expect("process ID should fit id_t");
@@ -73,14 +73,14 @@ fn stop_group_accepts_a_group_of_zombies() {
         assert_eq!(io::Error::last_os_error().raw_os_error(), Some(libc::EPERM));
     }
 
-    assert!(!unix_orphans::group_has_live_member(group));
+    assert!(!unix_orphans::has_live_group_member(group));
     let stopped = unix::stop_group(group, Duration::ZERO);
 
     child.wait().expect("child should be reaped");
     stopped.expect("a group of zombies should count as stopped");
 }
 
-fn sleeper() -> (Child, i32) {
+fn spawn_sleeper() -> (Child, i32) {
     let mut command = Command::new("sleep");
     command.arg("30").process_group(0);
     let child = command.spawn().expect("sleep should start");

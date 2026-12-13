@@ -34,7 +34,7 @@ impl ObservationLedger {
         let bytes = self
             .retained_bytes
             .saturating_sub(replaced_bytes)
-            .saturating_add(retained_size(path, kept_lines + rendered.len()));
+            .saturating_add(compute_retained_size(path, kept_lines + rendered.len()));
         entries <= max_entries && bytes <= max_bytes
     }
 
@@ -61,7 +61,7 @@ impl ObservationLedger {
     }
 }
 
-pub(super) fn retained_size(path: &str, line_count: usize) -> usize {
+pub(super) fn compute_retained_size(path: &str, line_count: usize) -> usize {
     let tag_bytes = 4;
     let digest_bytes = 64;
     path.len() + tag_bytes + digest_bytes + line_count * (size_of::<usize>() + digest_bytes)

@@ -19,7 +19,7 @@ from ovid_native.workspace.evidence import (
     EditableSourceGroup,
     WorkspaceSourcePresenter,
     WorkspaceSourceSpanClaim,
-    source_line_ranges,
+    build_source_line_ranges,
 )
 from ovid_native.workspace.models import WorkspaceFffProvider
 from ovid_native.workspace.observations import WorkspaceRenderedLine
@@ -27,7 +27,7 @@ from ovid_native.workspace.toolsets import (
     WorkspaceResultTool,
     WorkspaceSourceTool,
     WorkspaceSourceToolset,
-    file_page_notices,
+    build_file_page_notices,
 )
 
 
@@ -58,7 +58,7 @@ class FffFindTool[Deps](WorkspaceResultTool[Deps, WorkspaceFffProvider, FffFindR
     effect = ToolEffect(kind='read', replay='safe')
     timeout_seconds = 10.0
 
-    async def _content(self, arguments: FffFindRequest) -> FffFindToolContent:
+    async def _build_content(self, arguments: FffFindRequest) -> FffFindToolContent:
         return FffFindToolContent(result=await self._provider.find(arguments))
 
 
@@ -73,7 +73,7 @@ class FffGrepTool[Deps](WorkspaceSourceTool[Deps, WorkspaceFffProvider, FffGrepR
     async def execute(self, context: ToolExecutionContext[Deps], arguments: FffGrepRequest) -> FffGrepToolResult:
         del context
         result = await self._provider.grep(arguments)
-        return await self._present_result(result, _fff_source_groups, _fff_notices(result))
+        return await self._present_result(result, _build_fff_source_groups, _build_fff_notices(result))
 
 
 class FffMultiGrepTool[Deps](
@@ -92,15 +92,15 @@ class FffMultiGrepTool[Deps](
         arguments: FffMultiGrepRequest,
     ) -> FffMultiGrepToolResult:
         del context
-        result = await self._provider.multi_grep(arguments)
-        return await self._present_result(result, _fff_source_groups, _fff_notices(result))
+        result = await self._provider.grep_multiple(arguments)
+        return await self._present_result(result, _build_fff_source_groups, _build_fff_notices(result))
 
 
 class FffSourceToolset[Deps](WorkspaceSourceToolset[Deps, WorkspaceFffProvider]):
     id = 'ovid_native.fff.source'
 
 
-def _fff_notices(result: FffGrepResult) -> list[str]:
+def _build_fff_notices(result: FffGrepResult) -> list[str]:
     rows: list[str] = []
     if not result.matches:
         rows.append(f'No matches ({result.files_searched} files searched).')
@@ -110,11 +110,11 @@ def _fff_notices(result: FffGrepResult) -> list[str]:
         'time_budget_reached': 'the search time budget was reached',
         'index_incomplete': 'the file index is still building, so some files were not searched',
     }
-    rows.extend(file_page_notices(reasons.get(result.completion), result.next_file_offset))
+    rows.extend(build_file_page_notices(reasons.get(result.completion), result.next_file_offset))
     return rows
 
 
-async def _fff_source_groups(
+async def _build_fff_source_groups(
     result: FffGrepResult,
     presenter: WorkspaceSourcePresenter,
 ) -> tuple[EditableSourceGroup, ...]:
@@ -143,7 +143,7 @@ async def _observe_fff_path(
     *,
     revision: str | None,
 ) -> EditableSourceGroup:
-    claimed = {line_number: text for match in matches for line_number, text in _fff_lines(match)}
+    claimed = {line_number: text for match in matches for line_number, text in _collect_fff_lines(match)}
     reason = None
     if any(match.approximate for match in matches):
         reason = 'FFF match is approximate; rerun an exact source-producing tool'
@@ -158,19 +158,19 @@ async def _observe_fff_path(
                 WorkspaceRenderedLine(line_number=line, short_hash='--', text=text)
                 for line, text in sorted(claimed.items())
             ),
-            visible_ranges=source_line_ranges(claimed),
+            visible_ranges=build_source_line_ranges(claimed),
             uneditable_reason=reason,
         )
     return await presenter.observe_lines(
         path=path,
         revision=revision,
         lines=claimed,
-        spans=_fff_spans(matches),
+        spans=_build_fff_spans(matches),
         purpose='fff_grep',
     )
 
 
-def _fff_lines(match: FffGrepMatch) -> tuple[tuple[int, str], ...]:
+def _collect_fff_lines(match: FffGrepMatch) -> tuple[tuple[int, str], ...]:
     return (
         *((line.line_number, line.text) for line in match.context_before),
         (match.line_number, match.line),
@@ -178,7 +178,7 @@ def _fff_lines(match: FffGrepMatch) -> tuple[tuple[int, str], ...]:
     )
 
 
-def _fff_spans(matches: list[FffGrepMatch]) -> tuple[WorkspaceSourceSpanClaim, ...]:
+def _build_fff_spans(matches: list[FffGrepMatch]) -> tuple[WorkspaceSourceSpanClaim, ...]:
     spans: list[WorkspaceSourceSpanClaim] = []
     for match in matches:
         line_start = match.byte_offset - match.match_ranges[0].start

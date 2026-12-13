@@ -3,11 +3,11 @@ mod retention;
 use std::collections::{HashMap, HashSet};
 
 use crate::observation_types::{
-    Authorization, ObservationReceipt, RenderedLine, ranges_from_lines,
+    Authorization, ObservationReceipt, RenderedLine, build_line_ranges,
 };
-use crate::{NormalizedText, WorkspaceError, sha256};
+use crate::{NormalizedText, WorkspaceError, compute_sha256};
 
-use self::retention::retained_size;
+use self::retention::compute_retained_size;
 
 /// The bounded record of the file contents and lines that readers saw.
 ///
@@ -54,7 +54,7 @@ impl ObservationLedger {
         retention: (usize, usize),
     ) -> Result<ObservationReceipt, WorkspaceError> {
         let (max_entries, max_bytes) = retention;
-        let digest = sha256(text.source.as_bytes());
+        let digest = compute_sha256(text.source.as_bytes());
         let tag = digest[..4].to_ascii_uppercase();
         let tag_key = (path.to_owned(), tag.clone());
         self.register_tag(&tag_key, &digest);
@@ -64,17 +64,17 @@ impl ObservationLedger {
         if let Some(entry) = self.entries.get_mut(&key) {
             self.retained_bytes = self.retained_bytes.saturating_sub(entry.retained_bytes);
             merge_rendered(entry, text, rendered);
-            entry.receipt.visible_ranges = ranges_from_lines(entry.line_digests.keys().copied());
+            entry.receipt.visible_ranges = build_line_ranges(entry.line_digests.keys().copied());
             entry.receipt.complete_presentation |= complete_presentation;
             entry.receipt.generation = generation;
             entry.last_used = self.clock;
-            entry.retained_bytes = retained_size(path, entry.line_digests.len());
+            entry.retained_bytes = compute_retained_size(path, entry.line_digests.len());
             self.retained_bytes = self.retained_bytes.saturating_add(entry.retained_bytes);
         } else {
             let mut line_digests = HashMap::new();
             for line in rendered {
-                if let Some(source) = text.line(line.number) {
-                    line_digests.insert(line.number, sha256(source.as_bytes()));
+                if let Some(source) = text.get_line(line.number) {
+                    line_digests.insert(line.number, compute_sha256(source.as_bytes()));
                 }
             }
             let receipt = ObservationReceipt {
@@ -82,7 +82,7 @@ impl ObservationLedger {
                 tag,
                 content_sha256: digest,
                 generation,
-                visible_ranges: ranges_from_lines(line_digests.keys().copied()),
+                visible_ranges: build_line_ranges(line_digests.keys().copied()),
                 complete_presentation,
             };
             let mut entry = ObservationEntry {
@@ -91,7 +91,7 @@ impl ObservationLedger {
                 retained_bytes: 0,
                 last_used: self.clock,
             };
-            entry.retained_bytes = retained_size(path, entry.line_digests.len());
+            entry.retained_bytes = compute_retained_size(path, entry.line_digests.len());
             self.retained_bytes = self.retained_bytes.saturating_add(entry.retained_bytes);
             self.entries.insert(key.clone(), entry);
         }
@@ -139,7 +139,7 @@ impl ObservationLedger {
             }
         }
 
-        self.authorization(path, current_digest)
+        self.authorize(path, current_digest)
     }
 
     /// Authorizes the content that the observation `tag` names, without a check of the file.
@@ -174,15 +174,15 @@ impl ObservationLedger {
     ///
     /// Returns [`WorkspaceError::ObservedLineChanged`] when the ledger holds only other contents
     /// of the path, and [`WorkspaceError::ObservationNotFound`] when it holds none.
-    pub fn current(
+    pub fn authorize_current(
         &mut self,
         path: &str,
         current_digest: &str,
     ) -> Result<Authorization, WorkspaceError> {
-        self.authorization(path, current_digest)
+        self.authorize(path, current_digest)
     }
 
-    fn authorization(&mut self, path: &str, digest: &str) -> Result<Authorization, WorkspaceError> {
+    fn authorize(&mut self, path: &str, digest: &str) -> Result<Authorization, WorkspaceError> {
         let tag = digest[..4].to_ascii_uppercase();
         let tag_key = (path.to_owned(), tag.clone());
         if self.collision_tombstones.contains(&tag_key) {
@@ -236,10 +236,10 @@ impl ObservationLedger {
 
 fn merge_rendered(entry: &mut ObservationEntry, text: &NormalizedText, rendered: &[RenderedLine]) {
     for line in rendered {
-        if let Some(source) = text.line(line.number) {
+        if let Some(source) = text.get_line(line.number) {
             entry
                 .line_digests
-                .insert(line.number, sha256(source.as_bytes()));
+                .insert(line.number, compute_sha256(source.as_bytes()));
         }
     }
 }

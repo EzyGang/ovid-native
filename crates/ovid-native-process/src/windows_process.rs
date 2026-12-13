@@ -47,9 +47,11 @@ fn create_suspended(
     command: &Command,
     startup: &STARTUPINFOEXW,
 ) -> io::Result<(OwnedHandle, OwnedHandle)> {
-    let mut command_line = command_line(command);
-    let environment = environment_block(command);
-    let directory = command.get_current_dir().map(|path| wide(path.as_os_str()));
+    let mut command_line = build_command_line(command);
+    let environment = build_environment_block(command);
+    let directory = command
+        .get_current_dir()
+        .map(|path| encode_wide_nul(path.as_os_str()));
     let mut information = PROCESS_INFORMATION::default();
     // SAFETY: Every pointer refers to a live NUL-terminated buffer or to a live structure.
     let created = unsafe {
@@ -92,7 +94,7 @@ fn start_in_job(job: &OwnedHandle, process: &OwnedHandle, thread: &OwnedHandle) 
     Ok(())
 }
 
-fn command_line(command: &Command) -> Vec<u16> {
+fn build_command_line(command: &Command) -> Vec<u16> {
     let mut line = vec![u16::from(b'"')];
     line.extend(command.get_program().encode_wide());
     line.push(u16::from(b'"'));
@@ -104,7 +106,7 @@ fn command_line(command: &Command) -> Vec<u16> {
     line
 }
 
-fn environment_block(command: &Command) -> Vec<u16> {
+fn build_environment_block(command: &Command) -> Vec<u16> {
     let mut variables: Vec<(OsString, OsString)> = std::env::vars_os().collect();
     for (name, value) in command.get_envs() {
         variables.retain(|(existing, _)| !existing.eq_ignore_ascii_case(name));
@@ -123,7 +125,7 @@ fn environment_block(command: &Command) -> Vec<u16> {
     block
 }
 
-fn wide(value: &OsStr) -> Vec<u16> {
+fn encode_wide_nul(value: &OsStr) -> Vec<u16> {
     value.encode_wide().chain([0]).collect()
 }
 

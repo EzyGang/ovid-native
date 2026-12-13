@@ -62,7 +62,7 @@ pub fn search(root: &std::path::Path, request: SearchRequest) -> Result<SearchRe
                 limit_reached = true;
                 reader
                     .issues
-                    .push(limit_issue(request.scope.limits.max_matches));
+                    .push(build_limit_issue(request.scope.limits.max_matches));
                 if total_matches > before_file {
                     files_with_matches += 1;
                 }
@@ -95,7 +95,7 @@ pub fn search(root: &std::path::Path, request: SearchRequest) -> Result<SearchRe
     ))
 }
 
-fn limit_issue(max_matches: usize) -> Issue {
+fn build_limit_issue(max_matches: usize) -> Issue {
     (
         None,
         None,

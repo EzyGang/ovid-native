@@ -19,31 +19,25 @@ mod observations;
 mod path;
 mod policy;
 mod scan;
-#[cfg(test)]
-mod scan_deadline_tests;
 mod scan_entry;
 mod scan_found;
 mod scan_parallel;
-#[cfg(test)]
-mod scan_tests;
 mod selection;
 #[cfg(test)]
 mod tests;
 mod text;
 mod types;
 mod workspace;
-#[cfg(test)]
-mod workspace_tests;
 
 pub use control::{Cancellation, WorkControl, WorkStopped};
-pub use digest::sha256;
+pub use digest::compute_sha256;
 pub use error::WorkspaceError;
 pub use observation_types::{Authorization, LineRange, ObservationReceipt, RenderedLine};
 pub use observations::ObservationLedger;
 pub use ovid_native_process::ProcessScope;
 pub use path::{
-    normalize_relative, normalize_relative_directory, relative_path, resolve_contained_directory,
-    resolve_contained_file, resolve_new_file,
+    format_relative_path, normalize_relative, normalize_relative_directory,
+    resolve_contained_directory, resolve_contained_file, resolve_new_file,
 };
 pub use policy::{PolicyGeneration, WorkspacePolicy};
 pub use text::{LineEnding, NormalizedText, TextSerialization};

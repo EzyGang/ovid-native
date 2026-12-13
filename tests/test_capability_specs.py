@@ -18,7 +18,7 @@ from ovid_native.ast import AstCapability
 from ovid_native.fff import FffCapability
 from ovid_native.files import WorkspaceFilesCapability
 from ovid_native.search import SearchCapability
-from ovid_native.workspace.service import NativeWorkspaceSession, workspace_binding
+from ovid_native.workspace.service import NativeWorkspaceSession, create_workspace_binding
 
 
 NATIVE_TYPES: tuple[type[BaseCapability[Any]], ...] = (
@@ -29,8 +29,10 @@ NATIVE_TYPES: tuple[type[BaseCapability[Any]], ...] = (
 )
 
 
-def factory(mocker: MockerFixture, specs: tuple[CapabilitySpecConfig, ...], tools: list[set[str]]) -> AgentFactory:
-    def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+def create_agent_factory(
+    mocker: MockerFixture, specs: tuple[CapabilitySpecConfig, ...], tools: list[set[str]]
+) -> AgentFactory:
+    def build_model_response(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         del messages
         tools.append({tool.name for tool in info.function_tools})
         return ModelResponse(parts=[TextPart('done')])
@@ -41,7 +43,7 @@ def factory(mocker: MockerFixture, specs: tuple[CapabilitySpecConfig, ...], tool
         capabilities=ModelCapabilities(
             tools=True, json_schema_output=True, json_object_output=True, image_output=False, thinking=False
         ),
-        runtime=FunctionModel(model),
+        runtime=FunctionModel(build_model_response),
     )
     model_factory = mocker.Mock()
     model_factory.build = mocker.AsyncMock(return_value=handle)
@@ -58,7 +60,7 @@ def run_agent(agent_factory: AgentFactory, root: Path) -> tuple[tuple[str, str],
         model=ModelRef(name='test'),
         deps_type=type(None),
         output_type=str,
-        services=AgentServices((workspace_binding(workspace),)),
+        services=AgentServices((create_workspace_binding(workspace),)),
     )
 
     async def run() -> tuple[tuple[str, str], ...]:
@@ -77,7 +79,7 @@ def run_agent(agent_factory: AgentFactory, root: Path) -> tuple[tuple[str, str],
 def test_configuration_builds_native_capability(tmp_path: Path, mocker: MockerFixture, name: str) -> None:
     specs = (CapabilitySpecConfig(type=name),)
 
-    assert run_agent(factory(mocker, specs, []), tmp_path) == ((name, 'configuration'),)
+    assert run_agent(create_agent_factory(mocker, specs, []), tmp_path) == ((name, 'configuration'),)
 
 
 def test_configuration_applies_native_capability_arguments(tmp_path: Path, mocker: MockerFixture) -> None:
@@ -90,7 +92,7 @@ def test_configuration_applies_native_capability_arguments(tmp_path: Path, mocke
         ),
     )
 
-    run_agent(factory(mocker, specs, tools), tmp_path)
+    run_agent(create_agent_factory(mocker, specs, tools), tmp_path)
 
     assert tools == [{'glob', 'grep', 'find_files', 'fff_glob', 'fff_grep', 'multi_grep'}]
 
@@ -104,4 +106,4 @@ def test_configuration_rejects_invalid_native_arguments(
     specs = (CapabilitySpecConfig(type='ovid_native.search', args=args),)
 
     with pytest.raises(ConfigurationError, match="'ovid_native.search' rejected its arguments"):
-        run_agent(factory(mocker, specs, []), tmp_path)
+        run_agent(create_agent_factory(mocker, specs, []), tmp_path)

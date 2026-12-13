@@ -37,7 +37,7 @@ class SearchEngine:
         self._limits = limits if limits is not None else SearchLimits()
 
     @classmethod
-    def _from_workspace(
+    def _create_from_workspace(
         cls,
         workspace: _native.NativeWorkspace,
         *,
@@ -69,7 +69,7 @@ class SearchEngine:
             cancellation=cancellation,
             translator=_ERROR_TRANSLATOR,
         )
-        return _mapping.glob_result(result)
+        return _mapping.convert_glob_result(result)
 
     async def grep(self, request: GrepRequest) -> GrepResult:
         self._ensure_open()
@@ -105,10 +105,10 @@ class SearchEngine:
             cancellation=cancellation,
             translator=_ERROR_TRANSLATOR,
         )
-        return _mapping.grep_result(result)
+        return _mapping.convert_grep_result(result)
 
     def _ensure_open(self) -> None:
-        if _native.workspace_is_closed(self._workspace):
+        if _native.is_workspace_closed(self._workspace):
             raise WorkspaceClosedError('Workspace session is closed')
 
 

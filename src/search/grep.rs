@@ -6,7 +6,7 @@ use ovid_native_core::{
 
 use crate::search::{
     SearchError,
-    glob::completion,
+    glob::format_completion,
     grep_file::{FileSearch, Outcome},
     grep_matcher::{CompiledPattern, compile_pattern},
     grep_stream::search_stream,
@@ -134,7 +134,7 @@ impl SearchPage {
             self.files,
             compiled.engine.to_owned(),
             compiled.interpreted_as_literal,
-            completion(operation_completion).to_owned(),
+            format_completion(operation_completion).to_owned(),
             self.files_searched,
             self.files_with_matches,
             !incomplete,

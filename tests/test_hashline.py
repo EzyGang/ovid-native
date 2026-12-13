@@ -18,15 +18,15 @@ from ovid_native.workspace.evidence import WorkspaceSourcePresenter, capture_sou
 from ovid_native.workspace.service import NativeWorkspaceSession
 
 
-def context() -> ToolExecutionContext[None]:
+def create_tool_context() -> ToolExecutionContext[None]:
     return cast('ToolExecutionContext[None]', None)
 
 
-def replacement(path: str, tag: str, line: int, short_hash: str, text: str) -> str:
+def build_replacement(path: str, tag: str, line: int, short_hash: str, text: str) -> str:
     return f'*** Begin Patch\n[{path}#{tag}]\nPUT {line}:{short_hash}.={line}:{short_hash}:\n+{text}\n*** End Patch\n'
 
 
-def patch_from_source(content: str, text: str) -> str:
+def build_patch_from_source(content: str, text: str) -> str:
     header, rendered = content.splitlines()
     locator = rendered.split('|', maxsplit=1)[0]
     return f'*** Begin Patch\n{header}\nPUT {locator}.={locator}:\n+{text}\n*** End Patch\n'
@@ -41,18 +41,18 @@ def test_read_hashline_edit_returns_fresh_follow_up_locators(tmp_path: Path) -> 
         receipt = observed.observation
         assert receipt is not None
 
-        first = await workspace.files.hashline(
+        first = await workspace.files.apply_hashline(
             HashlineEditRequest(
-                input=replacement('source.txt', receipt.tag, 2, observed.lines[1].short_hash, 'changed')
+                input=build_replacement('source.txt', receipt.tag, 2, observed.lines[1].short_hash, 'changed')
             )
         )
         assert source.read_text() == 'one\nchanged\nthree\n'
         post = first.post_edit_sources[0]
         changed = next(line for line in post.lines if line.line_number == 2)
 
-        second = await workspace.files.hashline(
+        second = await workspace.files.apply_hashline(
             HashlineEditRequest(
-                input=replacement('source.txt', post.observation.tag, 2, changed.short_hash, 'changed again')
+                input=build_replacement('source.txt', post.observation.tag, 2, changed.short_hash, 'changed again')
             )
         )
         assert source.read_text() == 'one\nchanged again\nthree\n'
@@ -74,7 +74,7 @@ def test_grep_lines_authorize_hashline_without_reread(tmp_path: Path) -> None:
             presentation=capture_source_presentation(selection.mode, selection.generation),
         )
         result = await GrepTool[None](provider=workspace.search, presenter=presenter).execute(
-            context(),
+            create_tool_context(),
             GrepToolRequest(pattern='beta.*gamma', multiline=True),
         )
         header, *rendered = cast(str, result.content).splitlines()
@@ -82,7 +82,7 @@ def test_grep_lines_authorize_hashline_without_reread(tmp_path: Path) -> None:
         locator = rendered[0].split('|', maxsplit=1)[0]
         patch = f'*** Begin Patch\n{header}\nPUT {locator}.={locator}:\n+delta\n*** End Patch\n'
 
-        await workspace.files.hashline(HashlineEditRequest(input=patch))
+        await workspace.files.apply_hashline(HashlineEditRequest(input=patch))
         assert source.read_text() == 'alpha\ndelta\ngamma\n'
         await workspace.close()
 
@@ -100,7 +100,7 @@ def test_newline_terminated_grep_match_supplies_hashline_evidence(tmp_path: Path
             presentation=capture_source_presentation(selection.mode, selection.generation),
         )
         result = await GrepTool[None](provider=workspace.search, presenter=presenter).execute(
-            context(),
+            create_tool_context(),
             GrepToolRequest(pattern='beta\\n', mode='regex', multiline=True),
         )
 
@@ -121,7 +121,7 @@ def test_ast_lines_authorize_hashline_without_reread(tmp_path: Path) -> None:
             presentation=capture_source_presentation(selection.mode, selection.generation),
         )
         result = await AstGrepTool[None](provider=workspace.ast, presenter=presenter).execute(
-            context(),
+            create_tool_context(),
             AstSearchRequest(pattern='$A + $B'),
         )
 
@@ -129,7 +129,7 @@ def test_ast_lines_authorize_hashline_without_reread(tmp_path: Path) -> None:
         assert [first.split('|', 1)[1], second.split('|', 1)[1]] == ['    1 +', '    2']
         locator = first.split('|', 1)[0]
         patch = f'*** Begin Patch\n{header}\nPUT {locator}.={locator}:\n+    3 +\n*** End Patch\n'
-        await workspace.files.hashline(HashlineEditRequest(input=patch))
+        await workspace.files.apply_hashline(HashlineEditRequest(input=patch))
         assert source.read_text() == 'value = (\n    3 +\n    2\n)\n'
         await workspace.close()
 
@@ -149,27 +149,31 @@ def test_fff_exact_lines_authorize_hashline_and_stale_lines_fail(tmp_path: Path)
         await workspace.fff.start()
         await workspace.fff.wait_ready(timeout_seconds=10.0)
         first = await FffGrepTool[None](provider=workspace.fff, presenter=presenter).execute(
-            context(),
+            create_tool_context(),
             FffGrepRequest(query='alpha', mode='plain'),
         )
 
-        await workspace.files.hashline(HashlineEditRequest(input=patch_from_source(cast(str, first.content), 'beta')))
+        await workspace.files.apply_hashline(
+            HashlineEditRequest(input=build_patch_from_source(cast(str, first.content), 'beta'))
+        )
         assert source.read_text() == 'beta\n'
         second = await FffMultiGrepTool[None](provider=workspace.fff, presenter=presenter).execute(
-            context(),
+            create_tool_context(),
             FffMultiGrepRequest(patterns=('beta',)),
         )
-        await workspace.files.hashline(HashlineEditRequest(input=patch_from_source(cast(str, second.content), 'gamma')))
+        await workspace.files.apply_hashline(
+            HashlineEditRequest(input=build_patch_from_source(cast(str, second.content), 'gamma'))
+        )
         assert source.read_text() == 'gamma\n'
         third = await FffGrepTool[None](provider=workspace.fff, presenter=presenter).execute(
-            context(),
+            create_tool_context(),
             FffGrepRequest(query='gamma', mode='plain'),
         )
         source.write_text('external\n')
 
         with pytest.raises(WorkspaceObservedLineChangedError, match='source.txt:1'):
-            await workspace.files.hashline(
-                HashlineEditRequest(input=patch_from_source(cast(str, third.content), 'rejected'))
+            await workspace.files.apply_hashline(
+                HashlineEditRequest(input=build_patch_from_source(cast(str, third.content), 'rejected'))
             )
 
         assert source.read_text() == 'external\n'
@@ -188,9 +192,9 @@ def test_hashline_allows_unrelated_current_change_but_rejects_changed_anchor(tmp
         assert receipt is not None
 
         source.write_text('one\ntwo\nthree\nexternal\n')
-        await workspace.files.hashline(
+        await workspace.files.apply_hashline(
             HashlineEditRequest(
-                input=replacement('source.txt', receipt.tag, 2, observed.lines[1].short_hash, 'changed')
+                input=build_replacement('source.txt', receipt.tag, 2, observed.lines[1].short_hash, 'changed')
             )
         )
         assert source.read_text() == 'one\nchanged\nthree\nexternal\n'
@@ -200,9 +204,11 @@ def test_hashline_allows_unrelated_current_change_but_rejects_changed_anchor(tmp
         assert current_receipt is not None
         source.write_text('one\nstale\nthree\nexternal\n')
         with pytest.raises(WorkspaceObservedLineChangedError, match='source.txt:2'):
-            await workspace.files.hashline(
+            await workspace.files.apply_hashline(
                 HashlineEditRequest(
-                    input=replacement('source.txt', current_receipt.tag, 2, current.lines[1].short_hash, 'rejected')
+                    input=build_replacement(
+                        'source.txt', current_receipt.tag, 2, current.lines[1].short_hash, 'rejected'
+                    )
                 )
             )
         assert source.read_text() == 'one\nstale\nthree\nexternal\n'

@@ -2,7 +2,7 @@ use ovid_native_core::Workspace;
 use pyo3::prelude::*;
 
 use crate::ast::AstError;
-use crate::ast::language::{LanguageInfo, supported_languages};
+use crate::ast::language::{LanguageInfo, list_supported_languages};
 use crate::ast::rewrite::{apply, preview};
 use crate::ast::search::search;
 use crate::ast::types::{
@@ -98,7 +98,7 @@ impl NativeAstSearchRequest {
         Self {
             inner: SearchRequest {
                 pattern,
-                scope: source_scope(&scan, language, strictness, &limits, &cancellation),
+                scope: build_source_scope(&scan, language, strictness, &limits, &cancellation),
                 offset: options.0,
                 limit: options.1,
                 include_captures: options.2,
@@ -126,13 +126,13 @@ impl NativeAstRewriteRequest {
         Self {
             inner: RewriteRequest {
                 operations,
-                scope: source_scope(&scan, language, strictness, &limits, &cancellation),
+                scope: build_source_scope(&scan, language, strictness, &limits, &cancellation),
             },
         }
     }
 }
 
-fn source_scope(
+fn build_source_scope(
     scan: &NativeAstScanOptions,
     language: Option<String>,
     strictness: String,
@@ -149,35 +149,35 @@ fn source_scope(
 }
 
 #[pyfunction]
-fn ast_supported_languages() -> Vec<LanguageInfo> {
-    supported_languages()
+fn list_ast_supported_languages() -> Vec<LanguageInfo> {
+    list_supported_languages()
 }
 
 #[pyfunction]
-fn ast_grep_version() -> &'static str {
+fn get_ast_grep_version() -> &'static str {
     "0.45.1"
 }
 
 #[pyfunction]
-fn ast_search(
+fn search_ast(
     py: Python<'_>,
     workspace: PyRef<'_, NativeWorkspace>,
     request: PyRef<'_, NativeAstSearchRequest>,
 ) -> PyResult<SearchResult> {
-    read_operation(py, &workspace.inner, &request.inner, search)
+    run_read_operation(py, &workspace.inner, &request.inner, search)
 }
 
 #[pyfunction]
-fn ast_preview_rewrite(
+fn preview_ast_rewrite(
     py: Python<'_>,
     workspace: PyRef<'_, NativeWorkspace>,
     request: PyRef<'_, NativeAstRewriteRequest>,
 ) -> PyResult<PreviewResult> {
-    read_operation(py, &workspace.inner, &request.inner, preview)
+    run_read_operation(py, &workspace.inner, &request.inner, preview)
 }
 
 #[pyfunction]
-fn ast_apply_rewrite(
+fn apply_ast_rewrite(
     py: Python<'_>,
     workspace: PyRef<'_, NativeWorkspace>,
     computation: PyRef<'_, NativeAstRewriteComputation>,
@@ -188,7 +188,7 @@ fn ast_apply_rewrite(
     let cancellation = cancellation.token();
     py.detach(move || {
         workspace.ensure_open().map_err(AstError::from)?;
-        let _coordinator = workspace.write_guard().map_err(AstError::from)?;
+        let _coordinator = workspace.acquire_write_guard().map_err(AstError::from)?;
         let result = apply(workspace.root(), computation, &cancellation)?;
         for file in &result.0 {
             workspace
@@ -203,12 +203,12 @@ fn ast_apply_rewrite(
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     register_exports!(module,
         classes [NativeAstCancellation, NativeAstLimits, NativeAstScanOptions, NativeAstSearchRequest, NativeAstRewriteRequest, NativeAstRewriteComputation],
-        functions [ast_supported_languages, ast_grep_version, ast_search, ast_preview_rewrite, ast_apply_rewrite]
+        functions [list_ast_supported_languages, get_ast_grep_version, search_ast, preview_ast_rewrite, apply_ast_rewrite]
     );
     add_exceptions(module)
 }
 
-fn read_operation<T, R>(
+fn run_read_operation<T, R>(
     py: Python<'_>,
     workspace: &Workspace,
     request: &T,
@@ -218,7 +218,7 @@ where
     T: Clone + Send,
     R: Send,
 {
-    crate::python_boundary::request_operation(
+    crate::python_boundary::run_request_operation(
         py,
         workspace,
         request,

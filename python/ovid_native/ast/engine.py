@@ -61,7 +61,7 @@ class AstEngine:
         self._initialize(workspace, session_id=secrets.token_urlsafe(24), limits=limits)
 
     @classmethod
-    def _from_workspace(
+    def _create_from_workspace(
         cls,
         workspace: _native.NativeWorkspace,
         *,
@@ -90,33 +90,33 @@ class AstEngine:
         cancellation = _native.NativeAstCancellation()
         native_request = _native.NativeAstSearchRequest(
             request.pattern,
-            _scan_options(request.scan),
+            _convert_scan_options(request.scan),
             request.language,
             request.strictness,
             (request.offset, request.limit, request.include_captures),
-            _limits(self._limits),
+            _convert_limits(self._limits),
             cancellation,
         )
         result = await run_native_translated(
-            lambda: _native.ast_search(self._workspace, native_request),
+            lambda: _native.search_ast(self._workspace, native_request),
             cancellation=cancellation,
             translator=_ERROR_TRANSLATOR,
         )
-        return _mapping.search_result(result)
+        return _mapping.convert_search_result(result)
 
     async def preview_rewrite(self, request: AstRewritePreviewRequest) -> AstRewritePreview:
         self._ensure_open()
         cancellation = _native.NativeAstCancellation()
         native_request = _native.NativeAstRewriteRequest(
             [(operation.pattern, operation.replacement) for operation in request.operations],
-            _scan_options(request.scan),
+            _convert_scan_options(request.scan),
             request.language,
             request.strictness,
-            _limits(self._limits),
+            _convert_limits(self._limits),
             cancellation,
         )
         native = await run_native_translated(
-            lambda: _native.ast_preview_rewrite(self._workspace, native_request),
+            lambda: _native.preview_ast_rewrite(self._workspace, native_request),
             cancellation=cancellation,
             translator=_ERROR_TRANSLATOR,
         )
@@ -125,17 +125,17 @@ class AstEngine:
         proposal_id = await self._store(
             computation,
             replacements,
-            revision=_native.workspace_revision(self._workspace),
+            revision=_native.get_workspace_revision(self._workspace),
         )
 
         return AstRewritePreview(
             proposal_id=proposal_id,
-            changes=_mapping.changes(changes),
-            files=_mapping.file_changes(files),
+            changes=_mapping.convert_changes(changes),
+            files=_mapping.convert_file_changes(files),
             total_replacements=replacements,
             files_searched=files_searched,
             expires_at=expires_at,
-            issues=_mapping.issues(native_issues),
+            issues=_mapping.convert_issues(native_issues),
         )
 
     async def apply_rewrite(self, request: AstRewriteApplyRequest) -> AstRewriteApplyResult:
@@ -143,28 +143,28 @@ class AstEngine:
         async with self._workspace_write_lock:
             cancellation = _native.NativeAstCancellation()
             proposal = await self._proposals.take(request.proposal_id)
-            if proposal.session_id != self._session_id or proposal.revision != _native.workspace_revision(
+            if proposal.session_id != self._session_id or proposal.revision != _native.get_workspace_revision(
                 self._workspace
             ):
                 raise AstProposalStaleError('AST rewrite proposal belongs to an incompatible workspace revision')
             native_files, replacements = await run_native_translated(
-                lambda: _native.ast_apply_rewrite(self._workspace, proposal.computation, cancellation),
+                lambda: _native.apply_ast_rewrite(self._workspace, proposal.computation, cancellation),
                 cancellation=cancellation,
                 translator=_ERROR_TRANSLATOR,
             )
 
         return AstRewriteApplyResult(
             proposal_id=request.proposal_id,
-            files=_mapping.file_changes(native_files),
+            files=_mapping.convert_file_changes(native_files),
             total_replacements=replacements,
         )
 
     async def reject_rewrite(self, proposal_id: str) -> bool:
         return await self._proposals.discard(proposal_id)
 
-    async def proposal_files(self, proposal_id: str) -> tuple[tuple[str, str, str, int], ...]:
+    async def list_proposal_files(self, proposal_id: str) -> tuple[tuple[str, str, str, int], ...]:
         proposal = await self._proposals.get(proposal_id)
-        return tuple(proposal.computation.files())
+        return tuple(proposal.computation.list_files())
 
     async def _store(
         self,
@@ -185,21 +185,21 @@ class AstEngine:
         return proposal_id
 
     def _ensure_open(self) -> None:
-        if _native.workspace_is_closed(self._workspace):
+        if _native.is_workspace_closed(self._workspace):
             raise WorkspaceClosedError('Workspace session is closed')
 
 
-def supported_ast_languages() -> tuple[AstLanguageInfo, ...]:
+def list_supported_ast_languages() -> tuple[AstLanguageInfo, ...]:
     ensure_native_compatibility()
-    return tuple(_mapping.language_info(value) for value in _native.ast_supported_languages())
+    return tuple(_mapping.convert_language_info(value) for value in _native.list_ast_supported_languages())
 
 
-def ast_grep_version() -> str:
+def get_ast_grep_version() -> str:
     ensure_native_compatibility()
-    return _native.ast_grep_version()
+    return _native.get_ast_grep_version()
 
 
-def _limits(limits: AstLimits) -> _native.NativeAstLimits:
+def _convert_limits(limits: AstLimits) -> _native.NativeAstLimits:
     return _native.NativeAstLimits(
         limits.max_matches,
         limits.max_files,
@@ -209,7 +209,7 @@ def _limits(limits: AstLimits) -> _native.NativeAstLimits:
     )
 
 
-def _scan_options(options: AstScanOptions) -> _native.NativeAstScanOptions:
+def _convert_scan_options(options: AstScanOptions) -> _native.NativeAstScanOptions:
     return _native.NativeAstScanOptions(
         list(options.paths),
         options.include_hidden,

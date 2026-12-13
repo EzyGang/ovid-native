@@ -33,7 +33,7 @@ _ALPHA_DIGEST = sha256(b'alpha\n').hexdigest()
 def test_provider_observations_retain_full_line_digests(mocker: MockerFixture) -> None:
     async def run() -> None:
         files = mocker.Mock()
-        files.read_file = mocker.AsyncMock(return_value=_read_result())
+        files.read_file = mocker.AsyncMock(return_value=_build_read_result())
         service = ProviderWorkspaceObservationService(files, session_id=WorkspaceSessionId('outer'))
         assert service.session_id == WorkspaceSessionId('outer')
         observed = await service.observe_claims(
@@ -47,7 +47,7 @@ def test_provider_observations_retain_full_line_digests(mocker: MockerFixture) -
         assert observed.observation.session_id == WorkspaceSessionId('outer')
         assert (await service.resolve_observation(r'.\source.py', 'abcd')) == observed.observation
 
-        files.read_file.return_value = _read_result(receipt=_receipt(digest='b' * 64))
+        files.read_file.return_value = _build_read_result(receipt=_build_receipt(digest='b' * 64))
         validated = await service.validate_observed_lines(
             WorkspaceLineValidationRequest(path='./source.py', tag='abcd', line_numbers=(1,))
         )
@@ -55,8 +55,8 @@ def test_provider_observations_retain_full_line_digests(mocker: MockerFixture) -
         assert files.read_file.await_args_list[0].args[0].path == 'source.py'
         assert files.read_file.await_args_list[1].args[0].path == 'source.py'
 
-        files.read_file.return_value = _read_result(
-            receipt=_receipt(digest='c' * 64),
+        files.read_file.return_value = _build_read_result(
+            receipt=_build_receipt(digest='c' * 64),
             lines=(WorkspaceRenderedLine(line_number=1, short_hash='11', text='changed'),),
         )
         with pytest.raises(WorkspaceObservedLineChangedError, match='source.py:1'):
@@ -64,7 +64,7 @@ def test_provider_observations_retain_full_line_digests(mocker: MockerFixture) -
                 WorkspaceLineValidationRequest(path='source.py', tag='abcd', line_numbers=(1,))
             )
 
-        files.read_file.return_value = _read_result()
+        files.read_file.return_value = _build_read_result()
         with pytest.raises(WorkspaceUnseenLineError, match='source.py:2'):
             await service.validate_observed_lines(
                 WorkspaceLineValidationRequest(path='source.py', tag='abcd', line_numbers=(1, 2))
@@ -76,7 +76,7 @@ def test_provider_observations_retain_full_line_digests(mocker: MockerFixture) -
 def test_provider_observations_reject_invalid_or_stale_evidence(mocker: MockerFixture) -> None:
     async def run() -> None:
         files = mocker.Mock()
-        files.read_file = mocker.AsyncMock(return_value=_read_result())
+        files.read_file = mocker.AsyncMock(return_value=_build_read_result())
         service = ProviderWorkspaceObservationService(files, session_id=WorkspaceSessionId('outer'))
 
         with pytest.raises(WorkspaceStaleError, match='cannot validate revision'):
@@ -92,7 +92,7 @@ def test_provider_observations_reject_invalid_or_stale_evidence(mocker: MockerFi
                     complete_presentation=False,
                 )
 
-        files.read_file.return_value = _read_result(path='other.py')
+        files.read_file.return_value = _build_read_result(path='other.py')
         with pytest.raises(WorkspaceStaleError, match='mismatched canonical path'):
             await service.observe_claims(
                 path='source.py',
@@ -101,7 +101,7 @@ def test_provider_observations_reject_invalid_or_stale_evidence(mocker: MockerFi
                 complete_presentation=False,
             )
 
-        files.read_file.return_value = _read_result(receipt=_receipt(path='./source.py'))
+        files.read_file.return_value = _build_read_result(receipt=_build_receipt(path='./source.py'))
         with pytest.raises(WorkspaceStaleError, match='non-canonical observation path'):
             await service.observe_claims(
                 path='source.py',
@@ -110,7 +110,7 @@ def test_provider_observations_reject_invalid_or_stale_evidence(mocker: MockerFi
                 complete_presentation=False,
             )
 
-        files.read_file.return_value = _read_result()
+        files.read_file.return_value = _build_read_result()
         with pytest.raises(WorkspaceObservationNotFoundError, match='duplicate lines'):
             await service.observe_claims(
                 path='source.py',
@@ -126,7 +126,7 @@ def test_provider_observations_reject_invalid_or_stale_evidence(mocker: MockerFi
                 complete_presentation=False,
             )
 
-        files.read_file.return_value = _read_result(
+        files.read_file.return_value = _build_read_result(
             lines=(WorkspaceRenderedLine(line_number=1, short_hash='11', text='changed'),)
         )
         with pytest.raises(WorkspaceStaleError, match='changed before presentation'):
@@ -137,7 +137,7 @@ def test_provider_observations_reject_invalid_or_stale_evidence(mocker: MockerFi
                 complete_presentation=False,
             )
 
-        files.read_file.return_value = _read_result(complete=False)
+        files.read_file.return_value = _build_read_result(complete=False)
         with pytest.raises(WorkspaceObservationNotFoundError, match='Complete source evidence is unavailable'):
             await service.observe_claims(
                 path='source.py',
@@ -145,7 +145,7 @@ def test_provider_observations_reject_invalid_or_stale_evidence(mocker: MockerFi
                 spans=(),
                 complete_presentation=True,
             )
-        for incomplete in (_read_result(total_lines=2), _read_result(serialization=None)):
+        for incomplete in (_build_read_result(total_lines=2), _build_read_result(serialization=None)):
             files.read_file.return_value = incomplete
             with pytest.raises(WorkspaceObservationNotFoundError, match='Complete source evidence is unavailable'):
                 await service.observe_claims(
@@ -155,7 +155,7 @@ def test_provider_observations_reject_invalid_or_stale_evidence(mocker: MockerFi
                     complete_presentation=False,
                 )
 
-        files.read_file.return_value = _read_result(receipt=_receipt(digest='d' * 64))
+        files.read_file.return_value = _build_read_result(receipt=_build_receipt(digest='d' * 64))
         with pytest.raises(WorkspaceStaleError, match='Complete source identity changed'):
             await service.observe_claims(
                 path='source.py',
@@ -165,8 +165,8 @@ def test_provider_observations_reject_invalid_or_stale_evidence(mocker: MockerFi
             )
 
         utf_line = WorkspaceRenderedLine(line_number=1, short_hash='22', text='é')
-        utf_receipt = _receipt(digest=sha256('é'.encode()).hexdigest())
-        files.read_file.return_value = _read_result(
+        utf_receipt = _build_receipt(digest=sha256('é'.encode()).hexdigest())
+        files.read_file.return_value = _build_read_result(
             receipt=utf_receipt,
             lines=(utf_line,),
             total_bytes=5,
@@ -180,7 +180,7 @@ def test_provider_observations_reject_invalid_or_stale_evidence(mocker: MockerFi
                 complete_presentation=False,
             )
 
-        files.read_file.return_value = _read_result(receipt=None, editable=False)
+        files.read_file.return_value = _build_read_result(receipt=None, editable=False)
         uneditable = await service.observe_file(WorkspaceObservationRequest(path='source.py', visible_ranges=()))
         assert uneditable.observation is None
         assert uneditable.editable is False
@@ -200,12 +200,12 @@ def test_provider_observations_reject_invalid_or_stale_evidence(mocker: MockerFi
 def test_provider_observation_collisions_become_tombstones(mocker: MockerFixture) -> None:
     async def run() -> None:
         files = mocker.Mock()
-        files.read_file = mocker.AsyncMock(return_value=_read_result())
+        files.read_file = mocker.AsyncMock(return_value=_build_read_result())
         service = ProviderWorkspaceObservationService(files, session_id=WorkspaceSessionId('outer'))
         request = WorkspaceObservationRequest(path='source.py', visible_ranges=())
 
         await service.observe_file(request)
-        files.read_file.return_value = _read_result(receipt=_receipt(digest='b' * 64))
+        files.read_file.return_value = _build_read_result(receipt=_build_receipt(digest='b' * 64))
         with pytest.raises(WorkspaceObservationCollisionError, match='ambiguous'):
             await service.observe_file(request)
         with pytest.raises(WorkspaceObservationCollisionError, match='ambiguous'):
@@ -220,7 +220,7 @@ def test_provider_observation_retention_is_bounded(mocker: MockerFixture) -> Non
     async def read_file(request: WorkspaceFileReadRequest) -> WorkspaceReadFileResult:
         path = request.path
         tag = f'{int(path.removesuffix(".py")):04X}'
-        return _read_result(path=path, receipt=_receipt(path=path, tag=tag))
+        return _build_read_result(path=path, receipt=_build_receipt(path=path, tag=tag))
 
     async def run() -> None:
         files = mocker.Mock()
@@ -242,7 +242,7 @@ def test_provider_observation_retention_is_bounded(mocker: MockerFixture) -> Non
     asyncio.run(run())
 
 
-def _receipt(
+def _build_receipt(
     *,
     path: str = 'source.py',
     tag: str = 'ABCD',
@@ -259,10 +259,10 @@ def _receipt(
     )
 
 
-def _read_result(
+def _build_read_result(
     *,
     path: str = 'source.py',
-    receipt: WorkspaceObservationReceipt | None = _receipt(),
+    receipt: WorkspaceObservationReceipt | None = _build_receipt(),
     lines: tuple[WorkspaceRenderedLine, ...] = (WorkspaceRenderedLine(line_number=1, short_hash='11', text='alpha'),),
     complete: bool = True,
     editable: bool = True,

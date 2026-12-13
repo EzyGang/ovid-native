@@ -22,7 +22,7 @@ from ovid_native.workspace.toolsets import (
     WorkspaceResultTool,
     WorkspaceSourceTool,
     WorkspaceSourceToolset,
-    file_page_notices,
+    build_file_page_notices,
 )
 
 
@@ -52,7 +52,7 @@ class GlobTool[Deps](WorkspaceResultTool[Deps, WorkspaceSearchProvider, GlobRequ
     effect = ToolEffect(kind='read', replay='safe')
     timeout_seconds = 5.0
 
-    async def _content(self, arguments: GlobRequest) -> GlobToolContent:
+    async def _build_content(self, arguments: GlobRequest) -> GlobToolContent:
         return GlobToolContent(result=await self._provider.glob(arguments))
 
 
@@ -70,15 +70,15 @@ class GrepTool[Deps](WorkspaceSourceTool[Deps, WorkspaceSearchProvider, GrepTool
         arguments: GrepToolRequest,
     ) -> GrepToolResult:
         del context
-        result = await self._provider.grep(_grep_request(arguments))
-        return await self._present_result(result, _grep_source_groups, _grep_notices(result))
+        result = await self._provider.grep(_build_grep_request(arguments))
+        return await self._present_result(result, _build_grep_source_groups, _build_grep_notices(result))
 
 
 class SearchSourceToolset[Deps](WorkspaceSourceToolset[Deps, WorkspaceSearchProvider]):
     id = 'ovid_native.search.source'
 
 
-def _grep_request(arguments: GrepToolRequest) -> GrepRequest:
+def _build_grep_request(arguments: GrepToolRequest) -> GrepRequest:
     return GrepRequest(
         pattern=arguments.pattern,
         scan=arguments.scan,
@@ -96,7 +96,7 @@ def _grep_request(arguments: GrepToolRequest) -> GrepRequest:
     )
 
 
-def _grep_notices(result: GrepResult) -> list[str]:
+def _build_grep_notices(result: GrepResult) -> list[str]:
     rows = [
         f'{file.path}: {len(file.matches)} of {file.total_matches}{"" if file.total_matches_exact else "+"} '
         'matches shown.'
@@ -124,18 +124,18 @@ def _grep_notices(result: GrepResult) -> list[str]:
     if any(count for count, _ in skipped):
         rows.append(f'Skipped files: {", ".join(f"{count} {reason}" for count, reason in skipped if count)}.')
     reasons = {'file_limit_reached': 'the scan file limit was reached', 'deadline_reached': 'the search timed out'}
-    rows.extend(file_page_notices(reasons.get(result.completion), result.next_file_offset))
+    rows.extend(build_file_page_notices(reasons.get(result.completion), result.next_file_offset))
     return rows
 
 
-async def _grep_source_groups(
+async def _build_grep_source_groups(
     result: GrepResult,
     presenter: WorkspaceSourcePresenter,
 ) -> tuple[EditableSourceGroup, ...]:
-    return tuple([await _grep_source_group(file, presenter) for file in result.files])
+    return tuple([await _build_grep_source_group(file, presenter) for file in result.files])
 
 
-async def _grep_source_group(
+async def _build_grep_source_group(
     file: GrepFileMatches,
     presenter: WorkspaceSourcePresenter,
 ) -> EditableSourceGroup:

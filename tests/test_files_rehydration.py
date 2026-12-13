@@ -8,15 +8,15 @@ from ovid_core.tools.base import ToolExecutionContext
 from ovid_core.tools.models import ToolResult
 from pydantic import JsonValue
 from pytest_mock import MockerFixture
-from read_support import core_read
+from read_support import create_core_read
 
 from ovid_native.ast.models import AstSearchRequest
 from ovid_native.ast.tools import AstGrepTool
 from ovid_native.fff.models import FffGrepRequest, FffMultiGrepRequest
 from ovid_native.fff.tools import FffGrepTool, FffMultiGrepTool
-from ovid_native.files.edit_tools import tool_edit_result
+from ovid_native.files.edit_tools import build_tool_edit_result
 from ovid_native.files.models import HashlineEditRequest
-from ovid_native.files.rehydration import receipts_from_tool_results
+from ovid_native.files.rehydration import collect_receipts_from_tool_results
 from ovid_native.search.models import GrepToolRequest
 from ovid_native.search.tools import GrepTool
 from ovid_native.workspace.errors import WorkspaceObservationCollisionError
@@ -32,11 +32,11 @@ _SOURCE = 'print(alpha)\n'
 _DIGEST = sha256(_SOURCE.encode()).hexdigest()
 
 
-def context() -> ToolExecutionContext[None]:
+def create_tool_context() -> ToolExecutionContext[None]:
     return cast('ToolExecutionContext[None]', None)
 
 
-def metadata(result: ToolResult) -> JsonValue:
+def get_metadata(result: ToolResult) -> JsonValue:
     return cast(JsonValue, result.metadata)
 
 
@@ -53,25 +53,25 @@ def test_read_and_source_tools_persist_full_receipts(tmp_path: Path, mode: str) 
         await workspace.fff.start()
         await workspace.fff.wait_ready(timeout_seconds=10.0)
         results = [
-            await core_read(workspace).result('source.py'),
+            await create_core_read(workspace).execute_read('source.py'),
             await GrepTool[None](provider=workspace.search, presenter=presenter).execute(
-                context(), GrepToolRequest(pattern='alpha')
+                create_tool_context(), GrepToolRequest(pattern='alpha')
             ),
             await FffGrepTool[None](provider=workspace.fff, presenter=presenter).execute(
-                context(), FffGrepRequest(query='alpha', mode='plain')
+                create_tool_context(), FffGrepRequest(query='alpha', mode='plain')
             ),
             await FffMultiGrepTool[None](provider=workspace.fff, presenter=presenter).execute(
-                context(), FffMultiGrepRequest(patterns=('alpha',))
+                create_tool_context(), FffMultiGrepRequest(patterns=('alpha',))
             ),
             await AstGrepTool[None](provider=workspace.ast, presenter=presenter).execute(
-                context(), AstSearchRequest(pattern='print($A)')
+                create_tool_context(), AstSearchRequest(pattern='print($A)')
             ),
         ]
         await workspace.close()
-        return [metadata(result) for result in results]
+        return [get_metadata(result) for result in results]
 
     for value in asyncio.run(run()):
-        assert receipts_from_tool_results([value]) == (
+        assert collect_receipts_from_tool_results([value]) == (
             WorkspaceRehydrationRequest(
                 path='source.py',
                 content_sha256=_DIGEST,
@@ -85,16 +85,16 @@ def test_edit_results_persist_post_edit_receipts(tmp_path: Path) -> None:
     async def run() -> JsonValue:
         (tmp_path / 'source.txt').write_text('one\ntwo\n')
         workspace = NativeWorkspaceSession(root=tmp_path, edit_mode='hashline')
-        content, read = await core_read(workspace)('source.txt; source.txt:1')
+        content, read = await create_core_read(workspace)('source.txt; source.txt:1')
         header, first = content.splitlines()[:2]
         locator = first.split('|', maxsplit=1)[0]
         patch = f'*** Begin Patch\n{header}\nPUT {locator}.={locator}:\n+changed\n*** End Patch\n'
-        edit = await workspace.files.hashline(HashlineEditRequest(input=patch))
+        edit = await workspace.files.apply_hashline(HashlineEditRequest(input=patch))
         await workspace.close()
-        assert len(receipts_from_tool_results([read])) == 2
-        return metadata(tool_edit_result(edit, capture_source_presentation('hashline', 1)))
+        assert len(collect_receipts_from_tool_results([read])) == 2
+        return get_metadata(build_tool_edit_result(edit, capture_source_presentation('hashline', 1)))
 
-    (request,) = receipts_from_tool_results([asyncio.run(run())])
+    (request,) = collect_receipts_from_tool_results([asyncio.run(run())])
 
     assert request.path == 'source.txt'
     assert request.content_sha256 == sha256(b'changed\ntwo\n').hexdigest()
@@ -112,7 +112,7 @@ def test_extraction_ignores_old_and_malformed_metadata() -> None:
         {'observations': [{**valid, 'complete_presentation': True}]},
     ]
 
-    (request,) = receipts_from_tool_results(values)
+    (request,) = collect_receipts_from_tool_results(values)
 
     assert request.line_numbers == (1, 2)
     assert request.complete_presentation is True
@@ -125,12 +125,12 @@ def test_provider_rehydration_verifies_digests_and_retention(tmp_path: Path, moc
         (tmp_path / 'large.txt').write_text('x' * 128)
         workspace = NativeWorkspaceSession(root=tmp_path, policy=WorkspacePolicy(max_observation_file_bytes=64))
         service = ProviderWorkspaceObservationService(workspace.files, session_id=WorkspaceSessionId('outer'))
-        requests = [_request(f'{index}.txt', f'{index}\n') for index in range(257)]
+        requests = [_build_request(f'{index}.txt', f'{index}\n') for index in range(257)]
         stale = [
-            _request('missing.txt', 'x'),
-            _request('large.txt', 'x' * 128),
-            _request('0.txt', 'changed\n'),
-            _request('0.txt', '0\n', end=2),
+            _build_request('missing.txt', 'x'),
+            _build_request('large.txt', 'x' * 128),
+            _build_request('0.txt', 'changed\n'),
+            _build_request('0.txt', '0\n', end=2),
         ]
 
         retained = await service.rehydrate([requests[256], *stale, requests[0], *requests[:256]])
@@ -145,7 +145,7 @@ def test_provider_rehydration_verifies_digests_and_retention(tmp_path: Path, moc
     assert collided == WorkspaceRehydrationReport(restored=0, stale=1, skipped=0)
 
 
-def _request(path: str, content: str, *, end: int = 1) -> WorkspaceRehydrationRequest:
+def _build_request(path: str, content: str, *, end: int = 1) -> WorkspaceRehydrationRequest:
     return WorkspaceRehydrationRequest(
         path=path,
         content_sha256=sha256(content.encode()).hexdigest(),

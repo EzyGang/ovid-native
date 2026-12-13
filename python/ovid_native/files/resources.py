@@ -42,7 +42,7 @@ class WorkspaceFileSchemeHandler:
         self._provider = provider
         self._state = state
 
-    def prompt_doc(self) -> str | None:
+    def get_prompt_doc(self) -> str | None:
         return None
 
     async def resolve(
@@ -57,7 +57,7 @@ class WorkspaceFileSchemeHandler:
             ranges = (ReadLineRange(start=start, end=None if request.limit is None else start + request.limit - 1),)
 
         content, metadata = await self._read(url, ranges, presentation, limits.output_chars)
-        offset, total = _window(metadata)
+        offset, total = _get_read_window(metadata)
         return Resource(
             text=content,
             metadata=cast('dict[str, JsonValue]', metadata),
@@ -93,9 +93,9 @@ class WorkspaceFileSchemeHandler:
                 except WorkspacePathError:
                     raw_targets = split_read_targets(argument)
                 else:
-                    return _combined((rendered,))
+                    return _combine_targets((rendered,))
         except WorkspaceError as error:
-            return _combined((render_read_error(argument, error),))
+            return _combine_targets((render_read_error(argument, error),))
 
         line_budget = max(1, MAX_READ_LINES // len(raw_targets))
         # Each target keeps 32 characters for its separator and its share of the failure footer.
@@ -108,7 +108,7 @@ class WorkspaceFileSchemeHandler:
             except WorkspaceError as error:
                 rendered_targets.append(render_read_error(raw_target, error))
 
-        return _combined(tuple(rendered_targets))
+        return _combine_targets(tuple(rendered_targets))
 
     async def _read_target(
         self,
@@ -140,13 +140,13 @@ class _WorkspaceFileStream:
         self._path = path
         self._max_bytes = max_bytes
 
-    async def head(self, size: int) -> bytes:
-        return await self._bytes(WorkspaceBytesReadRequest(path=self._path, max_bytes=size, prefix=True))
+    async def read_head(self, size: int) -> bytes:
+        return await self._read_bytes(WorkspaceBytesReadRequest(path=self._path, max_bytes=size, prefix=True))
 
     async def read(self) -> bytes:
-        return await self._bytes(WorkspaceBytesReadRequest(path=self._path, max_bytes=self._max_bytes))
+        return await self._read_bytes(WorkspaceBytesReadRequest(path=self._path, max_bytes=self._max_bytes))
 
-    async def _bytes(self, request: WorkspaceBytesReadRequest) -> bytes:
+    async def _read_bytes(self, request: WorkspaceBytesReadRequest) -> bytes:
         try:
             result = await self._provider.read_bytes(request)
         except WorkspaceLimitError as error:
@@ -163,7 +163,7 @@ class _MissingFile:
     def __init__(self, error: ResourceReadError) -> None:
         self._error = error
 
-    async def head(self, size: int) -> bytes:
+    async def read_head(self, size: int) -> bytes:
         del size
         return b''
 
@@ -171,7 +171,7 @@ class _MissingFile:
         raise self._error
 
 
-def _combined(targets: tuple[RenderedReadTarget, ...]) -> tuple[str, WorkspaceFilesToolMetadata]:
+def _combine_targets(targets: tuple[RenderedReadTarget, ...]) -> tuple[str, WorkspaceFilesToolMetadata]:
     if len(targets) == 1:
         return targets[0].content, targets[0].metadata
 
@@ -191,7 +191,7 @@ def _combined(targets: tuple[RenderedReadTarget, ...]) -> tuple[str, WorkspaceFi
     return '\n\n'.join(sections), metadata
 
 
-def _window(metadata: WorkspaceFilesToolMetadata) -> tuple[int, int | None]:
+def _get_read_window(metadata: WorkspaceFilesToolMetadata) -> tuple[int, int | None]:
     """Return the first rendered line and the line count of a file read, or `(1, None)` for other reads."""
     match metadata:
         case {'kind': 'file', 'visible_ranges': [[int() as start, *_], *_], 'total_lines': int() as total}:

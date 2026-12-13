@@ -34,4 +34,4 @@ from ovid_native.fff.tools import FffGrepTool as FffGrepTool
 from ovid_native.fff.tools import FffMultiGrepTool as FffMultiGrepTool
 
 
-fff_version = _native.fff_version
+get_fff_version = _native.get_fff_version

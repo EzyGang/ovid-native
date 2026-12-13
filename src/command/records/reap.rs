@@ -3,7 +3,7 @@ use std::io::ErrorKind;
 use std::time::Duration;
 
 use ovid_native_core::Workspace;
-use ovid_native_process::{ProcessIdentity, boot_id, stop_orphans};
+use ovid_native_process::{ProcessIdentity, read_boot_id, stop_orphans};
 
 use crate::command::CommandError;
 
@@ -39,12 +39,14 @@ pub(crate) fn reap_orphans(workspace: &Workspace) -> Result<ReapReport, CommandE
     let listing = match fs::read_dir(state_dir.join("processes")) {
         Ok(listing) => listing,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(report),
-        Err(error) => return Err(record_error(&error)),
+        Err(error) => return Err(build_record_error(&error)),
     };
-    let own = HOST.as_ref().map(|host| HostRecord::file_name(host.host));
-    let boot = boot_id();
+    let own = HOST
+        .as_ref()
+        .map(|host| HostRecord::build_file_name(host.host));
+    let boot = read_boot_id();
     for item in listing {
-        let path = item.map_err(|error| record_error(&error))?.path();
+        let path = item.map_err(|error| build_record_error(&error))?.path();
         let name = path.file_name().and_then(|name| name.to_str());
         if !name.is_some_and(|name| name.ends_with(".record")) || name == own.as_deref() {
             continue;
@@ -54,13 +56,13 @@ pub(crate) fn reap_orphans(workspace: &Workspace) -> Result<ReapReport, CommandE
             .and_then(|text| HostRecord::decode(&text))
             .filter(|record| record.boot_id == boot);
         if let Some(record) = record {
-            if ProcessIdentity::of(record.host.pid) == Some(record.host) {
+            if ProcessIdentity::find(record.host.pid) == Some(record.host) {
                 report.skipped_live_owners += 1;
                 continue;
             }
             stop(&record, &mut report);
         }
-        remove_record(&path).map_err(|error| record_error(&error))?;
+        remove_record(&path).map_err(|error| build_record_error(&error))?;
     }
     Ok(report)
 }
@@ -79,6 +81,6 @@ fn stop(record: &HostRecord, report: &mut ReapReport) {
     }
 }
 
-fn record_error(error: &std::io::Error) -> CommandError {
+fn build_record_error(error: &std::io::Error) -> CommandError {
     CommandError::Execution(format!("cannot reap the process records: {error}"))
 }

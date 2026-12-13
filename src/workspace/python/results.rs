@@ -75,8 +75,8 @@ impl From<WorkspaceFileRead> for NativeFileRead {
     fn from(result: WorkspaceFileRead) -> Self {
         (
             result.path,
-            result.observation.map(native_receipt),
-            native_lines(result.lines),
+            result.observation.map(convert_native_receipt),
+            convert_native_lines(result.lines),
             result.total_lines,
             result.complete_presentation,
             result.editable,
@@ -89,7 +89,11 @@ impl From<WorkspaceFileRead> for NativeFileRead {
 
 impl From<WorkspaceDirectoryRead> for NativeDirectoryRead {
     fn from(result: WorkspaceDirectoryRead) -> Self {
-        (result.path, native_items(result.entries), result.truncated)
+        (
+            result.path,
+            convert_native_items(result.entries),
+            result.truncated,
+        )
     }
 }
 
@@ -103,7 +107,7 @@ impl From<WorkspaceDirectoryTreeRead> for NativeDirectoryTreeRead {
     fn from(result: WorkspaceDirectoryTreeRead) -> Self {
         (
             result.path,
-            native_items(result.lines),
+            convert_native_items(result.lines),
             result.child_limit,
             result.scanned_entries,
             result.limited_directories,
@@ -121,7 +125,7 @@ impl From<FileChange> for NativeFileChange {
             change.destination,
             change.before_sha256,
             change.after_sha256,
-            change.observation.map(native_receipt),
+            change.observation.map(convert_native_receipt),
             change.file_generation,
             change.revision,
         )
@@ -132,8 +136,8 @@ impl From<PostEditSource> for NativePostEditSource {
     fn from(source: PostEditSource) -> Self {
         (
             source.path,
-            native_receipt(source.observation),
-            native_lines(source.lines),
+            convert_native_receipt(source.observation),
+            convert_native_lines(source.lines),
             source.complete_presentation,
         )
     }
@@ -145,8 +149,8 @@ impl From<EditResult> for NativeEditResult {
             result.mode,
             result.mode_generation,
             result.policy_generation,
-            native_items(result.changes),
-            native_items(result.post_edit_sources),
+            convert_native_items(result.changes),
+            convert_native_items(result.post_edit_sources),
             result.preflight_complete,
             result.commit_complete,
             result.matching_strategy,
@@ -161,14 +165,14 @@ impl From<WorkspaceDirectoryEntry> for (String, String, Option<u64>) {
     }
 }
 
-pub(super) fn native_items<T, U>(values: Vec<T>) -> Vec<U>
+pub(super) fn convert_native_items<T, U>(values: Vec<T>) -> Vec<U>
 where
     U: From<T>,
 {
     values.into_iter().map(U::from).collect()
 }
 
-pub(super) fn native_receipt(receipt: ObservationReceipt) -> NativeObservationReceipt {
+pub(super) fn convert_native_receipt(receipt: ObservationReceipt) -> NativeObservationReceipt {
     (
         receipt.path,
         receipt.tag,
@@ -183,7 +187,7 @@ pub(super) fn native_receipt(receipt: ObservationReceipt) -> NativeObservationRe
     )
 }
 
-pub(super) fn native_lines(lines: Vec<RenderedLine>) -> Vec<NativeRenderedLine> {
+pub(super) fn convert_native_lines(lines: Vec<RenderedLine>) -> Vec<NativeRenderedLine> {
     lines
         .into_iter()
         .map(|line| (line.number, line.short_hash, line.text))

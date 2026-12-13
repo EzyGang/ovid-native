@@ -8,7 +8,7 @@ use std::io::{self, ErrorKind, Write};
 use std::path::Path;
 use std::sync::LazyLock;
 
-use ovid_native_process::{ProcessIdentity, boot_id};
+use ovid_native_process::{ProcessIdentity, read_boot_id};
 
 pub(crate) use reap::reap_orphans;
 pub(crate) use sampler::{terminate, track};
@@ -45,8 +45,8 @@ pub(crate) struct HostRecord {
 /// This host process, with no entries. It is `None` when the platform cannot identify the host.
 static HOST: LazyLock<Option<HostRecord>> = LazyLock::new(|| {
     Some(HostRecord {
-        host: ProcessIdentity::of(std::process::id())?,
-        boot_id: boot_id(),
+        host: ProcessIdentity::find(std::process::id())?,
+        boot_id: read_boot_id(),
         entries: Vec::new(),
     })
 });
@@ -54,7 +54,7 @@ static HOST: LazyLock<Option<HostRecord>> = LazyLock::new(|| {
 const RECORD_HEADER: &str = "ovid-process-record 1";
 
 impl HostRecord {
-    pub(crate) fn file_name(host: ProcessIdentity) -> String {
+    pub(crate) fn build_file_name(host: ProcessIdentity) -> String {
         format!("{}-{}.record", host.pid, host.start_time)
     }
 
@@ -78,7 +78,11 @@ impl HostRecord {
                 .join(",");
             text.push_str(&format!(
                 "scope\t{kind}\t{}\t{}\t{}\t{}\t{members}\n",
-                entry.owner_tag.as_deref().map(hex).unwrap_or_default(),
+                entry
+                    .owner_tag
+                    .as_deref()
+                    .map(encode_hex)
+                    .unwrap_or_default(),
                 entry.command_hash,
                 entry.started_ms,
                 entry
@@ -112,7 +116,7 @@ impl HostRecord {
 
 /// Replaces the record file atomically, or deletes it when the record has no entries.
 fn write_record(directory: &Path, record: &HostRecord) -> io::Result<()> {
-    let path = directory.join(HostRecord::file_name(record.host));
+    let path = directory.join(HostRecord::build_file_name(record.host));
     if record.entries.is_empty() {
         return remove_record(&path);
     }
@@ -148,7 +152,7 @@ fn decode_entry(line: &str) -> Option<ScopeEntry> {
         },
         owner_tag: match owner_tag {
             "" => None,
-            tag => Some(unhex(tag)?),
+            tag => Some(decode_hex(tag)?),
         },
         command_hash: command_hash.to_owned(),
         started_ms: started_ms.parse().ok()?,
@@ -170,11 +174,11 @@ fn decode_entry(line: &str) -> Option<ScopeEntry> {
     })
 }
 
-fn hex(text: &str) -> String {
+fn encode_hex(text: &str) -> String {
     text.bytes().map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn unhex(text: &str) -> Option<String> {
+fn decode_hex(text: &str) -> Option<String> {
     let bytes = (0..text.len())
         .step_by(2)
         .map(|start| u8::from_str_radix(text.get(start..start + 2)?, 16).ok())

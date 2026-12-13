@@ -5,7 +5,7 @@ from pathlib import Path
 import pyperf
 from pyperf._utils import is_significant
 
-from benchmarks.history import comparison_key
+from benchmarks.history import get_comparison_key
 
 
 REGRESSION_PERCENT = 10.0
@@ -63,7 +63,7 @@ def compare(reference: pyperf.BenchmarkSuite, current: pyperf.BenchmarkSuite) ->
         else:
             status = 'stable'
         lines.append(
-            f'| `{name}` | {_milliseconds(previous_median)} | {_milliseconds(candidate_median)} '
+            f'| `{name}` | {_format_milliseconds(previous_median)} | {_format_milliseconds(candidate_median)} '
             f'| {change:+.1f}% | {status} |'
         )
 
@@ -76,7 +76,7 @@ def _validate_compatibility(
 ) -> None:
     reference_metadata = reference.get_metadata()
     current_metadata = current.get_metadata()
-    if comparison_key(reference_metadata) != comparison_key(current_metadata):
+    if get_comparison_key(reference_metadata) != get_comparison_key(current_metadata):
         raise RuntimeError('Benchmark records are not comparable: suite, fixture, machine, or profile differs')
 
 
@@ -87,7 +87,7 @@ def _is_significant(reference: tuple[float, ...], current: tuple[float, ...]) ->
     return significant
 
 
-def _milliseconds(seconds: float) -> str:
+def _format_milliseconds(seconds: float) -> str:
     milliseconds = seconds * 1_000
     if not math.isfinite(milliseconds):
         raise RuntimeError('Benchmark contains a non-finite median')

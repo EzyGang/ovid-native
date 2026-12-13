@@ -89,7 +89,7 @@ Generated extensions, Python caches, `target/`, `dist/`, coverage output, and do
 - Cargo generates and commits `Cargo.lock`. Update it with Cargo. Never edit it by hand.
 - Follow semantic versioning independently from `ovid-core`.
 - Declare the supported `ovid-core` range in `pyproject.toml`.
-- Increment the native API version from `_native.runtime_info()` when Python and Rust become incompatible.
+- Increment the native API version from `_native.get_runtime_info()` when Python and Rust become incompatible.
 - A pushed `ovid-crates-v<version>` tag publishes `ovid-native-process`, `ovid-native-core`, and `ovid-native-ext`. The tag version must equal the workspace version and every internal version pin.
 - Release changes go on an `rc/<version>` branch, including the `version` bump. The owner tags `v<version>` on that branch and runs the manual "Build and Publish" workflow on the tag, which publishes the wheels and the source distribution to PyPI. Then the `rc/<version>` branch merges into `main`. When `ovid-native` needs a new `ovid-core` version, release `ovid-core` first.
 
@@ -135,6 +135,10 @@ Each source distribution must contain all Rust source and workspace dependencies
 - Avoid local imports. Break import cycles by changing module boundaries first.
 - Keep `python/ovid_native/__init__.py` empty. Consumers import from the domain that owns a symbol.
 - Do not define `__all__` or add package-level re-exports.
+- Start each function and method name with a verb that tells what the function does, for example `get_`, `build_`, `create_`, `parse_`, `read_`, `convert_`, `find_`, or `apply_`. A verb that does not tell what the function does is not sufficient. Start a boolean query with `is_`, `has_`, `can_`, or `should_`.
+- Start a hook method that a `before_*`, `after_*`, or `on_*` event calls with `handle_`, for example `handle_before_tool` or `handle_session_start`.
+- These names are exceptions to the verb rule: dunder methods, `@property` and `@cached_property` members, names that a third-party base class or protocol sets, pytest fixtures, test functions, and Python `new`, `from_*`, and `with_*` constructors and builder methods. In Rust, `new`, `with_*`, `as_*`, `to_*`, `into_*`, simple field getters, standard trait methods, and PyO3 `#[new]` are exceptions.
+- Apply the verb rule to PyO3 exports, `_native.pyi` stubs, private helpers, and test helpers.
 
 ### Boundary and runtime behavior
 
@@ -216,7 +220,7 @@ Free-threaded CPython support is explicit. Declare the module with `#[pymodule(g
 
 ## Extension ABI
 
-`NativeWorkspace.__ovid_capsule__()` returns a capsule named `ovid_native.workspace.v1`. The capsule holds the `OvidWorkspaceApiV1` function table from `ovid_native_ext::abi`. Third-party extensions call the table through `ovid_native_ext::BorrowedWorkspace`. Python code gets the capsule owner from `NativeWorkspaceSession.extension_workspace_v1()`.
+`NativeWorkspace.__ovid_capsule__()` returns a capsule named `ovid_native.workspace.v1`. The capsule holds the `OvidWorkspaceApiV1` function table from `ovid_native_ext::abi`. Third-party extensions call the table through `ovid_native_ext::BorrowedWorkspace`. Python code gets the capsule owner from `NativeWorkspaceSession.get_extension_workspace_v1()`.
 
 - Keep the table `#[repr(C)]`. Never expose a Rust layout, such as `Arc`, through the table.
 - Start each table version with the `u32` fields `abi_version` and `struct_size`.
@@ -286,7 +290,14 @@ For each native operation, test:
 - cancellation and cleanup for long or resource-owning work
 - unsupported-platform behavior when relevant
 - one smoke path through the public Python API
-- Keep Rust test bodies out of production modules. Declare focused sibling test modules from the owning `mod.rs`.
+
+Keep Rust test code out of production files:
+
+- Put the Rust tests of a domain in the `<domain>/tests/` folder. Start with `<domain>/tests/mod.rs` and split the tests into files in that folder.
+- A production file can contain only one test item: `#[cfg(test)] mod tests;`.
+- Do not put a `*_tests.rs`, `tests_*.rs`, or `test_fixtures.rs` module next to production files.
+- Do not add a production function or a `#[cfg(test)]` block that only tests use. When a test must change production behavior, let the test inject a hook.
+- A test reaches a private item of its domain through `super::`.
 
 Use `mocker: MockerFixture` for every Python double, patch, spy, or environment change. Do not use `unittest.mock`, `monkeypatch`, or another mocking helper.
 

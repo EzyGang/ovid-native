@@ -10,7 +10,9 @@ if TYPE_CHECKING:
     from benchmarks.scenarios import AsyncMeasure, BenchmarkCase, BenchmarkCases
 
 
-def fff_benchmark_cases(fixture_root: Path, loop: asyncio.AbstractEventLoop, measure: AsyncMeasure) -> BenchmarkCases:
+def build_fff_benchmark_cases(
+    fixture_root: Path, loop: asyncio.AbstractEventLoop, measure: AsyncMeasure
+) -> BenchmarkCases:
     scales = (
         ('small.100', 100, fixture_root / 'search/src/dir-000', 'file-099.py', 'file 099'),
         ('medium.1k', 1_000, fixture_root / 'search-medium', 'dir-009/file-099.py', 'dir 009 file 099'),
@@ -20,13 +22,13 @@ def fff_benchmark_cases(fixture_root: Path, loop: asyncio.AbstractEventLoop, mea
     engines: list[FffEngine] = []
 
     for scale, file_count, root, exact_path, fuzzy_query in scales:
-        native_engine = _native_engine(root)
-        fff_engine = _fff_engine(root)
+        native_engine = _create_native_engine(root)
+        fff_engine = _create_fff_engine(root)
         loop.run_until_complete(fff_engine.wait_ready())
         engines.append(fff_engine)
-        cases.extend(_scale_cases(scale, file_count, exact_path, fuzzy_query, native_engine, fff_engine, measure))
+        cases.extend(_build_scale_cases(scale, file_count, exact_path, fuzzy_query, native_engine, fff_engine, measure))
 
-    cases.append(_multi_grep_case(engines[-1], measure))
+    cases.append(_build_multi_grep_case(engines[-1], measure))
 
     def close() -> None:
         loop.run_until_complete(_close_all(engines))
@@ -34,7 +36,7 @@ def fff_benchmark_cases(fixture_root: Path, loop: asyncio.AbstractEventLoop, mea
     return tuple(cases), close
 
 
-def _native_engine(root: Path) -> SearchEngine:
+def _create_native_engine(root: Path) -> SearchEngine:
     return SearchEngine(
         root=root,
         limits=SearchLimits(
@@ -46,7 +48,7 @@ def _native_engine(root: Path) -> SearchEngine:
     )
 
 
-def _fff_engine(root: Path) -> FffEngine:
+def _create_fff_engine(root: Path) -> FffEngine:
     return FffEngine(
         root=root,
         config=FffConfig(watch=False),
@@ -54,7 +56,7 @@ def _fff_engine(root: Path) -> FffEngine:
     )
 
 
-def _scale_cases(
+def _build_scale_cases(
     scale: str,
     file_count: int,
     exact_path: str,
@@ -105,13 +107,13 @@ def _scale_cases(
     )
 
 
-def _multi_grep_case(engine: FffEngine, measure: AsyncMeasure) -> BenchmarkCase:
+def _build_multi_grep_case(engine: FffEngine, measure: AsyncMeasure) -> BenchmarkCase:
     request = FffMultiGrepRequest(patterns=('needle value', 'unicode café'), limit=20_000)
     return (
         'fff.multi_grep_literal_or.large.10k',
         'fff_multi_grep',
         'Warm-indexed literal OR matching for naming variants',
-        measure(lambda: engine.multi_grep(request)),
+        measure(lambda: engine.grep_multiple(request)),
         10_000,
         'indexed files',
     )

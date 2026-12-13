@@ -11,7 +11,7 @@ pub(crate) fn find_ancestor_entry(
     name: &str,
 ) -> Result<Option<PathBuf>, DiscoveryError> {
     validate_entry_name(name)?;
-    let mut current = absolute_directory(start, "discovery start")?;
+    let mut current = resolve_absolute_directory(start, "discovery start")?;
 
     loop {
         match fs::symlink_metadata(current.join(name)) {
@@ -41,7 +41,7 @@ pub(crate) fn read_text_files(
 
     let mut files = Vec::with_capacity(paths.len());
     for path in paths {
-        control.checkpoint().map_err(stopped_to_error)?;
+        control.check_stopped().map_err(convert_stopped_to_error)?;
         let bytes = match fs::read(&path) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == ErrorKind::NotFound => continue,
@@ -65,7 +65,7 @@ pub(crate) fn read_text_files(
     Ok(files)
 }
 
-fn stopped_to_error(stopped: WorkStopped) -> DiscoveryError {
+fn convert_stopped_to_error(stopped: WorkStopped) -> DiscoveryError {
     match stopped {
         WorkStopped::Cancelled => DiscoveryError::Cancelled,
         WorkStopped::Deadline => {
@@ -74,7 +74,7 @@ fn stopped_to_error(stopped: WorkStopped) -> DiscoveryError {
     }
 }
 
-fn absolute_directory(path: &Path, label: &str) -> Result<PathBuf, DiscoveryError> {
+fn resolve_absolute_directory(path: &Path, label: &str) -> Result<PathBuf, DiscoveryError> {
     let absolute = if path.is_absolute() {
         path.to_path_buf()
     } else {

@@ -36,7 +36,7 @@ pub(crate) fn inspect(pid: u32) -> Option<Inspected> {
     })
 }
 
-pub(crate) fn group_members(groups: &[i32]) -> HashMap<i32, Vec<ProcessIdentity>> {
+pub(crate) fn list_group_members(groups: &[i32]) -> HashMap<i32, Vec<ProcessIdentity>> {
     let mut members = HashMap::<i32, Vec<ProcessIdentity>>::new();
     for &group in groups {
         let identities = list(group)
@@ -49,7 +49,7 @@ pub(crate) fn group_members(groups: &[i32]) -> HashMap<i32, Vec<ProcessIdentity>
     members
 }
 
-pub(crate) const fn boot_id() -> Option<String> {
+pub(crate) const fn read_boot_id() -> Option<String> {
     None
 }
 

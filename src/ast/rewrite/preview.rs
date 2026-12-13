@@ -4,14 +4,14 @@ use std::path::Path;
 
 use ast_grep_core::Pattern;
 use ast_grep_language::SupportLang;
-use ovid_native_core::{NormalizedText, WorkspaceEntry, sha256};
+use ovid_native_core::{NormalizedText, WorkspaceEntry, compute_sha256};
 
-use crate::ast::language::canonical_name;
+use crate::ast::language::get_canonical_name;
 use crate::ast::source::{Selection, select};
 use crate::ast::types::{
     FileChange, FileComputation, PreviewResult, RewriteComputation, RewriteRequest,
 };
-use crate::ast::{AstError, source_range};
+use crate::ast::{AstError, compute_source_range};
 
 struct Edit {
     range: ByteRange<usize>,
@@ -75,24 +75,24 @@ pub fn preview(root: &Path, request: RewriteRequest) -> Result<PreviewResult, As
         changes.extend(edits.iter().map(|edit| {
             (
                 candidate.relative.clone(),
-                canonical_name(language).to_owned(),
+                get_canonical_name(language).to_owned(),
                 source[edit.range.clone()].to_owned(),
                 edit.replacement.clone(),
-                source_range(source, edit.range.clone()),
+                compute_source_range(source, edit.range.clone()),
             )
         }));
         let normalized = NormalizedText::decode(source.as_bytes().to_vec())?;
         computation_files.push(FileComputation {
             path: candidate.relative,
-            original_sha256: sha256(source.as_bytes()),
-            normalized_original_sha256: sha256(normalized.source.as_bytes()),
-            updated_sha256: sha256(updated.as_bytes()),
+            original_sha256: compute_sha256(source.as_bytes()),
+            normalized_original_sha256: compute_sha256(normalized.source.as_bytes()),
+            updated_sha256: compute_sha256(updated.as_bytes()),
             updated,
             replacements: edits.len(),
         });
     }
 
-    let files = computation_files.iter().map(file_change).collect();
+    let files = computation_files.iter().map(build_file_change).collect();
     let computation = RewriteComputation {
         root: root.to_path_buf(),
         files: computation_files,
@@ -187,7 +187,7 @@ fn apply_edits(source: &str, edits: &[Edit]) -> String {
     updated
 }
 
-fn file_change(file: &FileComputation) -> FileChange {
+fn build_file_change(file: &FileComputation) -> FileChange {
     (
         file.path.clone(),
         file.original_sha256.clone(),

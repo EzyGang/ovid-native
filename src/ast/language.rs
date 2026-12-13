@@ -7,7 +7,7 @@ use crate::ast::AstError;
 
 pub type LanguageInfo = (String, Vec<String>, Vec<String>);
 
-pub fn supported_languages() -> Vec<LanguageInfo> {
+pub fn list_supported_languages() -> Vec<LanguageInfo> {
     SupportLang::all_langs()
         .iter()
         .copied()
@@ -32,11 +32,11 @@ pub fn infer_language(path: &Path) -> Option<SupportLang> {
     SupportLang::from_path(path)
 }
 
-pub fn canonical_name(language: SupportLang) -> &'static str {
+pub fn get_canonical_name(language: SupportLang) -> &'static str {
     METADATA[language as usize].0
 }
 
-pub fn strictness(value: &str) -> Result<MatchStrictness, AstError> {
+pub fn parse_strictness(value: &str) -> Result<MatchStrictness, AstError> {
     match value {
         "cst" => Ok(MatchStrictness::Cst),
         "smart" => Ok(MatchStrictness::Smart),

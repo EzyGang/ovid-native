@@ -13,7 +13,7 @@ pub(crate) fn apply_operations(
     anonymous: &mut Option<HashlineRegister>,
 ) -> Result<(), WorkspaceError> {
     let trailing_newline = section.file.current.source.ends_with('\n');
-    let original = source_lines(&section.file.current);
+    let original = collect_source_lines(&section.file.current);
     let mut edits: Vec<PendingEdit> = Vec::new();
     for operation in &section.operations {
         match operation {
@@ -56,7 +56,7 @@ pub(crate) fn apply_operations(
     }
     section.file.final_source = apply_edits(original, edits, trailing_newline);
     section.file.changed_range =
-        changed_range(&section.file.current.source, &section.file.final_source);
+        find_changed_range(&section.file.current.source, &section.file.final_source);
     Ok(())
 }
 
@@ -109,9 +109,9 @@ fn resolve_content(
     }
 }
 
-fn source_lines(text: &NormalizedText) -> Vec<String> {
-    (1..=text.total_lines())
-        .filter_map(|line| text.line(line).map(str::to_owned))
+fn collect_source_lines(text: &NormalizedText) -> Vec<String> {
+    (1..=text.count_lines())
+        .filter_map(|line| text.get_line(line).map(str::to_owned))
         .collect()
 }
 
@@ -123,7 +123,7 @@ fn join_lines(lines: &[String], trailing_newline: bool) -> String {
     source
 }
 
-fn changed_range(before: &str, after: &str) -> Option<LineRange> {
+fn find_changed_range(before: &str, after: &str) -> Option<LineRange> {
     if before == after {
         return None;
     }

@@ -30,10 +30,10 @@ where
     let (mut head, mut tail, total) =
         read_parts(reader, head_limit, output_limit.saturating_sub(head_limit))?;
 
-    let end = head_end(&head);
+    let end = find_head_end(&head);
     if total > output_limit.try_into().unwrap_or(u64::MAX) {
         head.truncate(end);
-        let start = tail_start(tail.make_contiguous());
+        let start = find_tail_start(tail.make_contiguous());
         tail.drain(..start);
     } else {
         for byte in head.drain(end..).rev() {
@@ -78,7 +78,7 @@ where
 }
 
 /// Returns the length of `bytes` without a trailing incomplete UTF-8 character.
-pub(super) fn head_end(bytes: &[u8]) -> usize {
+pub(super) fn find_head_end(bytes: &[u8]) -> usize {
     let Some((back, lead)) = bytes
         .iter()
         .rev()
@@ -101,7 +101,7 @@ pub(super) fn head_end(bytes: &[u8]) -> usize {
 }
 
 /// Returns the number of leading UTF-8 continuation bytes that a cut left in `bytes`.
-pub(super) fn tail_start(bytes: &[u8]) -> usize {
+pub(super) fn find_tail_start(bytes: &[u8]) -> usize {
     bytes
         .iter()
         .take(3)

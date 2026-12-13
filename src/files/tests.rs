@@ -1,12 +1,12 @@
 use std::fs;
 
-use ovid_native_core::{Workspace, WorkspacePolicy, sha256};
+use ovid_native_core::{Workspace, WorkspacePolicy, compute_sha256};
 
 use crate::files::{EditPolicy, FilesState};
 use crate::workspace::hashline_types::{HashlineOperation, HashlineSection};
 use crate::workspace::{EditResult, WorkspaceError, read_file};
 
-fn register_operation(kind: &str, line: usize, hash: &str) -> HashlineOperation {
+fn build_register_operation(kind: &str, line: usize, hash: &str) -> HashlineOperation {
     let ranged = kind == "cut_range";
     HashlineOperation {
         kind: kind.to_owned(),
@@ -20,14 +20,14 @@ fn register_operation(kind: &str, line: usize, hash: &str) -> HashlineOperation 
     }
 }
 
-fn apply(
+fn apply_register_operation(
     files: &FilesState,
     path: &str,
     kind: &str,
     line: usize,
 ) -> Result<EditResult, WorkspaceError> {
     let read = read_file(files.workspace(), path, &[], None)?;
-    let operation = register_operation(kind, line, &read.lines[line - 1].short_hash);
+    let operation = build_register_operation(kind, line, &read.lines[line - 1].short_hash);
     let context = files.capture_mutation(Some("hashline".to_owned()))?;
     files.apply_hashline(
         &[HashlineSection {
@@ -47,12 +47,12 @@ fn named_registers_persist_across_calls_until_the_files_state_closes() {
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
     let files = FilesState::new(workspace.clone());
 
-    apply(&files, "source.txt", "cut_range", 2).expect("cut");
+    apply_register_operation(&files, "source.txt", "cut_range", 2).expect("cut");
     let other_session = FilesState::new(workspace);
-    let unavailable = apply(&other_session, "target.txt", "put_end", 1);
-    apply(&files, "target.txt", "put_end", 1).expect("paste in a later call");
+    let unavailable = apply_register_operation(&other_session, "target.txt", "put_end", 1);
+    apply_register_operation(&files, "target.txt", "put_end", 1).expect("paste in a later call");
     files.close();
-    let closed = apply(&files, "target.txt", "put_end", 1);
+    let closed = apply_register_operation(&files, "target.txt", "put_end", 1);
 
     assert!(
         matches!(unavailable, Err(WorkspaceError::Patch(message)) if message.contains("@moved"))
@@ -68,7 +68,7 @@ fn named_registers_persist_across_calls_until_the_files_state_closes() {
 fn edit_mode_and_edit_policy_changes_do_not_open_the_workspace_lock() {
     let root = tempfile::tempdir().expect("workspace");
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
-    let digest = sha256(workspace.root().to_string_lossy().as_bytes());
+    let digest = compute_sha256(workspace.root().to_string_lossy().as_bytes());
     let lock = std::env::temp_dir().join(format!("ovid-native-workspace-{digest}.lock"));
     let files = FilesState::new(workspace.clone());
 
@@ -122,6 +122,9 @@ fn edit_modes_require_registration_and_an_open_workspace() {
         (captured.mode.as_str(), captured.mode_generation),
         ("example.mode", 1)
     );
-    assert!(matches!(files.edit_mode(), Err(WorkspaceError::Closed)));
-    assert!(matches!(files.edit_policy(), Err(WorkspaceError::Closed)));
+    assert!(matches!(files.get_edit_mode(), Err(WorkspaceError::Closed)));
+    assert!(matches!(
+        files.get_edit_policy(),
+        Err(WorkspaceError::Closed)
+    ));
 }

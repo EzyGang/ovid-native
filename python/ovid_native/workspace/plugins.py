@@ -10,7 +10,7 @@ from pydantic import JsonValue
 
 from ovid_native.workspace.builder import WorkspaceSessionBuilder
 from ovid_native.workspace.models import WorkspaceSession
-from ovid_native.workspace.operations import workspace_ref
+from ovid_native.workspace.operations import create_workspace_ref
 
 
 @dataclass(slots=True)
@@ -75,7 +75,7 @@ async def activate_workspace_services(
     return ActivatedWorkspaceServices(services=AgentServices(bindings), _sessions=tuple(sessions))
 
 
-def workspace_builder_binding(
+def create_workspace_builder_binding(
     builder: WorkspaceSessionBuilder,
     *,
     provider_id: str,
@@ -83,7 +83,7 @@ def workspace_builder_binding(
 ) -> AgentServiceBinding[Any]:
     _validate_factory_id(provider_id)
     return AgentServiceBinding(
-        ref=workspace_ref(name),
+        ref=create_workspace_ref(name),
         value=builder,
         provider=provider_id,
     )
@@ -140,7 +140,7 @@ def _validate_pending(binding: AgentServiceBinding[Any], provider_id: str) -> No
     _validate_factory_id(provider_id)
     if binding.provider != provider_id:
         raise PluginError(f'Workspace provider {provider_id!r} returned a mismatched provider binding')
-    if binding.ref.key != workspace_ref(binding.ref.name).key:
+    if binding.ref.key != create_workspace_ref(binding.ref.name).key:
         raise PluginError(f'Workspace provider {provider_id!r} returned a non-workspace service binding')
 
     require_workspace_builder(binding)

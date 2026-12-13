@@ -18,7 +18,7 @@ from ovid_native.fff.models import (
 )
 
 
-def index_status(value: _native.NativeFffIndexStatus) -> FffIndexStatus:
+def convert_index_status(value: _native.NativeFffIndexStatus) -> FffIndexStatus:
     state, indexed_files, scan_complete, watch_enabled, content_index_enabled = value
     return FffIndexStatus(
         state=cast(FffIndexState, state),
@@ -29,17 +29,17 @@ def index_status(value: _native.NativeFffIndexStatus) -> FffIndexStatus:
     )
 
 
-def find_result(value: _native.NativeFffFindResult) -> FffFindResult:
+def convert_find_result(value: _native.NativeFffFindResult) -> FffFindResult:
     matches, total_matches, next_offset, index_complete = value
     return FffFindResult(
-        matches=tuple(_path_match(item) for item in matches),
+        matches=tuple(_convert_path_match(item) for item in matches),
         total_matches=total_matches,
         next_offset=next_offset,
         index_complete=index_complete,
     )
 
 
-def grep_result(value: _native.NativeFffGrepResult) -> FffGrepResult:
+def convert_grep_result(value: _native.NativeFffGrepResult) -> FffGrepResult:
     (
         matches,
         actual_mode,
@@ -54,7 +54,7 @@ def grep_result(value: _native.NativeFffGrepResult) -> FffGrepResult:
         index_complete,
     ) = value
     return FffGrepResult(
-        matches=tuple(_grep_match(item) for item in matches),
+        matches=tuple(_convert_grep_match(item) for item in matches),
         actual_mode=cast(FffActualGrepMode, actual_mode),
         fallback_from=cast(Literal['plain', 'regex'] | None, fallback_from),
         approximate=approximate,
@@ -68,7 +68,7 @@ def grep_result(value: _native.NativeFffGrepResult) -> FffGrepResult:
     )
 
 
-def _path_match(value: _native.NativeFffPathMatch) -> FffPathMatch:
+def _convert_path_match(value: _native.NativeFffPathMatch) -> FffPathMatch:
     path, kind, exact_match, size, modified_at, git_status = value
     return FffPathMatch(
         path=path,
@@ -80,7 +80,7 @@ def _path_match(value: _native.NativeFffPathMatch) -> FffPathMatch:
     )
 
 
-def _grep_match(value: _native.NativeFffGrepMatch) -> FffGrepMatch:
+def _convert_grep_match(value: _native.NativeFffGrepMatch) -> FffGrepMatch:
     path, line_number, column, byte_offset, line, ranges, before, after, approximate, definition, status = value
     return FffGrepMatch(
         path=path,

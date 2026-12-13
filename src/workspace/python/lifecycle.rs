@@ -13,14 +13,14 @@ type NativeRecoveryReport = (String, Vec<String>, Vec<String>);
 
 #[pyfunction]
 #[pyo3(signature = (root, state_dir=None))]
-fn workspace_create(root: String, state_dir: Option<PathBuf>) -> PyResult<NativeWorkspace> {
+fn create_workspace(root: String, state_dir: Option<PathBuf>) -> PyResult<NativeWorkspace> {
     Workspace::new(&root, state_dir)
         .map(NativeWorkspace::new)
         .map_err(|error| to_python_error(error.into()))
 }
 
 #[pyfunction]
-fn workspace_recover(
+fn recover_workspace(
     py: Python<'_>,
     workspace: PyRef<'_, NativeWorkspace>,
 ) -> PyResult<Vec<NativeRecoveryReport>> {
@@ -36,31 +36,31 @@ fn workspace_recover(
 }
 
 #[pyfunction]
-fn workspace_close(workspace: PyRef<'_, NativeWorkspace>) {
+fn close_workspace(workspace: PyRef<'_, NativeWorkspace>) {
     workspace.inner.close();
 }
 
 #[pyfunction]
-fn workspace_is_closed(workspace: PyRef<'_, NativeWorkspace>) -> bool {
+fn is_workspace_closed(workspace: PyRef<'_, NativeWorkspace>) -> bool {
     workspace.inner.is_closed()
 }
 
 #[pyfunction]
-fn workspace_revision(workspace: PyRef<'_, NativeWorkspace>) -> u64 {
+fn get_workspace_revision(workspace: PyRef<'_, NativeWorkspace>) -> u64 {
     workspace.inner.revision()
 }
 
 #[pyfunction]
-fn workspace_policy(workspace: PyRef<'_, NativeWorkspace>) -> PyResult<NativePolicy> {
+fn get_workspace_policy(workspace: PyRef<'_, NativeWorkspace>) -> PyResult<NativePolicy> {
     workspace
         .inner
-        .policy()
-        .map(policy_to_native)
+        .get_policy()
+        .map(convert_policy_to_native)
         .map_err(|error| to_python_error(error.into()))
 }
 
 #[pyfunction]
-fn workspace_set_policy(
+fn set_workspace_policy(
     workspace: PyRef<'_, NativeWorkspace>,
     policy: (u64, u64, usize, usize),
 ) -> PyResult<NativePolicy> {
@@ -78,11 +78,11 @@ fn workspace_set_policy(
             max_observation_entries,
             max_observation_store_bytes,
         })
-        .map(policy_to_native)
+        .map(convert_policy_to_native)
         .map_err(|error| to_python_error(error.into()))
 }
 
-fn policy_to_native(generation: PolicyGeneration<WorkspacePolicy>) -> NativePolicy {
+fn convert_policy_to_native(generation: PolicyGeneration<WorkspacePolicy>) -> NativePolicy {
     let policy = generation.policy;
     (
         policy.max_read_bytes,
@@ -95,8 +95,8 @@ fn policy_to_native(generation: PolicyGeneration<WorkspacePolicy>) -> NativePoli
 
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     register_exports!(module, classes [], functions [
-        workspace_create, workspace_close, workspace_is_closed, workspace_revision,
-        workspace_policy, workspace_set_policy, workspace_recover,
+        create_workspace, close_workspace, is_workspace_closed, get_workspace_revision,
+        get_workspace_policy, set_workspace_policy, recover_workspace,
     ]);
     Ok(())
 }

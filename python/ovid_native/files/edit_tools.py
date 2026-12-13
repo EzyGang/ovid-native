@@ -20,7 +20,7 @@ from ovid_native.files.models import (
     WorkspacePostEditSource,
 )
 from ovid_native.files.tool_metadata import WorkspaceEditToolMetadata
-from ovid_native.workspace.evidence import WorkspaceSourcePresentation, observation_metadata
+from ovid_native.workspace.evidence import WorkspaceSourcePresentation, build_observation_metadata
 from ovid_native.workspace.models import WorkspaceFilesProvider
 from ovid_native.workspace.toolsets import ToolText, WorkspaceTool
 
@@ -93,7 +93,7 @@ class _WorkspaceEditTool[Deps, Args: BaseModel](WorkspaceTool[Deps, Args, Worksp
     ) -> WorkspaceFilesToolResult:
         del context
         result = await self._apply(arguments)
-        return tool_edit_result(result, self._presentation)
+        return build_tool_edit_result(result, self._presentation)
 
     @abstractmethod
     def _apply(self, arguments: Args) -> Awaitable[WorkspaceEditResult]: ...
@@ -138,7 +138,7 @@ class HashlineEditTool[Deps](_WorkspaceEditTool[Deps, HashlineEditRequest]):
     )
 
     def _apply(self, arguments: HashlineEditRequest) -> Awaitable[WorkspaceEditResult]:
-        return self._provider.hashline(arguments, mutation=self._mutation)
+        return self._provider.apply_hashline(arguments, mutation=self._mutation)
 
 
 EDIT_MODE_TOOLS: dict[EditMode, type[_WorkspaceEditTool[Any, Any]]] = {
@@ -150,7 +150,7 @@ EDIT_MODE_TOOLS: dict[EditMode, type[_WorkspaceEditTool[Any, Any]]] = {
 _EDIT_TOOL_METADATA_ADAPTER = TypeAdapter(WorkspaceEditToolMetadata)
 
 
-def tool_edit_result(
+def build_tool_edit_result(
     edit: WorkspaceEditResult,
     presentation: WorkspaceSourcePresentation,
 ) -> WorkspaceFilesToolResult:
@@ -174,7 +174,7 @@ def tool_edit_result(
             **edit.model_dump(mode='json', exclude={'post_edit_sources'}),
             'source_presentation': presentation.model_dump(mode='json'),
             'observations': [
-                observation_metadata(source.observation, [line.line_number for line in source.lines])
+                build_observation_metadata(source.observation, [line.line_number for line in source.lines])
                 for source in edit.post_edit_sources
             ],
         }

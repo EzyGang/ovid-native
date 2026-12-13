@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use ovid_native_core::{NormalizedText, ObservationReceipt, Workspace, resolve_new_file, sha256};
+use ovid_native_core::{
+    NormalizedText, ObservationReceipt, Workspace, compute_sha256, resolve_new_file,
+};
 
 use crate::files::MutationContext;
 use crate::workspace::hashline_plan::build_plan;
@@ -10,10 +12,10 @@ use crate::workspace::hashline_types::{HashlineFilePlan, HashlineRegister, Hashl
 use crate::workspace::journal::{
     JournalEntry, MutationJournal, begin_mutation, finish_mutation, mark_landed,
 };
-use crate::workspace::workflows::{edit_result, record_post_edit};
+use crate::workspace::workflows::{build_edit_result, record_post_edit};
 use crate::workspace::{
-    EditResult, FileChange, PostEditSource, WorkspaceError, atomic_replace_path,
-    ensure_current_file,
+    EditResult, FileChange, PostEditSource, WorkspaceError, ensure_current_file,
+    replace_path_atomically,
 };
 
 pub(crate) fn apply_hashline(
@@ -23,15 +25,15 @@ pub(crate) fn apply_hashline(
     registers: &mut HashMap<String, HashlineRegister>,
 ) -> Result<EditResult, WorkspaceError> {
     context.validate_mode("hashline")?;
-    let _coordinator = workspace.write_guard()?;
+    let _coordinator = workspace.acquire_write_guard()?;
     context.ensure_active()?;
     let mut plan = build_plan(workspace, sections, context, registers)?;
-    let journal = begin_mutation(workspace, plan.files.iter().map(journal_entry))?;
+    let journal = begin_mutation(workspace, plan.files.iter().map(build_journal_entry))?;
     let committed = commit_hashline_files(workspace, &mut plan.files, context, journal.as_ref());
     let (changes, posts) = finish_mutation(journal, committed)?;
     *registers = plan.named_registers;
 
-    Ok(edit_result(context, changes, posts, None, None))
+    Ok(build_edit_result(context, changes, posts, None, None))
 }
 
 fn commit_hashline_files(
@@ -49,7 +51,7 @@ fn commit_hashline_files(
 
     for (index, file) in files.iter_mut().enumerate() {
         context.ensure_active()?;
-        let staging = journal.map(|journal| journal.staging_name(index));
+        let staging = journal.map(|journal| journal.build_staging_name(index));
         match commit_hashline_file(workspace, file, context, staging.as_deref()) {
             Ok((change, post)) => {
                 changes.push(change);
@@ -76,7 +78,7 @@ fn commit_hashline_file(
     context: &MutationContext,
     staging: Option<&str>,
 ) -> Result<(FileChange, Option<PostEditSource>), WorkspaceError> {
-    let before = sha256(file.current.source.as_bytes());
+    let before = compute_sha256(file.current.source.as_bytes());
     let identity = file.identity.take().ok_or_else(|| {
         WorkspaceError::Stale(format!(
             "Hashline source identity is unavailable: {}",
@@ -90,7 +92,7 @@ fn commit_hashline_file(
         staged.remove()?;
         let (generation, revision) = workspace.mark_file_changed(&file.path)?;
         return Ok((
-            file_change(file, "delete", None, &before, None, generation, revision),
+            build_file_change(file, "delete", None, &before, None, generation, revision),
             None,
         ));
     }
@@ -112,7 +114,7 @@ fn commit_hashline_file(
             drop(identity);
             if changed {
                 let bytes = file.current.serialize_with_current(&file.final_source);
-                atomic_replace_path(&file.target, &file.path, &before, &bytes)?;
+                replace_path_atomically(&file.target, &file.path, &before, &bytes)?;
             }
             &file.path
         }
@@ -120,7 +122,7 @@ fn commit_hashline_file(
     let (generation, revision) = workspace.mark_file_changed(final_path)?;
     let final_text =
         NormalizedText::decode(file.current.serialize_with_current(&file.final_source))?;
-    let after = sha256(final_text.source.as_bytes());
+    let after = compute_sha256(final_text.source.as_bytes());
     let post = record_post_edit(
         workspace,
         final_path,
@@ -135,7 +137,7 @@ fn commit_hashline_file(
     } else {
         "update"
     };
-    let change = file_change(
+    let change = build_file_change(
         file,
         operation,
         observation,
@@ -147,7 +149,7 @@ fn commit_hashline_file(
     Ok((change, post))
 }
 
-fn journal_entry(file: &HashlineFilePlan) -> (JournalEntry, Option<&Path>) {
+fn build_journal_entry(file: &HashlineFilePlan) -> (JournalEntry, Option<&Path>) {
     let staged = file.remove || file.destination.is_some();
     let touched = staged || file.final_source != file.current.source;
     let operation = match (file.remove, file.destination.is_some()) {
@@ -161,14 +163,14 @@ fn journal_entry(file: &HashlineFilePlan) -> (JournalEntry, Option<&Path>) {
             operation,
             &file.path,
             file.destination.clone(),
-            Some(sha256(file.current.source.as_bytes())),
-            (!file.remove).then(|| sha256(file.final_source.as_bytes())),
+            Some(compute_sha256(file.current.source.as_bytes())),
+            (!file.remove).then(|| compute_sha256(file.final_source.as_bytes())),
         )
     };
     (entry, touched.then_some(file.target.as_path()))
 }
 
-fn file_change(
+fn build_file_change(
     file: &HashlineFilePlan,
     operation: &str,
     observation: Option<ObservationReceipt>,

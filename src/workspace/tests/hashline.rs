@@ -1,13 +1,15 @@
 use std::fs;
 
-use ovid_native_core::{LineRange, Workspace, sha256};
+use ovid_native_core::{LineRange, Workspace, compute_sha256};
 
 use crate::files::FilesState;
 use crate::workspace::hashline_types::{HashlineOperation, HashlineSection};
-use crate::workspace::line_hash::short_line_hash;
-use crate::workspace::{EditResult, WorkspaceError, ensure_current_file, file_identity, read_file};
+use crate::workspace::line_hash::compute_short_line_hash;
+use crate::workspace::{
+    EditResult, WorkspaceError, ensure_current_file, read_file, read_file_identity,
+};
 
-fn hashline(
+fn apply_hashline_sections(
     workspace: &Workspace,
     sections: &[HashlineSection],
 ) -> Result<EditResult, WorkspaceError> {
@@ -16,7 +18,7 @@ fn hashline(
     files.apply_hashline(sections, &context)
 }
 
-fn put_range(
+fn build_put_range(
     start: usize,
     start_hash: &str,
     end: usize,
@@ -35,7 +37,7 @@ fn put_range(
     }
 }
 
-fn cut_range(
+fn build_cut_range(
     start: usize,
     start_hash: &str,
     end: usize,
@@ -54,7 +56,7 @@ fn cut_range(
     }
 }
 
-fn put_end(hash: &str, register: &str) -> HashlineOperation {
+fn build_put_end(hash: &str, register: &str) -> HashlineOperation {
     HashlineOperation {
         kind: "put_end".to_owned(),
         start: Some(1),
@@ -74,7 +76,7 @@ fn hashline_replaces_exact_observed_lines_and_returns_fresh_source() {
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
     let read = read_file(&workspace, "source.txt", &[], None).expect("observation");
     let receipt = read.observation.expect("receipt");
-    let operation = put_range(
+    let operation = build_put_range(
         2,
         &read.lines[1].short_hash,
         2,
@@ -82,7 +84,7 @@ fn hashline_replaces_exact_observed_lines_and_returns_fresh_source() {
         &["changed"],
     );
 
-    let result = hashline(
+    let result = apply_hashline_sections(
         &workspace,
         &[HashlineSection {
             path: "source.txt".to_owned(),
@@ -116,14 +118,20 @@ fn hashline_rejects_unseen_and_changed_anchors_without_writing() {
     )
     .expect("partial observation");
     let receipt = partial.observation.expect("receipt");
-    let unseen_hash = format!("{:02X}", short_line_hash(b"two"));
+    let unseen_hash = format!("{:02X}", compute_short_line_hash(b"two"));
     let unseen = HashlineSection {
         path: "source.txt".to_owned(),
         tag: receipt.tag,
-        operations: vec![put_range(2, &unseen_hash, 2, &unseen_hash, &["changed"])],
+        operations: vec![build_put_range(
+            2,
+            &unseen_hash,
+            2,
+            &unseen_hash,
+            &["changed"],
+        )],
     };
     assert!(matches!(
-        hashline(&workspace, &[unseen]),
+        apply_hashline_sections(&workspace, &[unseen]),
         Err(WorkspaceError::UnseenLine(_))
     ));
 
@@ -133,7 +141,7 @@ fn hashline_rejects_unseen_and_changed_anchors_without_writing() {
     let stale = HashlineSection {
         path: "source.txt".to_owned(),
         tag: receipt.tag,
-        operations: vec![put_range(
+        operations: vec![build_put_range(
             2,
             &complete.lines[1].short_hash,
             2,
@@ -142,7 +150,7 @@ fn hashline_rejects_unseen_and_changed_anchors_without_writing() {
         )],
     };
     assert!(matches!(
-        hashline(&workspace, &[stale]),
+        apply_hashline_sections(&workspace, &[stale]),
         Err(WorkspaceError::ObservedLineChanged(_))
     ));
     assert_eq!(
@@ -160,13 +168,13 @@ fn hashline_resolves_cross_file_registers_in_authored_order() {
     let source = read_file(&workspace, "source.txt", &[], None).expect("source observation");
     let target = read_file(&workspace, "target.txt", &[], None).expect("target observation");
 
-    hashline(
+    apply_hashline_sections(
         &workspace,
         &[
             HashlineSection {
                 path: "source.txt".to_owned(),
                 tag: source.observation.expect("source receipt").tag,
-                operations: vec![cut_range(
+                operations: vec![build_cut_range(
                     2,
                     &source.lines[1].short_hash,
                     2,
@@ -177,7 +185,7 @@ fn hashline_resolves_cross_file_registers_in_authored_order() {
             HashlineSection {
                 path: "target.txt".to_owned(),
                 tag: target.observation.expect("target receipt").tag,
-                operations: vec![put_end(&target.lines[0].short_hash, "moved")],
+                operations: vec![build_put_end(&target.lines[0].short_hash, "moved")],
             },
         ],
     )
@@ -201,7 +209,7 @@ fn hashline_rejects_duplicate_normalized_paths_before_committing() {
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
     let read = read_file(&workspace, "source.txt", &[], None).expect("observation");
     let receipt = read.observation.expect("receipt");
-    let operation = put_range(
+    let operation = build_put_range(
         1,
         &read.lines[0].short_hash,
         1,
@@ -209,7 +217,7 @@ fn hashline_rejects_duplicate_normalized_paths_before_committing() {
         &["changed"],
     );
 
-    let error = hashline(
+    let error = apply_hashline_sections(
         &workspace,
         &[
             HashlineSection {
@@ -251,7 +259,7 @@ fn hashline_rejects_normalized_destination_conflicts_before_committing() {
         destination: Some("./target.txt".to_owned()),
     };
 
-    let error = hashline(
+    let error = apply_hashline_sections(
         &workspace,
         &[
             HashlineSection {
@@ -262,7 +270,7 @@ fn hashline_rejects_normalized_destination_conflicts_before_committing() {
             HashlineSection {
                 path: "target.txt".to_owned(),
                 tag: target.observation.expect("receipt").tag,
-                operations: vec![put_range(
+                operations: vec![build_put_range(
                     1,
                     &target.lines[0].short_hash,
                     1,
@@ -285,8 +293,8 @@ fn destructive_hashline_precondition_rejects_replacement_after_initial_validatio
     let path = root.path().join("source.txt");
     let replacement = root.path().join("replacement.txt");
     fs::write(&path, "one\n").expect("source");
-    let expected = sha256(b"one\n");
-    let identity = file_identity(&path, "source.txt").expect("identity");
+    let expected = compute_sha256(b"one\n");
+    let identity = read_file_identity(&path, "source.txt").expect("identity");
 
     ensure_current_file(&path, "source.txt", &expected, &identity).expect("initial validation");
     fs::rename(&path, &replacement).expect("move original");
@@ -306,7 +314,7 @@ fn hashline_uses_normalized_observation_paths() {
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
     let read = read_file(&workspace, "./source.txt", &[], None).expect("observation");
     let receipt = read.observation.expect("receipt");
-    let operation = put_range(
+    let operation = build_put_range(
         1,
         &read.lines[0].short_hash,
         1,
@@ -314,7 +322,7 @@ fn hashline_uses_normalized_observation_paths() {
         &["changed"],
     );
 
-    hashline(
+    apply_hashline_sections(
         &workspace,
         &[HashlineSection {
             path: "./source.txt".to_owned(),
@@ -358,13 +366,13 @@ fn hashline_requires_complete_evidence_for_remove_and_commits_move_after_edit() 
         operations: vec![remove.clone()],
     };
     assert!(matches!(
-        hashline(&workspace, &[incomplete]),
+        apply_hashline_sections(&workspace, &[incomplete]),
         Err(WorkspaceError::UnseenLine(_))
     ));
     assert!(remove_path.exists());
 
     let complete = read_file(&workspace, "remove.txt", &[], None).expect("complete observation");
-    let removed = hashline(
+    let removed = apply_hashline_sections(
         &workspace,
         &[HashlineSection {
             path: "remove.txt".to_owned(),
@@ -387,13 +395,13 @@ fn hashline_requires_complete_evidence_for_remove_and_commits_move_after_edit() 
         register: None,
         destination: Some("./moved.txt".to_owned()),
     };
-    let moved = hashline(
+    let moved = apply_hashline_sections(
         &workspace,
         &[HashlineSection {
             path: "./move.txt".to_owned(),
             tag: observed.observation.expect("receipt").tag,
             operations: vec![
-                put_range(
+                build_put_range(
                     1,
                     &observed.lines[0].short_hash,
                     1,

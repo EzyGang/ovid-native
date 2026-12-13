@@ -128,7 +128,7 @@ impl NativeAstRewriteComputation {
 
 #[pymethods]
 impl NativeAstRewriteComputation {
-    pub fn files(&self) -> Vec<(String, String, String, usize)> {
+    pub fn list_files(&self) -> Vec<(String, String, String, usize)> {
         self.inner
             .files
             .iter()

@@ -5,8 +5,8 @@ use std::{
 
 use ignore::DirEntry;
 
-use crate::path::relative_path;
-use crate::selection::{Selection, explicitly_selected_file, selected};
+use crate::path::format_relative_path;
+use crate::selection::{Selection, is_explicitly_selected_file, is_selected};
 use crate::{MetadataLevel, ScanFileKind, WorkspaceEntry, WorkspaceError, WorkspaceFileType};
 
 pub(super) struct ScanCandidate {
@@ -23,15 +23,15 @@ impl ScanCandidate {
         selections: &[Selection],
         requested_kind: ScanFileKind,
     ) -> Result<Option<Self>, WorkspaceError> {
-        let relative = relative_path(root, entry.path())?;
-        if relative.is_empty() || !selected(&relative, selections) {
+        let relative = format_relative_path(root, entry.path())?;
+        if relative.is_empty() || !is_selected(&relative, selections) {
             return Ok(None);
         }
         let native_file_type = entry.file_type().ok_or_else(|| {
             WorkspaceError::Path(format!("cannot classify workspace path {relative}"))
         })?;
         let is_symlink = native_file_type.is_symlink();
-        if is_symlink && !explicitly_selected_file(&relative, selections) {
+        if is_symlink && !is_explicitly_selected_file(&relative, selections) {
             return Ok(None);
         }
         let followed_metadata = if is_symlink {
@@ -61,7 +61,7 @@ impl ScanCandidate {
         }))
     }
 
-    pub(super) fn identity(&self, root: &Path) -> Result<PathBuf, WorkspaceError> {
+    pub(super) fn resolve_identity(&self, root: &Path) -> Result<PathBuf, WorkspaceError> {
         if self.followed_metadata.is_none() {
             return Ok(self.entry.path().to_path_buf());
         }

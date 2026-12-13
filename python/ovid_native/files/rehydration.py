@@ -5,7 +5,7 @@ from pydantic import JsonValue, ValidationError
 from ovid_native.workspace.rehydration import WorkspaceRehydrationRequest
 
 
-def receipts_from_tool_results(metadata: Iterable[JsonValue]) -> tuple[WorkspaceRehydrationRequest, ...]:
+def collect_receipts_from_tool_results(metadata: Iterable[JsonValue]) -> tuple[WorkspaceRehydrationRequest, ...]:
     """Return requests in transcript order and ignore values without a valid `observations` list.
 
     The metadata of an Ovid Core `read` result keeps the list in its `resource` field.

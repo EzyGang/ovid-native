@@ -19,7 +19,7 @@ zleyx
 # FFF and basic search limits describe different engine ceilings and defaults.
 5Ds-p
 # AST preview/apply, FFF find and basic glob declare different tool operations, schemas, and effects; WorkspaceResultTool owns common execution.
-1zFGV
+sN4WY
 # Replace/patch are distinct typed mutation dispatchers; _WorkspaceEditTool owns common execution.
 V6V3H
 # Glob/grep retain separate typed PyO3 exports over the shared request_operation.
@@ -29,6 +29,6 @@ nPtrc
 # AST search/preview retain separate request/result types over the shared read_operation.
 lFaeX
 # Observation, directory-tree, and edit results preserve distinct fixed PyO3 tuple layouts.
-ruMoV
+8zWEr
 # AST search and basic glob/grep each pass a different native function and mapper to the shared run_native_translated helper.
 oIadu

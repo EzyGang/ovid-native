@@ -4,8 +4,8 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ovid_native_core::{Workspace, sha256};
-use ovid_native_process::{ProcessIdentity, ProcessScope, boot_id, stop_orphans};
+use ovid_native_core::{Workspace, compute_sha256};
+use ovid_native_process::{ProcessIdentity, ProcessScope, read_boot_id, stop_orphans};
 use tempfile::TempDir;
 
 use super::reap::ReapedProcess;
@@ -16,18 +16,18 @@ use crate::command::COMMAND_RUNTIME;
 
 #[test]
 fn host_record_round_trips_through_its_encoding() {
-    let mut record = record(
-        identity(41, 7),
-        vec![entry(
+    let mut record = build_record(
+        build_identity(41, 7),
+        vec![build_entry(
             Some("call\t1\nä"),
-            vec![identity(77, 1), identity(78, 2)],
+            vec![build_identity(77, 1), build_identity(78, 2)],
         )],
     );
     record.entries.push(ScopeEntry {
         kind: ScopeKind::Job,
         owner_tag: None,
         group: None,
-        ..entry(None, vec![identity(5, 3)])
+        ..build_entry(None, vec![build_identity(5, 3)])
     });
 
     assert_eq!(HostRecord::decode(&record.encode()), Some(record.clone()));
@@ -37,9 +37,9 @@ fn host_record_round_trips_through_its_encoding() {
 
 #[test]
 fn malformed_records_are_rejected() {
-    let valid = record(
-        identity(41, 7),
-        vec![entry(Some("tag"), vec![identity(77, 1)])],
+    let valid = build_record(
+        build_identity(41, 7),
+        vec![build_entry(Some("tag"), vec![build_identity(77, 1)])],
     )
     .encode();
     let cases = [
@@ -60,12 +60,15 @@ fn malformed_records_are_rejected() {
 fn write_record_replaces_the_file_and_deletes_it_without_entries() {
     let state = TempDir::new().expect("state directory should exist");
     let processes = state.path().join("processes");
-    let mut record = record(identity(41, 7), vec![entry(None, vec![identity(77, 1)])]);
-    let path = processes.join(HostRecord::file_name(record.host));
+    let mut record = build_record(
+        build_identity(41, 7),
+        vec![build_entry(None, vec![build_identity(77, 1)])],
+    );
+    let path = processes.join(HostRecord::build_file_name(record.host));
 
     write_record(&processes, &record).expect("record should be written");
     assert_eq!(read(&path), Some(record.clone()));
-    record.entries = vec![entry(Some("second"), vec![identity(80, 4)])];
+    record.entries = vec![build_entry(Some("second"), vec![build_identity(80, 4)])];
     write_record(&processes, &record).expect("record should be replaced");
     assert_eq!(read(&path), Some(record.clone()));
 
@@ -77,8 +80,8 @@ fn write_record_replaces_the_file_and_deletes_it_without_entries() {
 
 #[test]
 fn identity_matches_only_the_same_live_process() {
-    let mut child = sleeper().spawn().expect("child should start");
-    let identity = ProcessIdentity::of(child.id()).expect("child should be alive");
+    let mut child = build_sleeper_command().spawn().expect("child should start");
+    let identity = ProcessIdentity::find(child.id()).expect("child should be alive");
     let reused = ProcessIdentity {
         start_time: identity.start_time + 1,
         ..identity
@@ -91,7 +94,7 @@ fn identity_matches_only_the_same_live_process() {
         vec![identity]
     );
     child.wait().expect("child should stop");
-    assert_ne!(ProcessIdentity::of(child.id()), Some(identity));
+    assert_ne!(ProcessIdentity::find(child.id()), Some(identity));
 }
 
 #[cfg(unix)]
@@ -101,9 +104,13 @@ fn stop_orphans_stops_every_process_of_a_proven_group() {
     let scope = ProcessScope::default();
 
     runtime.block_on(async {
-        let (mut first, group) = scope.spawn(sleeper(), false).expect("child should start");
-        let (mut second, _) = scope.spawn(sleeper(), false).expect("child should start");
-        let recorded = ProcessIdentity::of(first.id().expect("child should have an ID"))
+        let (mut first, group) = scope
+            .spawn(build_sleeper_command(), false)
+            .expect("child should start");
+        let (mut second, _) = scope
+            .spawn(build_sleeper_command(), false)
+            .expect("child should start");
+        let recorded = ProcessIdentity::find(first.id().expect("child should have an ID"))
             .expect("child should be alive");
 
         assert_eq!(
@@ -126,7 +133,7 @@ fn sampler_records_scope_members_until_the_scope_terminates() {
     let scope = Arc::new(ProcessScope::default());
     let host = HOST.as_ref().expect("host should have an identity").host;
     let processes = state.path().join("processes");
-    let path = processes.join(HostRecord::file_name(host));
+    let path = processes.join(HostRecord::build_file_name(host));
 
     track(
         Some(state.path()),
@@ -136,11 +143,14 @@ fn sampler_records_scope_members_until_the_scope_terminates() {
         "sleep",
     );
     let (_child, _) = runtime
-        .block_on(async { scope.spawn(sleeper(), false) })
+        .block_on(async { scope.spawn(build_sleeper_command(), false) })
         .expect("child should start");
     let recorded = wait_for_record(&path);
 
-    assert_eq!((recorded.host, recorded.boot_id.clone()), (host, boot_id()));
+    assert_eq!(
+        (recorded.host, recorded.boot_id.clone()),
+        (host, read_boot_id())
+    );
     let [entry] = recorded.entries.as_slice() else {
         panic!("record should hold one scope: {recorded:?}");
     };
@@ -149,7 +159,7 @@ fn sampler_records_scope_members_until_the_scope_terminates() {
         (entry.kind, tag, entry.members.len()),
         (ScopeKind::Job, Some("job"), 1)
     );
-    assert_eq!(entry.command_hash, sha256(b"sleep"));
+    assert_eq!(entry.command_hash, compute_sha256(b"sleep"));
     terminate(&scope, Duration::ZERO).expect("scope should terminate");
     assert!(!path.exists());
 }
@@ -160,15 +170,17 @@ fn reap_skips_live_hosts_and_stops_matching_members_of_dead_hosts() {
     let root = temporary.path().to_str().expect("path should be text");
     let state = temporary.path().join("state");
     let workspace = Workspace::new(root, Some(state.clone())).expect("workspace should open");
-    let mut host = sleeper().spawn().expect("host should start");
-    let mut orphan = sleeper().spawn().expect("orphan should start");
-    let orphan_identity = ProcessIdentity::of(orphan.id()).expect("orphan should be alive");
-    let host_identity = ProcessIdentity::of(host.id()).expect("host should be alive");
-    let mut live = record(
+    let mut host = build_sleeper_command().spawn().expect("host should start");
+    let mut orphan = build_sleeper_command()
+        .spawn()
+        .expect("orphan should start");
+    let orphan_identity = ProcessIdentity::find(orphan.id()).expect("orphan should be alive");
+    let host_identity = ProcessIdentity::find(host.id()).expect("host should be alive");
+    let mut live = build_record(
         host_identity,
-        vec![entry(Some("call"), vec![orphan_identity])],
+        vec![build_entry(Some("call"), vec![orphan_identity])],
     );
-    live.boot_id = boot_id();
+    live.boot_id = read_boot_id();
     write_record(&state.join("processes"), &live).expect("record should be written");
 
     let skipped = reap_orphans(&workspace).expect("reap should succeed");
@@ -180,7 +192,7 @@ fn reap_skips_live_hosts_and_stops_matching_members_of_dead_hosts() {
     let expected = ReapedProcess {
         pid: orphan_identity.pid,
         owner_tag: Some("call".to_owned()),
-        command_hash_prefix: sha256(b"sleep")[..12].to_owned(),
+        command_hash_prefix: compute_sha256(b"sleep")[..12].to_owned(),
     };
     assert_eq!(reaped.stopped, vec![expected]);
     assert_eq!(
@@ -206,15 +218,15 @@ fn wait_for_record(path: &Path) -> HostRecord {
     }
 }
 
-fn identity(pid: u32, start_time: u64) -> ProcessIdentity {
+fn build_identity(pid: u32, start_time: u64) -> ProcessIdentity {
     ProcessIdentity { pid, start_time }
 }
 
-fn entry(owner_tag: Option<&str>, members: Vec<ProcessIdentity>) -> ScopeEntry {
+fn build_entry(owner_tag: Option<&str>, members: Vec<ProcessIdentity>) -> ScopeEntry {
     ScopeEntry {
         kind: ScopeKind::Command,
         owner_tag: owner_tag.map(str::to_owned),
-        command_hash: sha256(b"sleep"),
+        command_hash: compute_sha256(b"sleep"),
         started_ms: 1_700_000_000_000,
         group: members
             .first()
@@ -223,7 +235,7 @@ fn entry(owner_tag: Option<&str>, members: Vec<ProcessIdentity>) -> ScopeEntry {
     }
 }
 
-fn record(host: ProcessIdentity, entries: Vec<ScopeEntry>) -> HostRecord {
+fn build_record(host: ProcessIdentity, entries: Vec<ScopeEntry>) -> HostRecord {
     HostRecord {
         host,
         boot_id: Some("boot".to_owned()),
@@ -235,7 +247,7 @@ fn read(path: &Path) -> Option<HostRecord> {
     HostRecord::decode(&fs::read_to_string(path).ok()?)
 }
 
-fn sleeper() -> Command {
+fn build_sleeper_command() -> Command {
     let mut command =
         Command::new(std::env::current_exe().expect("test executable should have a path"));
     command

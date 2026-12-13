@@ -136,7 +136,7 @@ class WorkspaceFilesProvider(Protocol):
         self, request: ApplyPatchEditRequest, *, mutation: WorkspaceMutation | None = None
     ) -> WorkspaceEditResult: ...
 
-    async def hashline(
+    async def apply_hashline(
         self, request: HashlineEditRequest, *, mutation: WorkspaceMutation | None = None
     ) -> WorkspaceEditResult: ...
 
@@ -163,7 +163,7 @@ class WorkspaceFffProvider(Protocol):
 
     async def grep(self, request: FffGrepRequest) -> FffGrepResult: ...
 
-    async def multi_grep(self, request: FffMultiGrepRequest) -> FffGrepResult: ...
+    async def grep_multiple(self, request: FffMultiGrepRequest) -> FffGrepResult: ...
 
     async def close(self) -> None: ...
 
@@ -184,7 +184,7 @@ class WorkspaceViewProvider(Protocol):
     def acquire_view(self, purpose: WorkspaceViewPurpose) -> AbstractAsyncContextManager[WorkspaceView]:
         """Acquires a stable view that coordinates operations for its lifetime."""
 
-    async def current_revision(self, purpose: WorkspaceViewPurpose) -> str:
+    async def get_current_revision(self, purpose: WorkspaceViewPurpose) -> str:
         """Returns the current revision without acquiring another view."""
 
 
@@ -240,6 +240,6 @@ class WorkspaceSession(Protocol):
     @property
     def fff(self) -> WorkspaceFffProvider: ...
 
-    def extension[Extension](self, extension_id: str, type_: type[Extension]) -> Extension: ...
+    def get_extension[Extension](self, extension_id: str, type_: type[Extension]) -> Extension: ...
 
     async def close(self) -> None: ...

@@ -10,7 +10,7 @@ from ovid_core.tools.base import BaseTool
 
 from ovid_native.workspace.errors import WorkspaceConfigurationError
 from ovid_native.workspace.models import WorkspaceSession
-from ovid_native.workspace.operations import WorkspaceOperation, workspace_ref
+from ovid_native.workspace.operations import WorkspaceOperation, create_workspace_ref
 from ovid_native.workspace.toolsets import ToolText, WorkspaceSourceTool, WorkspaceSourceToolset
 
 
@@ -18,14 +18,14 @@ from ovid_native.workspace.toolsets import ToolText, WorkspaceSourceTool, Worksp
 class WorkspaceCapability[Deps](ServiceCapability[Deps, WorkspaceSession], ABC):
     workspace: str = 'default'
 
-    def _service_ref(self) -> AgentServiceRef[WorkspaceSession]:
-        return workspace_ref(self.workspace)
+    def _get_service_ref(self) -> AgentServiceRef[WorkspaceSession]:
+        return create_workspace_ref(self.workspace)
 
-    def _required_features(self) -> frozenset[str]:
-        return frozenset(operation.value for operation in self._required_operations())
+    def _get_required_features(self) -> frozenset[str]:
+        return frozenset(operation.value for operation in self._get_required_operations())
 
     @abstractmethod
-    def _required_operations(self) -> frozenset[WorkspaceOperation]: ...
+    def _get_required_operations(self) -> frozenset[WorkspaceOperation]: ...
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -36,8 +36,8 @@ class WorkspaceToolCapability[Deps](WorkspaceCapability[Deps], ABC):
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        groups = self._tool_groups()
-        tools = {self._tool_key(tool): tool for group in groups for tool in group}
+        groups = self._get_tool_groups()
+        tools = {self._get_tool_key(tool): tool for group in groups for tool in group}
         unknown = sorted((self.wire_names.keys() | self.descriptions.keys()) - tools.keys())
         if unknown:
             raise WorkspaceConfigurationError(f'{self.id} has no enabled tool named {", ".join(unknown)}')
@@ -47,25 +47,25 @@ class WorkspaceToolCapability[Deps](WorkspaceCapability[Deps], ABC):
         if not all(self.descriptions.values()) or self.instructions == '':
             raise WorkspaceConfigurationError(f'{self.id} descriptions and instructions must not be empty')
         for group in groups:
-            names = [self._wire_name(tool) for tool in group]
+            names = [self._get_wire_name(tool) for tool in group]
             if len(set(names)) < len(names):
                 raise WorkspaceConfigurationError(f'{self.id} tools share a wire name: {", ".join(sorted(names))}')
 
     @abstractmethod
-    def _tool_groups(self) -> tuple[tuple[type[BaseTool[Any, Any, Any]], ...], ...]:
+    def _get_tool_groups(self) -> tuple[tuple[type[BaseTool[Any, Any, Any]], ...], ...]:
         """Return each set of tools that the model can see in one step."""
 
-    def _tool_key(self, tool: type[BaseTool[Any, Any, Any]]) -> str:
+    def _get_tool_key(self, tool: type[BaseTool[Any, Any, Any]]) -> str:
         return tool.id.removeprefix(f'{self.id}.')
 
-    def _wire_name(self, tool: type[BaseTool[Any, Any, Any]]) -> str:
-        return self.wire_names.get(self._tool_key(tool), tool.presentation.wire_name or tool.id)
+    def _get_wire_name(self, tool: type[BaseTool[Any, Any, Any]]) -> str:
+        return self.wire_names.get(self._get_tool_key(tool), tool.presentation.wire_name or tool.id)
 
-    def _tool_text(self, tool: type[BaseTool[Any, Any, Any]]) -> ToolText:
-        key = self._tool_key(tool)
+    def _build_tool_text(self, tool: type[BaseTool[Any, Any, Any]]) -> ToolText:
+        key = self._get_tool_key(tool)
         return ToolText(wire_name=self.wire_names.get(key), description=self.descriptions.get(key))
 
-    def _source_toolset[Provider](
+    def _create_source_toolset[Provider](
         self,
         toolset: type[WorkspaceSourceToolset[Deps, Provider]],
         *,
@@ -77,5 +77,5 @@ class WorkspaceToolCapability[Deps](WorkspaceCapability[Deps], ABC):
             provider=provider,
             state=session.edit_mode,
             observations=session.observations,
-            tools={tool: self._tool_text(tool) for tool in tools},
+            tools={tool: self._build_tool_text(tool) for tool in tools},
         )

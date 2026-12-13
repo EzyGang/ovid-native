@@ -70,11 +70,11 @@ pub fn apply(
         applied.push(file.path.clone());
     }
 
-    let files = computation.files.iter().map(file_change).collect();
+    let files = computation.files.iter().map(build_file_change).collect();
     Ok((files, computation.total_replacements))
 }
 
-fn file_change(file: &crate::ast::types::FileComputation) -> FileChange {
+fn build_file_change(file: &crate::ast::types::FileComputation) -> FileChange {
     (
         file.path.clone(),
         file.original_sha256.clone(),

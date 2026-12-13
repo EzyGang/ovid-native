@@ -15,14 +15,14 @@ from pytest_mock import MockerFixture
 
 from ovid_native.ast import AstCapability
 from ovid_native.fff import FffCapability
-from ovid_native.workspace.service import NativeWorkspaceSession, workspace_binding
+from ovid_native.workspace.service import NativeWorkspaceSession, create_workspace_binding
 
 
 _FFF_TOOLS = {'glob', 'find_files', 'grep', 'multi_grep'}
 _AST_TOOLS = {'ast_grep', 'ast_edit_preview', 'ast_edit_apply'}
 
 
-def _first_request_tools(
+def _get_first_request_tools(
     tmp_path: Path, mocker: MockerFixture, capability: BaseCapability[None], first_call: ToolCallPart | None
 ) -> tuple[set[str], list[ToolReturnPart]]:
     (tmp_path / 'notes.txt').write_text('needle\n')
@@ -30,7 +30,7 @@ def _first_request_tools(
     seen: list[set[str]] = []
     returns: list[ToolReturnPart] = []
 
-    def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+    def build_model_response(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         seen.append({tool.name for tool in info.function_tools})
         returns.extend(part for message in messages for part in message.parts if isinstance(part, ToolReturnPart))
         if first_call is not None and len(seen) == 1:
@@ -43,7 +43,7 @@ def _first_request_tools(
         capabilities=ModelCapabilities(
             tools=True, json_schema_output=True, json_object_output=True, image_output=False, thinking=False
         ),
-        runtime=FunctionModel(model),
+        runtime=FunctionModel(build_model_response),
     )
     model_factory = mocker.Mock()
     model_factory.build = mocker.AsyncMock(return_value=handle)
@@ -56,7 +56,7 @@ def _first_request_tools(
         deps_type=type(None),
         output_type=str,
         capabilities=(capability,),
-        services=AgentServices((workspace_binding(workspace),)),
+        services=AgentServices((create_workspace_binding(workspace),)),
     )
 
     async def run() -> None:
@@ -69,7 +69,7 @@ def _first_request_tools(
 
 
 def test_eager_fff_tools_are_ready_and_grep_runs_on_the_first_request(tmp_path: Path, mocker: MockerFixture) -> None:
-    names, returns = _first_request_tools(
+    names, returns = _get_first_request_tools(
         tmp_path,
         mocker,
         FffCapability[None](include_glob=True, defer_loading=False),
@@ -83,7 +83,7 @@ def test_eager_fff_tools_are_ready_and_grep_runs_on_the_first_request(tmp_path: 
 
 
 def test_eager_ast_tools_are_ready(tmp_path: Path, mocker: MockerFixture) -> None:
-    names, _ = _first_request_tools(tmp_path, mocker, AstCapability[None](defer_loading=False), None)
+    names, _ = _get_first_request_tools(tmp_path, mocker, AstCapability[None](defer_loading=False), None)
 
     assert _AST_TOOLS <= names
     assert 'load_capability' not in names
@@ -97,6 +97,6 @@ def test_eager_ast_tools_are_ready(tmp_path: Path, mocker: MockerFixture) -> Non
 def test_default_capabilities_hide_every_tool_until_loaded(
     tmp_path: Path, mocker: MockerFixture, capability: BaseCapability[None]
 ) -> None:
-    names, _ = _first_request_tools(tmp_path, mocker, capability, None)
+    names, _ = _get_first_request_tools(tmp_path, mocker, capability, None)
 
     assert names == {'load_capability'}

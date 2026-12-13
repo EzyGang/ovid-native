@@ -32,7 +32,7 @@ pub(crate) fn build_selections(
         .collect()
 }
 
-pub(crate) fn selected(relative: &str, selections: &[Selection]) -> bool {
+pub(crate) fn is_selected(relative: &str, selections: &[Selection]) -> bool {
     selections.iter().any(|selection| match selection {
         Selection::All => true,
         Selection::Exact(path) => relative == path,
@@ -41,7 +41,7 @@ pub(crate) fn selected(relative: &str, selections: &[Selection]) -> bool {
     })
 }
 
-pub(crate) fn relevant_directory(relative: &str, selections: &[Selection]) -> bool {
+pub(crate) fn is_relevant_directory(relative: &str, selections: &[Selection]) -> bool {
     if relative.is_empty() {
         return true;
     }
@@ -65,19 +65,19 @@ pub(crate) fn relevant_directory(relative: &str, selections: &[Selection]) -> bo
                 || is_descendant(literal_prefix, relative)
                 || is_descendant(relative, literal_prefix);
             let below_maximum_depth =
-                max_depth.is_none_or(|maximum| component_count(relative) < maximum);
+                max_depth.is_none_or(|maximum| count_components(relative) < maximum);
             within_prefix && below_maximum_depth
         }
     })
 }
 
-pub(crate) fn explicitly_selected_file(relative: &str, selections: &[Selection]) -> bool {
+pub(crate) fn is_explicitly_selected_file(relative: &str, selections: &[Selection]) -> bool {
     selections
         .iter()
         .any(|selection| matches!(selection, Selection::Exact(path) if path == relative))
 }
 
-pub(crate) fn excluded_directories(
+pub(crate) fn build_excluded_directories(
     names: &[String],
     values: &[String],
 ) -> Result<HashSet<String>, WorkspaceError> {
@@ -111,9 +111,9 @@ fn build_selection(root: &Path, value: &str) -> Result<Selection, WorkspaceError
             .backslash_escape(false)
             .build()
             .map_err(|error| WorkspaceError::Path(format!("invalid path glob {value}: {error}")))?;
-        let literal_prefix = literal_prefix(&normalized);
+        let literal_prefix = extract_literal_prefix(&normalized);
         let max_depth = (!normalized.split('/').any(|component| component == "**"))
-            .then(|| component_count(&normalized));
+            .then(|| count_components(&normalized));
 
         return Ok(Selection::Glob {
             matcher: glob.compile_matcher(),
@@ -150,7 +150,7 @@ fn normalize(path: &str) -> String {
     }
 }
 
-fn literal_prefix(pattern: &str) -> String {
+fn extract_literal_prefix(pattern: &str) -> String {
     pattern
         .split('/')
         .take_while(|component| {
@@ -162,7 +162,7 @@ fn literal_prefix(pattern: &str) -> String {
         .join("/")
 }
 
-fn component_count(path: &str) -> usize {
+fn count_components(path: &str) -> usize {
     path.split('/')
         .filter(|component| !component.is_empty())
         .count()

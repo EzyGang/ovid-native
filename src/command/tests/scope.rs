@@ -12,7 +12,7 @@ use ovid_native_process::ProcessScope;
 use tempfile::TempDir;
 use tokio::time;
 
-use super::{COMMAND_RUNTIME, create_shell};
+use super::super::{COMMAND_RUNTIME, create_shell};
 
 #[test]
 fn launcher_marks_children_as_native_processes() {
@@ -67,7 +67,9 @@ fn scope_terminate_stops_children_and_refuses_later_spawns() {
     let scope = ProcessScope::default();
 
     runtime.block_on(async {
-        let (mut child, _) = scope.spawn(sleeper(), false).expect("child should start");
+        let (mut child, _) = scope
+            .spawn(build_sleeper_command(), false)
+            .expect("child should start");
         let waiter = tokio::spawn(async move { child.wait().await });
         let started = Instant::now();
 
@@ -81,7 +83,7 @@ fn scope_terminate_stops_children_and_refuses_later_spawns() {
             .expect("child status should be available");
 
         assert!(started.elapsed() < Duration::from_secs(2));
-        assert!(scope.spawn(sleeper(), false).is_err());
+        assert!(scope.spawn(build_sleeper_command(), false).is_err());
     });
 }
 
@@ -91,7 +93,9 @@ fn scope_drop_stops_children() {
     let scope = ProcessScope::default();
 
     runtime.block_on(async {
-        let (mut child, _) = scope.spawn(sleeper(), false).expect("child should start");
+        let (mut child, _) = scope
+            .spawn(build_sleeper_command(), false)
+            .expect("child should start");
         let waiter = tokio::spawn(async move { child.wait().await });
 
         drop(scope);
@@ -111,8 +115,12 @@ fn scope_keeps_children_in_one_group_apart_from_the_host() {
     let scope = ProcessScope::default();
 
     runtime.block_on(async {
-        let (first, first_group) = scope.spawn(sleeper(), false).expect("child should start");
-        let (second, second_group) = scope.spawn(sleeper(), false).expect("child should start");
+        let (first, first_group) = scope
+            .spawn(build_sleeper_command(), false)
+            .expect("child should start");
+        let (second, second_group) = scope
+            .spawn(build_sleeper_command(), false)
+            .expect("child should start");
         let first_pid = first.id().expect("first child should have an ID");
         let second_pid = second.id().expect("second child should have an ID");
 
@@ -121,9 +129,9 @@ fn scope_keeps_children_in_one_group_apart_from_the_host() {
             Some(i32::try_from(first_pid).expect("ID should fit"))
         );
         assert_eq!(second_group, first_group);
-        assert_eq!(process_group(first_pid), first_group);
-        assert_eq!(process_group(second_pid), first_group);
-        assert_ne!(process_group(std::process::id()), first_group);
+        assert_eq!(get_process_group(first_pid), first_group);
+        assert_eq!(get_process_group(second_pid), first_group);
+        assert_ne!(get_process_group(std::process::id()), first_group);
         scope
             .terminate(Duration::ZERO)
             .expect("scope should terminate");
@@ -136,7 +144,7 @@ const SLEEPER_ARGUMENTS: [&str; 3] = [
     "--ignored",
 ];
 
-fn sleeper() -> Command {
+fn build_sleeper_command() -> Command {
     let mut command =
         Command::new(std::env::current_exe().expect("test executable should have a path"));
     command
@@ -147,7 +155,7 @@ fn sleeper() -> Command {
 }
 
 #[cfg(unix)]
-fn process_group(pid: u32) -> Option<i32> {
+fn get_process_group(pid: u32) -> Option<i32> {
     let output = Command::new("ps")
         .args(["-o", "pgid=", "-p", &pid.to_string()])
         .output()

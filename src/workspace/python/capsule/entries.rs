@@ -18,14 +18,14 @@ pub(super) unsafe extern "C" fn release(handle: *mut c_void) -> OvidStatus {
     unsafe { change_references(handle, Arc::decrement_strong_count) }
 }
 
-pub(super) unsafe extern "C" fn root_utf8(
+pub(super) unsafe extern "C" fn get_root_utf8(
     handle: *mut c_void,
     out_ptr: *mut *const u8,
     out_len: *mut usize,
 ) -> OvidStatus {
-    guarded(|| {
+    run_guarded(|| {
         // SAFETY: the caller holds a reference to the handle.
-        let workspace = unsafe { workspace(handle) }?;
+        let workspace = unsafe { borrow_workspace(handle) }?;
         let root = workspace.root().to_str().ok_or(OvidStatus::PATH)?;
         // SAFETY: the caller passes outputs that are valid for one write.
         unsafe {
@@ -35,13 +35,13 @@ pub(super) unsafe extern "C" fn root_utf8(
     })
 }
 
-pub(super) unsafe extern "C" fn revision(
+pub(super) unsafe extern "C" fn get_revision(
     handle: *mut c_void,
     out_revision: *mut u64,
 ) -> OvidStatus {
-    guarded(|| {
+    run_guarded(|| {
         // SAFETY: the caller holds a reference to the handle.
-        let workspace = unsafe { workspace(handle) }?;
+        let workspace = unsafe { borrow_workspace(handle) }?;
         // SAFETY: the caller passes an output that is valid for one write.
         unsafe { write(out_revision, workspace.revision()) }
     })
@@ -54,12 +54,15 @@ pub(super) unsafe extern "C" fn mark_file_changed(
     out_generation: *mut u64,
     out_revision: *mut u64,
 ) -> OvidStatus {
-    guarded(|| {
+    run_guarded(|| {
         // SAFETY: the caller holds a handle reference and passes a valid path buffer.
-        let (workspace, path) = unsafe { (workspace(handle)?, text(path_ptr, path_len)?) };
-        workspace.ensure_open().map_err(status)?;
-        let path = normalize_relative(path).map_err(status)?;
-        let (generation, revision) = workspace.mark_file_changed(&path).map_err(status)?;
+        let (workspace, path) =
+            unsafe { (borrow_workspace(handle)?, borrow_text(path_ptr, path_len)?) };
+        workspace.ensure_open().map_err(convert_error_to_status)?;
+        let path = normalize_relative(path).map_err(convert_error_to_status)?;
+        let (generation, revision) = workspace
+            .mark_file_changed(&path)
+            .map_err(convert_error_to_status)?;
         // SAFETY: the caller passes outputs that are valid for one write.
         unsafe {
             write(out_generation, generation)?;
@@ -68,29 +71,31 @@ pub(super) unsafe extern "C" fn mark_file_changed(
     })
 }
 
-pub(super) unsafe extern "C" fn write_lock_acquire(
+pub(super) unsafe extern "C" fn acquire_write_lock(
     handle: *mut c_void,
     out_token: *mut *mut c_void,
 ) -> OvidStatus {
-    guarded(|| {
+    run_guarded(|| {
         // SAFETY: the caller holds a reference to the handle.
-        let workspace = unsafe { workspace(handle) }?;
+        let workspace = unsafe { borrow_workspace(handle) }?;
         if out_token.is_null() {
             return Err(OvidStatus::INVALID_ARGUMENT);
         }
-        let guard = workspace.write_guard().map_err(status)?;
+        let guard = workspace
+            .acquire_write_guard()
+            .map_err(convert_error_to_status)?;
         // SAFETY: the output is not null, and the caller makes it valid for one write.
         unsafe { write(out_token, Box::into_raw(Box::new(guard)).cast()) }
     })
 }
 
-pub(super) unsafe extern "C" fn write_lock_release(
+pub(super) unsafe extern "C" fn release_write_lock(
     handle: *mut c_void,
     token: *mut c_void,
 ) -> OvidStatus {
-    guarded(|| {
+    run_guarded(|| {
         // SAFETY: the caller holds a reference to the handle.
-        unsafe { workspace(handle) }?;
+        unsafe { borrow_workspace(handle) }?;
         if token.is_null() {
             return Err(OvidStatus::INVALID_ARGUMENT);
         }
@@ -111,14 +116,14 @@ pub(super) unsafe extern "C" fn validate_lines(
     out_generation: *mut u64,
     out_content_sha256: *mut [u8; 64],
 ) -> OvidStatus {
-    guarded(|| {
+    run_guarded(|| {
         // SAFETY: the caller holds a handle reference and passes valid input buffers.
         let (workspace, path, tag, lines) = unsafe {
             (
-                workspace(handle)?,
-                text(path_ptr, path_len)?,
-                text(tag_ptr, tag_len)?,
-                buffer(lines_ptr, lines_len)?,
+                borrow_workspace(handle)?,
+                borrow_text(path_ptr, path_len)?,
+                borrow_text(tag_ptr, tag_len)?,
+                borrow_buffer(lines_ptr, lines_len)?,
             )
         };
         let lines = lines
@@ -126,7 +131,8 @@ pub(super) unsafe extern "C" fn validate_lines(
             .map(|line| usize::try_from(*line))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|_| OvidStatus::INVALID_ARGUMENT)?;
-        let receipt = validate_observed_lines(workspace, path, tag, &lines).map_err(status)?;
+        let receipt = validate_observed_lines(workspace, path, tag, &lines)
+            .map_err(convert_error_to_status)?;
         let digest = <[u8; 64]>::try_from(receipt.content_sha256.as_bytes())
             .map_err(|_| OvidStatus::FAILED)?;
         // SAFETY: the caller passes outputs that are valid for one write.
@@ -144,16 +150,16 @@ unsafe fn change_references(
     handle: *mut c_void,
     change: unsafe fn(*const Workspace),
 ) -> OvidStatus {
-    guarded(|| {
+    run_guarded(|| {
         // SAFETY: the caller holds a reference to the handle.
-        unsafe { workspace(handle) }?;
+        unsafe { borrow_workspace(handle) }?;
         // SAFETY: the handle comes from `Arc::into_raw` and has at least one reference.
         unsafe { change(handle.cast_const().cast::<Workspace>()) };
         Ok(())
     })
 }
 
-pub(super) fn guarded<F>(operation: F) -> OvidStatus
+pub(super) fn run_guarded<F>(operation: F) -> OvidStatus
 where
     F: FnOnce() -> Result<(), OvidStatus>,
 {
@@ -167,7 +173,7 @@ where
 /// # Safety
 ///
 /// `handle` must be null or a handle that the caller holds a reference to.
-unsafe fn workspace<'a>(handle: *mut c_void) -> Result<&'a Workspace, OvidStatus> {
+unsafe fn borrow_workspace<'a>(handle: *mut c_void) -> Result<&'a Workspace, OvidStatus> {
     // SAFETY: a non-null handle points to a live `Workspace` inside its `Arc`.
     unsafe { handle.cast::<Workspace>().as_ref() }.ok_or(OvidStatus::INVALID_ARGUMENT)
 }
@@ -175,7 +181,7 @@ unsafe fn workspace<'a>(handle: *mut c_void) -> Result<&'a Workspace, OvidStatus
 /// # Safety
 ///
 /// A non-null `pointer` must be valid for `length` reads of `T`.
-unsafe fn buffer<'a, T>(pointer: *const T, length: usize) -> Result<&'a [T], OvidStatus> {
+unsafe fn borrow_buffer<'a, T>(pointer: *const T, length: usize) -> Result<&'a [T], OvidStatus> {
     if length == 0 {
         return Ok(&[]);
     }
@@ -190,9 +196,9 @@ unsafe fn buffer<'a, T>(pointer: *const T, length: usize) -> Result<&'a [T], Ovi
 /// # Safety
 ///
 /// A non-null `pointer` must be valid for `length` byte reads.
-unsafe fn text<'a>(pointer: *const u8, length: usize) -> Result<&'a str, OvidStatus> {
-    // SAFETY: the caller upholds the contract of `buffer`.
-    let bytes = unsafe { buffer(pointer, length) }?;
+unsafe fn borrow_text<'a>(pointer: *const u8, length: usize) -> Result<&'a str, OvidStatus> {
+    // SAFETY: the caller upholds the contract of `borrow_buffer`.
+    let bytes = unsafe { borrow_buffer(pointer, length) }?;
     str::from_utf8(bytes).map_err(|_| OvidStatus::INVALID_ARGUMENT)
 }
 
@@ -209,7 +215,7 @@ unsafe fn write<T>(out: *mut T, value: T) -> Result<(), OvidStatus> {
     Ok(())
 }
 
-fn status<E>(error: E) -> OvidStatus
+fn convert_error_to_status<E>(error: E) -> OvidStatus
 where
     E: Into<WorkspaceError>,
 {

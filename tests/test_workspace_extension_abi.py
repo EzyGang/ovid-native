@@ -16,12 +16,12 @@ def test_extension_workspace_shares_the_handle_and_publishes_session_change_even
     events: list[WorkspaceChangeEvent] = []
     session.change_events.subscribe(events.append)
 
-    extension = session.extension_workspace_v1()
+    extension = session.get_extension_workspace_v1()
     extension.changes.publish(path='src/a.py', operation='move', destination='src/b.py', generation=2, revision=3)
     extension.changes.publish(path='.', operation='invalidate', generation=1, revision=3)
 
     assert 'ovid_native.workspace.v1' in repr(extension.workspace.__ovid_capsule__())
-    assert _native.workspace_revision(extension.workspace) == 1
+    assert _native.get_workspace_revision(extension.workspace) == 1
     assert [(event.path, event.operation, event.destination, event.revision) for event in events] == [
         ('src/a.py', 'move', 'src/b.py', 3),
         ('.', 'invalidate', None, 3),
@@ -51,7 +51,7 @@ def test_change_publisher_rejects_paths_that_are_not_normalized_and_relative(
     session.change_events.subscribe(events.append)
 
     with pytest.raises(WorkspacePathError, match='normalized relative path'):
-        session.extension_workspace_v1().changes.publish(
+        session.get_extension_workspace_v1().changes.publish(
             path=path, operation='move', destination=destination, generation=1, revision=1
         )
 
@@ -64,15 +64,15 @@ def test_extension_workspace_refuses_rootless_overridden_and_closed_sessions(
 ) -> None:
     rootless_builder = WorkspaceSessionBuilder().with_files_provider(mocker.Mock())
     rootless = rootless_builder.with_observation_store(mocker.Mock()).build()
-    overridden = WorkspaceSessionBuilder.native(root=tmp_path).with_search_provider(mocker.Mock()).build()
+    overridden = WorkspaceSessionBuilder.create_native(root=tmp_path).with_search_provider(mocker.Mock()).build()
     closed = NativeWorkspaceSession(root=tmp_path)
     asyncio.run(closed.close())
 
     with pytest.raises(WorkspaceConfigurationError, match='Rootless workspace session has no extension workspace'):
-        rootless.extension_workspace_v1()
+        rootless.get_extension_workspace_v1()
     with pytest.raises(WorkspaceConfigurationError, match='provider overrides has no extension workspace'):
-        overridden.extension_workspace_v1()
+        overridden.get_extension_workspace_v1()
     with pytest.raises(WorkspaceClosedError):
-        closed.extension_workspace_v1()
+        closed.get_extension_workspace_v1()
     asyncio.run(rootless.close())
     asyncio.run(overridden.close())

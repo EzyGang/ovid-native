@@ -6,7 +6,11 @@ use crate::{
     Workspace, WorkspaceError,
 };
 
-fn scan_request(selections: &[&str]) -> ScanRequest {
+mod scan;
+mod scan_deadline;
+mod workspace;
+
+fn build_scan_request(selections: &[&str]) -> ScanRequest {
     ScanRequest {
         selections: selections.iter().map(|value| (*value).to_owned()).collect(),
         include_hidden: false,
@@ -37,7 +41,7 @@ fn workspace_scan_excludes_requested_directories_unless_selected() {
         let request = ScanRequest {
             include_hidden: true,
             exclude_directories: excluded.iter().map(|value| (*value).to_owned()).collect(),
-            ..scan_request(selections)
+            ..build_scan_request(selections)
         };
         workspace
             .scan(&request, &WorkControl::new(Cancellation::new(), None))
@@ -78,7 +82,7 @@ fn workspace_scans_exact_directory_glob_and_multiple_selections() {
     let control = WorkControl::new(Cancellation::new(), None);
 
     let result = workspace
-        .scan(&scan_request(&["src", "src/**/*.rs"]), &control)
+        .scan(&build_scan_request(&["src", "src/**/*.rs"]), &control)
         .expect("scan");
     let paths = result
         .entries
@@ -114,7 +118,7 @@ fn workspace_prunes_unrelated_selection_subtrees() {
     ] {
         let result = workspace
             .scan(
-                &scan_request(&[selection]),
+                &build_scan_request(&[selection]),
                 &WorkControl::new(Cancellation::new(), None),
             )
             .expect("scan");
@@ -135,12 +139,12 @@ fn workspace_rejects_traversal_and_reports_limits() {
 
     for traversal in ["../outside", r"..\outside", r"C:\outside"] {
         assert!(matches!(
-            workspace.scan(&scan_request(&[traversal]), &control),
+            workspace.scan(&build_scan_request(&[traversal]), &control),
             Err(WorkspaceError::Path(_))
         ));
     }
 
-    let mut limited = scan_request(&["."]);
+    let mut limited = build_scan_request(&["."]);
     limited.max_files = 1;
     let result = workspace.scan(&limited, &control).expect("limited scan");
     assert_eq!(result.entries.len(), 1);
@@ -153,13 +157,16 @@ fn workspace_reports_deadline_and_cancellation() {
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
     let deadline = WorkControl::new(Cancellation::new(), Some(Duration::ZERO));
     let result = workspace
-        .scan(&scan_request(&["."]), &deadline)
+        .scan(&build_scan_request(&["."]), &deadline)
         .expect("deadline result");
     assert_eq!(result.completion, WorkCompletion::DeadlineReached);
 
     let cancellation = Cancellation::new();
     cancellation.cancel();
-    let cancelled = workspace.scan(&scan_request(&["."]), &WorkControl::new(cancellation, None));
+    let cancelled = workspace.scan(
+        &build_scan_request(&["."]),
+        &WorkControl::new(cancellation, None),
+    );
     assert!(matches!(cancelled, Err(WorkspaceError::Cancelled)));
 }
 
@@ -168,7 +175,7 @@ fn workspace_unordered_full_metadata_includes_directories() {
     let root = tempfile::tempdir().expect("workspace");
     fs::create_dir(root.path().join("src")).expect("directory");
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
-    let mut request = scan_request(&["src"]);
+    let mut request = build_scan_request(&["src"]);
     request.file_kind = ScanFileKind::FilesAndDirectories;
     request.metadata = MetadataLevel::Full;
     request.order = ScanOrder::Unordered;
@@ -199,11 +206,11 @@ fn workspace_prunes_directory_symlinks_and_rejects_external_file_symlinks() {
     let control = WorkControl::new(Cancellation::new(), None);
 
     assert!(matches!(
-        workspace.scan(&scan_request(&["linked-dir"]), &control),
+        workspace.scan(&build_scan_request(&["linked-dir"]), &control),
         Err(WorkspaceError::Path(_))
     ));
     assert!(matches!(
-        workspace.scan(&scan_request(&["linked-file.txt"]), &control),
+        workspace.scan(&build_scan_request(&["linked-file.txt"]), &control),
         Err(WorkspaceError::Path(_))
     ));
 }
@@ -224,10 +231,10 @@ fn workspace_resolves_only_explicit_internal_file_symlinks() {
     let control = WorkControl::new(Cancellation::new(), None);
 
     let explicit = workspace
-        .scan(&scan_request(&["linked.txt"]), &control)
+        .scan(&build_scan_request(&["linked.txt"]), &control)
         .expect("explicit link");
     let globbed = workspace
-        .scan(&scan_request(&["*.txt"]), &control)
+        .scan(&build_scan_request(&["*.txt"]), &control)
         .expect("globbed files");
 
     assert_eq!(explicit.entries[0].relative, "linked.txt");

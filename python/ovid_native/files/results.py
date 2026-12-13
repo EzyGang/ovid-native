@@ -21,19 +21,19 @@ class WorkspaceEditResultMapper:
     _session_id: WorkspaceSessionId
     _change_events: NativeWorkspaceChangeEvents
 
-    def _write_result(self, native: _native.NativeWorkspaceEditResult) -> WorkspaceWriteResult:
-        result = self._edit_result(native)
+    def _convert_write_result(self, native: _native.NativeWorkspaceEditResult) -> WorkspaceWriteResult:
+        result = self._convert_edit_result(native)
         return WorkspaceWriteResult.model_validate(result.model_dump())
 
-    def _edit_result(self, native: _native.NativeWorkspaceEditResult) -> WorkspaceEditResult:
+    def _convert_edit_result(self, native: _native.NativeWorkspaceEditResult) -> WorkspaceEditResult:
         mode, mode_generation, policy_generation, changes, posts, preflight, commit, strategy, confidence = native
-        mapped_changes = tuple(self._change(change) for change in changes)
+        mapped_changes = tuple(self._convert_change(change) for change in changes)
         result = WorkspaceEditResult(
             mode=mode,
             mode_generation=mode_generation,
             policy_generation=policy_generation,
             changes=mapped_changes,
-            post_edit_sources=tuple(self._post_source(post) for post in posts),
+            post_edit_sources=tuple(self._convert_post_source(post) for post in posts),
             preflight_complete=preflight,
             commit_complete=commit,
             matching_strategy=cast(Literal['exact', 'fuzzy'] | None, strategy),
@@ -42,7 +42,7 @@ class WorkspaceEditResultMapper:
         self._publish_changes(mapped_changes)
         return result
 
-    def _change(self, native: _native.NativeWorkspaceFileChange) -> WorkspaceFileChange:
+    def _convert_change(self, native: _native.NativeWorkspaceFileChange) -> WorkspaceFileChange:
         path, operation, destination, before, after, receipt, generation, revision = native
         return WorkspaceFileChange(
             path=path,
@@ -50,21 +50,21 @@ class WorkspaceEditResultMapper:
             destination=destination,
             before_sha256=before,
             after_sha256=after,
-            observation=None if receipt is None else self._receipt(receipt),
+            observation=None if receipt is None else self._convert_receipt(receipt),
             file_generation=generation,
             revision=revision,
         )
 
-    def _post_source(self, native: _native.NativeWorkspacePostEditSource) -> WorkspacePostEditSource:
+    def _convert_post_source(self, native: _native.NativeWorkspacePostEditSource) -> WorkspacePostEditSource:
         path, receipt, lines, complete = native
         return WorkspacePostEditSource(
             path=path,
-            observation=self._receipt(receipt),
-            lines=tuple(rendered_line(line) for line in lines),
+            observation=self._convert_receipt(receipt),
+            lines=tuple(convert_rendered_line(line) for line in lines),
             complete_presentation=complete,
         )
 
-    def _receipt(self, native: _native.NativeWorkspaceObservationReceipt) -> WorkspaceObservationReceipt:
+    def _convert_receipt(self, native: _native.NativeWorkspaceObservationReceipt) -> WorkspaceObservationReceipt:
         path, tag, content_sha256, generation, ranges, complete = native
         return WorkspaceObservationReceipt(
             session_id=self._session_id,
@@ -87,5 +87,5 @@ class WorkspaceEditResultMapper:
             )
 
 
-def rendered_line(native: _native.NativeWorkspaceRenderedLine) -> WorkspaceRenderedLine:
+def convert_rendered_line(native: _native.NativeWorkspaceRenderedLine) -> WorkspaceRenderedLine:
     return WorkspaceRenderedLine(line_number=native[0], short_hash=native[1], text=native[2])

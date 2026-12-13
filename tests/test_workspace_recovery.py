@@ -12,31 +12,31 @@ from ovid_native.workspace.operations import WorkspaceOperation
 from ovid_native.workspace.service import NativeWorkspaceSession
 
 
-def _digest(content: bytes) -> str:
+def _compute_digest(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()
 
 
-def _record_line(*fields: str) -> str:
+def _format_record_line(*fields: str) -> str:
     return '\t'.join(fields) + '\n'
 
 
-def _leftover_mutation(root: Path, state: Path) -> str:
+def _create_leftover_mutation(root: Path, state: Path) -> str:
     mutation_id = '0000000000000000000000000000002a-1'
     (state / 'blobs').mkdir(parents=True)
     (state / 'mutations').mkdir()
     for content in (b'original\n', b'keep\n', b'x\n'):
-        (state / 'blobs' / _digest(content)).write_bytes(content)
+        (state / 'blobs' / _compute_digest(content)).write_bytes(content)
     (root / 'a.txt').write_bytes(b'changed\n')
     staging = root / f'.ovid-hashline-{mutation_id}-1'
     staging.mkdir()
     (staging / 'source').write_bytes(b'keep\n')
     (root / 'c.txt').write_bytes(b'external\n')
-    original, keep, before, after = (_digest(content) for content in (b'original\n', b'keep\n', b'x\n', b'y\n'))
+    original, keep, before, after = (_compute_digest(content) for content in (b'original\n', b'keep\n', b'x\n', b'y\n'))
     record = (
         'ovid-mutation-record 1\n'
-        + _record_line('update', 'a.txt', '', original, _digest(b'changed\n'), original, '')
-        + _record_line('delete', 'b.txt', '', keep, '', keep, 'staged')
-        + _record_line('update', 'c.txt', '', before, after, before, '')
+        + _format_record_line('update', 'a.txt', '', original, _compute_digest(b'changed\n'), original, '')
+        + _format_record_line('delete', 'b.txt', '', keep, '', keep, 'staged')
+        + _format_record_line('update', 'c.txt', '', before, after, before, '')
         + 'landed\t0\n'
     )
     (state / 'mutations' / f'{mutation_id}.record').write_text(record, encoding='utf-8', newline='')
@@ -49,7 +49,7 @@ def test_recover_rolls_back_a_leftover_mutation_and_reports_conflicts(tmp_path: 
     root.mkdir()
     unrelated = root / '.ovid-hashline-unrelated'
     unrelated.mkdir()
-    mutation_id = _leftover_mutation(root, state)
+    mutation_id = _create_leftover_mutation(root, state)
 
     async def run() -> tuple[WorkspaceRecoveryReport, ...]:
         workspace = NativeWorkspaceSession(root=root, state_dir=state)
@@ -75,12 +75,14 @@ def test_native_builder_passes_state_dir_and_enabled_operations(tmp_path: Path) 
     root = tmp_path / 'root'
     state = tmp_path / 'state'
     root.mkdir()
-    mutation_id = _leftover_mutation(root, state)
+    mutation_id = _create_leftover_mutation(root, state)
     operations = frozenset({WorkspaceOperation.FILES})
 
     async def run() -> tuple[frozenset[WorkspaceOperation], ...]:
-        workspace = WorkspaceSessionBuilder.native(root=root, state_dir=state, enabled_operations=operations).build()
-        default = WorkspaceSessionBuilder.native(root=root).build()
+        workspace = WorkspaceSessionBuilder.create_native(
+            root=root, state_dir=state, enabled_operations=operations
+        ).build()
+        default = WorkspaceSessionBuilder.create_native(root=root).build()
         try:
             assert await workspace.recover() == (
                 WorkspaceRecoveryReport(mutation_id=mutation_id, restored=('a.txt', 'b.txt'), conflicts=('c.txt',)),
@@ -93,7 +95,7 @@ def test_native_builder_passes_state_dir_and_enabled_operations(tmp_path: Path) 
     enabled, defaults = asyncio.run(run())
 
     assert enabled == operations
-    assert defaults == WorkspaceOperation.native_defaults(has_view=False)
+    assert defaults == WorkspaceOperation.get_native_defaults(has_view=False)
     assert (root / 'a.txt').read_bytes() == b'original\n'
     assert not any((state / 'mutations').iterdir())
 
@@ -116,7 +118,7 @@ def test_hashline_edit_leaves_no_journal_and_nothing_to_recover(tmp_path: Path, 
                 f'*** Begin Patch\n[notes.txt#{read.observation.tag}]\n'
                 f'PUT {locator}.={locator}:\n+after\n*** End Patch\n'
             )
-            await workspace.files.hashline(HashlineEditRequest(input=edit))
+            await workspace.files.apply_hashline(HashlineEditRequest(input=edit))
             return await workspace.recover()
         finally:
             await workspace.close()
