@@ -2,7 +2,7 @@
 members = [".", "crates/ovid-native-core", "crates/ovid-native-ext", "crates/ovid-native-process"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.97"
 license = "MIT"
@@ -11,7 +11,7 @@ repository = "https://github.com/EzyGang/ovid-native"
 [workspace.dependencies]
 globset = "=0.4.18"
 ignore = "=0.4.33"
-ovid-native-process = { path = "crates/ovid-native-process", version = "=0.1.0" }
+ovid-native-process = { path = "crates/ovid-native-process", version = "=0.2.0" }
 pyo3 = { version = "0.29.0", features = ["abi3-py314"] }
 tempfile = "=3.23.0"
 tokio = "=1.53.1"
@@ -39,8 +39,8 @@ pyo3 = { workspace = true }
 dunce = "=1.0.5"
 brush-builtins = "=0.3.0"
 brush-core = "=0.6.0"
-ovid-native-core = { path = "crates/ovid-native-core", version = "=0.1.0" }
-ovid-native-ext = { path = "crates/ovid-native-ext", version = "=0.1.0" }
+ovid-native-core = { path = "crates/ovid-native-core", version = "=0.2.0" }
+ovid-native-ext = { path = "crates/ovid-native-ext", version = "=0.2.0" }
 ovid-native-process = { workspace = true }
 ast-grep-core = "=0.45.1"
 ast-grep-language = "=0.45.1"
