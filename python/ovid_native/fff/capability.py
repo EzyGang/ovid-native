@@ -1,6 +1,7 @@
 from dataclasses import dataclass, field
 from typing import Any
 
+from ovid_core.artifacts import ArtifactStore
 from ovid_core.capabilities.base import CapabilityContributions
 from ovid_core.tools.base import BaseTool
 
@@ -18,6 +19,7 @@ class FffCapability[Deps](WorkspaceToolCapability[Deps]):
     include_find_files: bool = True
     include_grep: bool = True
     include_multi_grep: bool = True
+    artifacts: ArtifactStore | None = None
     id: str = field(default='ovid_native.fff', init=False)
     description: str = field(default='Warm typo-resistant path and content search', init=False)
     defer_loading: bool = True
@@ -65,7 +67,11 @@ class FffCapability[Deps](WorkspaceToolCapability[Deps]):
             tools=tuple(tools),
             toolsets=(
                 self._create_source_toolset(
-                    FffSourceToolset, provider=session.fff, session=session, tools=source_tools
+                    FffSourceToolset,
+                    provider=session.fff,
+                    session=session,
+                    tools=source_tools,
+                    artifacts=self.artifacts,
                 ),
             )
             if source_tools

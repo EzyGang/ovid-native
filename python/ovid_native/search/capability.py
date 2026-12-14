@@ -1,6 +1,7 @@
 from dataclasses import dataclass, field
 from typing import Any
 
+from ovid_core.artifacts import ArtifactStore
 from ovid_core.capabilities.base import CapabilityContributions
 from ovid_core.tools.base import BaseTool
 
@@ -18,6 +19,7 @@ class SearchCapability[Deps](WorkspaceToolCapability[Deps]):
         init=False,
     )
     defer_loading: bool = False
+    artifacts: ArtifactStore | None = None
 
     @classmethod
     def get_serialization_name(cls) -> str:
@@ -35,7 +37,11 @@ class SearchCapability[Deps](WorkspaceToolCapability[Deps]):
             tools=(GlobTool(provider=session.search, **self._build_tool_text(GlobTool)),),
             toolsets=(
                 self._create_source_toolset(
-                    SearchSourceToolset, provider=session.search, session=session, tools=(GrepTool,)
+                    SearchSourceToolset,
+                    provider=session.search,
+                    session=session,
+                    tools=(GrepTool,),
+                    artifacts=self.artifacts,
                 ),
             ),
         )

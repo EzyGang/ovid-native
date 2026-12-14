@@ -12,6 +12,8 @@ class WorkspaceCommandRequest(BaseModel):
     max_output_bytes: int = Field(default=65_536, ge=1, le=16_777_216)
     max_head_bytes: int = Field(default=0, ge=0, le=16_777_216)
     owner_tag: str | None = Field(default=None, min_length=1, max_length=128)
+    artifact_path: str | None = Field(default=None, min_length=1)
+    max_artifact_bytes: int = Field(default=67_108_864, ge=1, le=1_073_741_824)
 
     @model_validator(mode='after')
     def validate_head_limit(self) -> Self:
@@ -28,6 +30,9 @@ class WorkspaceCommandResult(BaseModel):
     timed_out: bool
     wall_time_ms: int = Field(ge=0)
     workspace_revision: int = Field(ge=1)
+    artifact_bytes: int = Field(ge=0)
+    artifact_dropped_bytes: int = Field(ge=0)
+    artifact_error: str | None = None
 
 
 type CommandJobStatus = Literal['running', 'exited', 'failed', 'timed_out', 'killed']

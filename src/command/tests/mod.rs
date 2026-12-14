@@ -240,5 +240,6 @@ fn build_request(command: &str) -> CommandRequest {
         max_head_bytes: 0,
         cancellation: CommandCancellation::new(),
         owner_tag: None,
+        artifact: None,
     }
 }

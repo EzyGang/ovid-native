@@ -1,7 +1,10 @@
+use std::ops::ControlFlow;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use ovid_native_core::{
-    MetadataLevel, ScanFileKind, ScanOrder, ScanRequest, WorkCompletion, WorkControl, Workspace,
+    MetadataLevel, ScanFileKind, ScanOrder, ScanRequest, ScanSummary, WorkCompletion, WorkControl,
+    Workspace, WorkspaceEntry, WorkspaceError, WorkspaceFileType,
 };
 
 use crate::search::{
@@ -29,12 +32,6 @@ pub(crate) fn grep(
     workspace: &Workspace,
     request: GrepRequest,
 ) -> Result<NativeGrepResult, SearchError> {
-    validate_request(&request)?;
-    let compiled = compile_pattern(&request)?;
-    let control = WorkControl::new(
-        request.cancellation.clone(),
-        Some(Duration::from_secs_f64(request.timeout_seconds)),
-    );
     let scan = ScanRequest {
         selections: request.paths.clone(),
         include_hidden: request.include_hidden,
@@ -46,13 +43,62 @@ pub(crate) fn grep(
         max_files: request.max_scan_files,
     };
 
+    search_walk(&request, |visit, control| {
+        workspace.scan_each(&scan, control, visit)
+    })
+}
+
+/// Searches the given files in order and reports each file under its label.
+///
+/// The files can be outside every workspace. The request ignores its path selections and scan
+/// options.
+pub(crate) fn grep_files(
+    files: &[(PathBuf, String)],
+    request: GrepRequest,
+) -> Result<NativeGrepResult, SearchError> {
+    search_walk(&request, |visit, _control| {
+        for (path, label) in files {
+            let entry = WorkspaceEntry {
+                path: path.clone(),
+                relative: label.clone(),
+                file_type: WorkspaceFileType::File,
+                size: None,
+                modified: None,
+            };
+            if visit(entry).is_break() {
+                return Ok(ControlFlow::Break(()));
+            }
+        }
+        Ok(ControlFlow::Continue(ScanSummary {
+            scanned_entries: files.len(),
+            skipped_entries: 0,
+            completion: WorkCompletion::Complete,
+        }))
+    })
+}
+
+fn search_walk<W>(request: &GrepRequest, walk: W) -> Result<NativeGrepResult, SearchError>
+where
+    W: FnOnce(
+            &mut dyn FnMut(WorkspaceEntry) -> ControlFlow<()>,
+            &WorkControl,
+        ) -> Result<ControlFlow<(), ScanSummary>, WorkspaceError>
+        + Send,
+{
+    validate_request(request)?;
+    let compiled = compile_pattern(request)?;
+    let control = WorkControl::new(
+        request.cancellation.clone(),
+        Some(Duration::from_secs_f64(request.timeout_seconds)),
+    );
+
     let (page, operation_completion) = search_stream(
-        |visit| workspace.scan_each(&scan, &control, visit),
-        &request,
+        |visit| walk(visit, &control),
+        request,
         &compiled.matcher,
         &control,
     )?;
-    Ok(page.finish(&request, &compiled, operation_completion))
+    Ok(page.finish(request, &compiled, operation_completion))
 }
 
 impl SearchPage {

@@ -138,6 +138,12 @@ Give `NativeWorkspaceSession` a `state_dir` to journal hashline and patch edits.
 `NativeWorkspaceSession.command` runs foreground commands through an embedded Bash-compatible shell from the shared workspace root.
 Requests support a contained initial working directory, environment overrides, a 1–3600 second timeout, and bounded output.
 A result returns the first `max_head_bytes` as `head`, the last bytes as `tail`, and the dropped byte count as `omitted_bytes`.
+Give `artifact_path` to keep the full output in a new file when the output exceeds `max_output_bytes`.
+The file has mode `0o600` on Unix and keeps at most `max_artifact_bytes` bytes: 64 MiB by default, 1 GiB at most.
+`artifact_bytes` counts the bytes in the file, and `artifact_dropped_bytes` counts the bytes after its limit. Both are 0 when no file was written.
+The file does not change `head`, `tail`, or `omitted_bytes`.
+When the runner cannot create or write the file, for example because a file already exists at `artifact_path`, it stops the file and the command runs to its end.
+The result then keeps `head`, `tail`, and `exit_code`, and `artifact_error` gives the reason without the path or the output. `artifact_bytes` counts the bytes written before the error.
 Each run increases the workspace revision, also when the command fails, times out, or is cancelled.
 The result reports the new revision as `workspace_revision`.
 The session also publishes an `invalidate` change event for the working directory of the command.
@@ -194,6 +200,13 @@ Ignored directories remain excluded.
 Find files by exact path, directory, or glob. Search UTF-8 text with literal strings, Rust regex, or PCRE2. Limits bound files, matches, bytes, context, and run time.
 
 Ovid Native embeds the search libraries. It does not start an `rg` process.
+
+`SearchCapability` and `FffCapability` take an optional `artifacts` store from `ovid_core.artifacts`.
+With a store, the `grep` tool accepts `artifact://<id>` addresses in `scan.paths`. The FFF `grep` and `multi_grep` tools accept them in `constraints.include`.
+These tools search the artifact files of the current conversation with the basic grep matcher and return a basic grep result. The file-byte limit for an artifact is 1 GiB.
+FFF `plain` and `fuzzy` modes search an artifact as literal text, and `multi_grep` searches for any of its patterns.
+An unknown address, or an artifact of another conversation, raises `SearchPathError`. A search cannot mix artifact addresses with workspace paths or globs.
+The tool descriptions name `artifact://` only when the capability has a store.
 
 [Read the search guide](https://github.com/EzyGang/ovid-core/blob/main/docs/content/native/search.md)
 

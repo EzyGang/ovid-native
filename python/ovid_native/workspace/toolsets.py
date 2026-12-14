@@ -1,7 +1,8 @@
 from abc import abstractmethod
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from typing import TYPE_CHECKING, Any, TypedDict, Unpack
+from typing import TYPE_CHECKING, Any, ClassVar, TypedDict, Unpack
 
+from ovid_core.artifacts import ArtifactStore
 from ovid_core.models import BaseModel
 from ovid_core.runtime.context import RunContext
 from ovid_core.tools.base import BaseTool, BaseToolset, ToolExecutionContext
@@ -51,11 +52,22 @@ class WorkspaceResultTool[Deps, Provider, Args: BaseModel, Result: ToolResult](W
 
 class WorkspaceSourceTool[Deps, Provider, Args: BaseModel, Result: ToolResult](WorkspaceTool[Deps, Args, Result]):
     effect = ToolEffect(kind='read', replay='safe')
+    artifact_hint: ClassVar[str] = ''
 
-    def __init__(self, *, provider: Provider, presenter: WorkspaceSourcePresenter, **text: Unpack[ToolText]) -> None:
+    def __init__(
+        self,
+        *,
+        provider: Provider,
+        presenter: WorkspaceSourcePresenter,
+        artifacts: ArtifactStore | None = None,
+        **text: Unpack[ToolText],
+    ) -> None:
         super().__init__(**text)
         self._provider = provider
         self._presenter = presenter
+        self._artifacts = artifacts
+        if artifacts is not None and text.get('description') is None:
+            self.description = f'{self.description} {self.artifact_hint}'
 
     async def _present_result[Data: BaseModel](
         self,
@@ -97,11 +109,13 @@ class WorkspaceSourceToolset[Deps, Provider](WorkspaceStepToolset[Deps]):
         state: EditModeState,
         observations: WorkspaceObservationService,
         tools: Mapping[type[WorkspaceSourceTool[Any, Provider, Any, Any]], ToolText],
+        artifacts: ArtifactStore | None = None,
     ) -> None:
         self._provider = provider
         self._state = state
         self._observations = observations
         self._tools = tools
+        self._artifacts = artifacts
 
     async def prepare_for_step(self, context: RunContext[Deps]) -> BaseToolset[Deps]:
         del context
@@ -110,7 +124,10 @@ class WorkspaceSourceToolset[Deps, Provider](WorkspaceStepToolset[Deps]):
             observations=self._observations,
             presentation=capture_source_presentation(selection.mode, selection.generation),
         )
-        tools = [tool(provider=self._provider, presenter=presenter, **text) for tool, text in self._tools.items()]
+        tools = [
+            tool(provider=self._provider, presenter=presenter, artifacts=self._artifacts, **text)
+            for tool, text in self._tools.items()
+        ]
         return BoundWorkspaceToolset(owner=self, tools=tools)
 
 

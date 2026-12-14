@@ -206,6 +206,19 @@ def build_source_line_ranges(lines: Collection[int]) -> tuple[WorkspaceLineRange
     return tuple(ranges)
 
 
+def build_unobserved_group(*, path: str, lines: Mapping[int, str], reason: str | None) -> EditableSourceGroup:
+    return EditableSourceGroup(
+        path=path,
+        observation=None,
+        editable=False,
+        lines=tuple(
+            WorkspaceRenderedLine(line_number=line, short_hash='--', text=text) for line, text in sorted(lines.items())
+        ),
+        visible_ranges=build_source_line_ranges(lines),
+        uneditable_reason=reason,
+    )
+
+
 def build_observation_metadata(
     receipt: WorkspaceObservationReceipt,
     line_numbers: Collection[int],

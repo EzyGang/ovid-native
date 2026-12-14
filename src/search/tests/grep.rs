@@ -7,7 +7,7 @@ use ovid_native_core::{
 };
 
 use crate::search::SearchError;
-use crate::search::grep::{SearchPage, grep};
+use crate::search::grep::{SearchPage, grep, grep_files};
 use crate::search::grep_file::search_entry;
 use crate::search::grep_matcher::{build_searcher, compile_pattern};
 use crate::search::tests::build_grep_request;
@@ -47,6 +47,32 @@ fn streamed_grep_equals_sequential_grep_for_random_fixtures() {
             );
         }
     }
+}
+
+#[test]
+fn grep_files_searches_a_large_file_outside_the_workspace_under_its_label() {
+    let folder = tempfile::tempdir().expect("folder");
+    let path = folder.path().join("output.txt");
+    let content = (0..500_000)
+        .map(|index| format!("line {index:07}\n"))
+        .collect::<String>();
+    fs::write(&path, content).expect("file");
+    let label = "artifact://0123456789abcdef".to_owned();
+    let mut request = build_grep_request("line 0250000");
+    request.max_file_bytes = 1 << 30;
+
+    let result = grep_files(&[(path.clone(), label.clone())], request.clone()).expect("grep");
+    let missing = grep_files(&[(folder.path().join("missing.txt"), label)], request);
+
+    assert_eq!(result.0.len(), 1);
+    let file = &result.0[0];
+    assert_eq!(file.0, "artifact://0123456789abcdef");
+    assert_eq!((file.1[0].1).0.0, 250_001);
+    assert!(file.5.2, "the whole file should be searched");
+    assert!(
+        matches!(&missing, Err(SearchError::Read(message)) if message.starts_with("cannot read artifact://0123456789abcdef")),
+        "{missing:?}"
+    );
 }
 
 fn grep_sequentially(
