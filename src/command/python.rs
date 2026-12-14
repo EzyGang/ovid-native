@@ -35,7 +35,7 @@ python_errors! {
     NativeCommandJobNotFoundError: error @ CommandError::JobNotFound(_) => error.to_string(),
 }
 
-#[pyclass(frozen, skip_from_py_object)]
+#[pyclass(frozen)]
 #[derive(Clone)]
 pub(super) struct NativeCommandCancellation {
     pub(super) inner: CommandCancellation,

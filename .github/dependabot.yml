@@ -17,6 +17,14 @@ updates:
       rust-dependencies:
         patterns:
           - '*'
+    # The comment at `fff-search` in `Cargo.toml` gives the reason for these two limits.
+    ignore:
+      - dependency-name: fff-search
+        versions:
+          - '>=0.12.0'
+      - dependency-name: notify
+        versions:
+          - '>=9.0.0-rc.7'
 
   - package-ecosystem: github-actions
     directory: '/'

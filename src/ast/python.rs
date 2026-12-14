@@ -24,7 +24,7 @@ python_errors! {
     NativeAstCancelledError: AstError::Cancelled => "AST operation cancelled",
 }
 
-#[pyclass(frozen, skip_from_py_object)]
+#[pyclass(frozen)]
 #[derive(Clone)]
 struct NativeAstLimits {
     inner: Limits,
@@ -52,7 +52,7 @@ impl NativeAstLimits {
     }
 }
 
-#[pyclass(frozen, skip_from_py_object)]
+#[pyclass(frozen)]
 #[derive(Clone)]
 struct NativeAstScanOptions {
     inner: ScanOptions,

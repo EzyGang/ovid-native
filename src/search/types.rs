@@ -78,7 +78,7 @@ pub(crate) struct GrepRequest {
     pub cancellation: Cancellation,
 }
 
-#[pyclass(frozen, skip_from_py_object)]
+#[pyclass(frozen)]
 #[derive(Clone)]
 pub(crate) struct NativeSearchCancellation {
     inner: Cancellation,

@@ -14,10 +14,10 @@ categories = ["os"]
 tokio = { workspace = true, features = ["process"] }
 
 [target.'cfg(unix)'.dependencies]
-libc = "=0.2.189"
+libc = "=0.2.191"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "=0.61.2", features = [
+windows-sys = { version = "=0.101.0", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_System_Console",

@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -39,7 +39,7 @@ class StableViewProvider:
         self.revision_suffix = ''
 
     @asynccontextmanager
-    async def acquire_view(self, purpose: WorkspaceViewPurpose) -> AsyncIterator[WorkspaceView]:
+    async def acquire_view(self, purpose: WorkspaceViewPurpose) -> AsyncGenerator[WorkspaceView]:
         if self._exclusive and self.active:
             raise RuntimeError('concurrent view acquisition')
         self.active += 1
@@ -336,7 +336,7 @@ def test_view_adapters_reject_invalid_and_unstarted_views(tmp_path: Path) -> Non
             self.active = 0
 
         @asynccontextmanager
-        async def acquire_view(self, purpose: WorkspaceViewPurpose) -> AsyncIterator[WorkspaceView]:
+        async def acquire_view(self, purpose: WorkspaceViewPurpose) -> AsyncGenerator[WorkspaceView]:
             self.active += 1
             try:
                 yield WorkspaceView(

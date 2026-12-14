@@ -13,7 +13,7 @@ use crate::python_boundary::register_exports;
 use crate::workspace::WorkspaceError;
 use crate::workspace::python::errors::to_python_error;
 
-#[pyclass(frozen, skip_from_py_object)]
+#[pyclass(frozen)]
 #[derive(Clone, Debug)]
 pub(crate) struct NativeWorkspace {
     pub(crate) inner: Workspace,
@@ -25,7 +25,7 @@ impl NativeWorkspace {
     }
 }
 
-#[pyclass(frozen, skip_from_py_object)]
+#[pyclass(frozen)]
 #[derive(Clone, Debug)]
 pub(crate) struct NativeWorkspaceCancellation {
     inner: Cancellation,

@@ -6,7 +6,7 @@ use std::ptr;
 use std::time::Duration;
 
 use tokio::process::Child;
-use windows_sys::Win32::Foundation::{ERROR_MORE_DATA, HANDLE, NTSTATUS};
+use windows_sys::Win32::Foundation::{ERROR_MORE_DATA, HANDLE};
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     JOBOBJECT_BASIC_PROCESS_ID_LIST, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
@@ -14,6 +14,7 @@ use windows_sys::Win32::System::JobObjects::{
     SetInformationJobObject, TerminateJobObject,
 };
 use windows_sys::Win32::System::Threading::CREATE_SUSPENDED;
+use windows_sys::core::NTSTATUS;
 
 use crate::{TerminalProcess, TerminalSize, windows_terminal};
 

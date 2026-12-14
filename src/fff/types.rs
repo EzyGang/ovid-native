@@ -103,7 +103,7 @@ pub(crate) struct FffMultiGrepRequest {
     pub classify_definitions: bool,
 }
 
-#[pyclass(frozen, skip_from_py_object)]
+#[pyclass(frozen)]
 #[derive(Clone, Debug)]
 pub(crate) struct NativeFffCancellation {
     inner: Arc<AtomicBool>,

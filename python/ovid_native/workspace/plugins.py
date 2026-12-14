@@ -82,7 +82,7 @@ def create_workspace_builder_binding(
     name: str = 'default',
 ) -> AgentServiceBinding[Any]:
     _validate_factory_id(provider_id)
-    return AgentServiceBinding(
+    return AgentServiceBinding[Any](
         ref=create_workspace_ref(name),
         value=builder,
         provider=provider_id,

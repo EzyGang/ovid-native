@@ -12,13 +12,13 @@ use crate::workspace::python::errors::to_python_error;
 use crate::workspace::python::results::NativeEditResult;
 use crate::workspace::{EditResult, WorkspaceError};
 
-#[pyclass(frozen, skip_from_py_object)]
+#[pyclass(frozen)]
 #[derive(Clone, Debug)]
 pub(crate) struct NativeFilesState {
     inner: Arc<FilesState>,
 }
 
-#[pyclass(frozen, skip_from_py_object)]
+#[pyclass(frozen)]
 #[derive(Clone, Debug)]
 struct NativeWorkspaceMutation {
     context: MutationContext,

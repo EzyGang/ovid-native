@@ -86,7 +86,7 @@ pub struct RewriteComputation {
     pub total_replacements: usize,
 }
 
-#[pyclass(frozen, skip_from_py_object)]
+#[pyclass(frozen)]
 #[derive(Clone)]
 pub struct NativeAstCancellation {
     inner: Cancellation,
@@ -112,7 +112,7 @@ impl NativeAstCancellation {
     }
 }
 
-#[pyclass(frozen, skip_from_py_object)]
+#[pyclass(frozen)]
 #[derive(Clone)]
 pub struct NativeAstRewriteComputation {
     pub inner: Arc<RewriteComputation>,

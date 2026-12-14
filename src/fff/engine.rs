@@ -2,7 +2,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use fff_search::{FFFMode, FilePicker, FilePickerOptions, SharedFilePicker, SharedFrecency};
+use fff_search::{
+    FFFMode, FilePicker, FilePickerOptions, GitRecencyConfig, SharedFilePicker, SharedFrecency,
+};
 use ovid_native_core::Workspace;
 use pyo3::prelude::*;
 
@@ -21,7 +23,7 @@ pub(crate) struct FffEngineState {
     startup_lock: Mutex<()>,
 }
 
-#[pyclass(frozen, skip_from_py_object)]
+#[pyclass(frozen)]
 #[derive(Clone, Debug)]
 pub(crate) struct NativeFffEngine {
     pub(crate) inner: Arc<FffEngineState>,
@@ -69,6 +71,10 @@ impl FffEngineState {
                 follow_symlinks: false,
                 enable_fs_root_scanning: false,
                 enable_home_dir_scanning: false,
+                git_recency: GitRecencyConfig {
+                    enabled: false,
+                    ..GitRecencyConfig::default()
+                },
             };
             FilePicker::new_with_shared_state(self.picker.clone(), self.frecency.clone(), options)
                 .map_err(|error| FffError::Startup(error.to_string()))?;

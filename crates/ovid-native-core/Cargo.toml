@@ -15,7 +15,7 @@ fs2 = "=0.4.3"
 globset = { workspace = true }
 ignore = { workspace = true }
 ovid-native-process = { workspace = true }
-sha2 = "=0.11.0"
+sha2 = "=0.11.3"
 
 [dev-dependencies]
 tempfile = { workspace = true }

@@ -154,6 +154,7 @@ const METADATA: [LanguageMetadata; SupportLang::all_langs().len()] = {
             SupportLang::Yaml,
             ("yaml", &["yaml", "yml"], &["yaml", "yml"]),
         ),
+        (SupportLang::Zig, ("zig", &["zig"], &["zig"])),
     ];
     assert!(entries.len() == SupportLang::all_langs().len());
     let mut metadata = [entries[0].1; SupportLang::all_langs().len()];
