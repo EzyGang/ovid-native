@@ -27,7 +27,8 @@ def test_command_writes_full_output_to_artifact_and_keeps_preview(tmp_path: Path
 
     assert len(_PRINTED) > 5 * 1024 * 1024
     assert artifact.read_bytes() == _PRINTED
-    assert stat.S_IMODE(artifact.stat().st_mode) == 0o600
+    if sys.platform != 'win32':
+        assert stat.S_IMODE(artifact.stat().st_mode) == 0o600
     assert (with_artifact.artifact_bytes, with_artifact.artifact_dropped_bytes) == (len(_PRINTED), 0)
     assert (with_artifact.head, with_artifact.tail, with_artifact.omitted_bytes) == (
         without_artifact.head,
