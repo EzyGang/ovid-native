@@ -3,6 +3,8 @@ use std::time::Duration;
 use brush_core::{ExecutionExitCode, ExecutionResult};
 use ovid_native_core::{Cancellation, WorkspaceError};
 
+use crate::command::output::OutputArtifact;
+
 #[derive(Clone, Debug)]
 pub(crate) struct CommandRequest {
     pub command: String,
@@ -13,6 +15,7 @@ pub(crate) struct CommandRequest {
     pub max_head_bytes: usize,
     pub cancellation: CommandCancellation,
     pub owner_tag: Option<String>,
+    pub artifact: Option<OutputArtifact>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -20,6 +23,9 @@ pub(crate) struct CommandResult {
     pub head: String,
     pub tail: String,
     pub omitted_bytes: u64,
+    pub artifact_bytes: u64,
+    pub artifact_dropped_bytes: u64,
+    pub artifact_error: Option<String>,
     pub exit_code: Option<i32>,
     pub timed_out: bool,
     pub wall_time_ms: u64,

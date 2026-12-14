@@ -70,14 +70,29 @@ class CommandEngine:
             async with self._condition:
                 del self._active[execution]
                 self._condition.notify_all()
+        (
+            head,
+            tail,
+            omitted_bytes,
+            exit_code,
+            timed_out,
+            wall_time_ms,
+            revision,
+            artifact_bytes,
+            dropped_bytes,
+            artifact_error,
+        ) = result
         return WorkspaceCommandResult(
-            head=result[0],
-            tail=result[1],
-            omitted_bytes=result[2],
-            exit_code=result[3],
-            timed_out=result[4],
-            wall_time_ms=result[5],
-            workspace_revision=result[6],
+            head=head,
+            tail=tail,
+            omitted_bytes=omitted_bytes,
+            exit_code=exit_code,
+            timed_out=timed_out,
+            wall_time_ms=wall_time_ms,
+            workspace_revision=revision,
+            artifact_bytes=artifact_bytes,
+            artifact_dropped_bytes=dropped_bytes,
+            artifact_error=artifact_error,
         )
 
     async def start(self, request: WorkspaceCommandJobRequest) -> WorkspaceCommandJobSnapshot:
@@ -160,6 +175,8 @@ class CommandEngine:
             request.max_head_bytes,
             cancellation,
             request.owner_tag,
+            request.artifact_path,
+            request.max_artifact_bytes,
         )
         try:
             result = await run_native_translated(

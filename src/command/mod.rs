@@ -66,6 +66,9 @@ pub(crate) fn execute(
         head: output.head,
         tail: output.tail,
         omitted_bytes: output.omitted_bytes,
+        artifact_bytes: output.artifact_bytes,
+        artifact_dropped_bytes: output.artifact_dropped_bytes,
+        artifact_error: output.artifact_error,
         exit_code: outcome.result.as_ref().map(convert_exit_code),
         timed_out: outcome.timed_out,
         wall_time_ms: started.elapsed().as_millis().try_into().unwrap_or(u64::MAX),
@@ -106,8 +109,9 @@ async fn execute_async(
 ) -> Result<(CommandOutcome, CapturedOutput), CommandError> {
     let head_limit = request.max_head_bytes;
     let output_limit = request.max_output_bytes;
+    let artifact = request.artifact.clone();
     let output_task =
-        tokio::task::spawn_blocking(move || capture(reader, head_limit, output_limit));
+        tokio::task::spawn_blocking(move || capture(reader, head_limit, output_limit, artifact));
     let scope = Arc::new(ProcessScope::default());
     records::track(
         state_dir.as_deref(),

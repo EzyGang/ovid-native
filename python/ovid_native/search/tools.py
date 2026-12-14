@@ -1,6 +1,8 @@
 from ovid_core.tools.base import ToolExecutionContext, ToolPresentation
 from ovid_core.tools.models import ToolEffect
 
+from ovid_native.search.artifacts import find_artifact_files
+from ovid_native.search.engine import grep_artifacts
 from ovid_native.search.models import (
     GlobRequest,
     GlobToolContent,
@@ -15,6 +17,7 @@ from ovid_native.workspace.evidence import (
     EditableSourceGroup,
     WorkspaceSourcePresenter,
     WorkspaceSourceSpanClaim,
+    build_unobserved_group,
     normalize_terminal_span_end,
 )
 from ovid_native.workspace.models import WorkspaceSearchProvider
@@ -63,15 +66,24 @@ class GrepTool[Deps](WorkspaceSourceTool[Deps, WorkspaceSearchProvider, GrepTool
     args_type = GrepToolRequest
     result_type = GrepToolResult
     timeout_seconds = 30.0
+    artifact_hint = (
+        'To search the full text of saved tool output, put its `artifact://<id>` addresses in scan.paths, without '
+        'workspace paths.'
+    )
 
     async def execute(
         self,
         context: ToolExecutionContext[Deps],
         arguments: GrepToolRequest,
     ) -> GrepToolResult:
-        del context
-        result = await self._provider.grep(_build_grep_request(arguments))
-        return await self._present_result(result, _build_grep_source_groups, _build_grep_notices(result))
+        artifacts = await find_artifact_files(self._artifacts, context, arguments.scan.paths)
+        request = _build_grep_request(arguments)
+        if artifacts:
+            result = await grep_artifacts(artifacts, request)
+            return await self._present_result(result, build_artifact_source_groups, build_grep_notices(result))
+
+        result = await self._provider.grep(request)
+        return await self._present_result(result, _build_grep_source_groups, build_grep_notices(result))
 
 
 class SearchSourceToolset[Deps](WorkspaceSourceToolset[Deps, WorkspaceSearchProvider]):
@@ -96,7 +108,7 @@ def _build_grep_request(arguments: GrepToolRequest) -> GrepRequest:
     )
 
 
-def _build_grep_notices(result: GrepResult) -> list[str]:
+def build_grep_notices(result: GrepResult) -> list[str]:
     rows = [
         f'{file.path}: {len(file.matches)} of {file.total_matches}{"" if file.total_matches_exact else "+"} '
         'matches shown.'
@@ -128,6 +140,16 @@ def _build_grep_notices(result: GrepResult) -> list[str]:
     return rows
 
 
+async def build_artifact_source_groups(
+    result: GrepResult,
+    presenter: WorkspaceSourcePresenter,
+) -> tuple[EditableSourceGroup, ...]:
+    del presenter
+    return tuple(
+        build_unobserved_group(path=file.path, lines=_collect_grep_lines(file), reason=None) for file in result.files
+    )
+
+
 async def _build_grep_source_groups(
     result: GrepResult,
     presenter: WorkspaceSourcePresenter,
@@ -135,10 +157,7 @@ async def _build_grep_source_groups(
     return tuple([await _build_grep_source_group(file, presenter) for file in result.files])
 
 
-async def _build_grep_source_group(
-    file: GrepFileMatches,
-    presenter: WorkspaceSourcePresenter,
-) -> EditableSourceGroup:
+def _collect_grep_lines(file: GrepFileMatches) -> dict[int, str]:
     claimed: dict[int, str] = {}
     for match in file.matches:
         for line in match.matched_lines:
@@ -146,6 +165,14 @@ async def _build_grep_source_group(
         for line in (*match.context_before, *match.context_after):
             if not line.truncated:
                 claimed[line.line_number] = line.text
+    return claimed
+
+
+async def _build_grep_source_group(
+    file: GrepFileMatches,
+    presenter: WorkspaceSourcePresenter,
+) -> EditableSourceGroup:
+    claimed = _collect_grep_lines(file)
 
     spans = tuple(
         WorkspaceSourceSpanClaim(

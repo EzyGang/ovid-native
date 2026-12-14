@@ -1,15 +1,28 @@
+use std::path::PathBuf;
 use std::time::Duration;
 
 use pyo3::prelude::*;
 
 use crate::command::jobs::{NativeCommandJobRequest, NativeCommandJobs};
+use crate::command::output::OutputArtifact;
 use crate::command::records::reap_orphans;
 use crate::command::{CommandCancellation, CommandError, CommandRequest, CommandResult, execute};
 use crate::python_boundary::{python_errors, register_exports};
 use crate::workspace::NativeWorkspace;
 
 type NativeReapedProcess = (u32, Option<String>, String);
-type NativeCommandResult = (String, String, u64, Option<i32>, bool, u64, u64);
+type NativeCommandResult = (
+    String,
+    String,
+    u64,
+    Option<i32>,
+    bool,
+    u64,
+    u64,
+    u64,
+    u64,
+    Option<String>,
+);
 
 python_errors! {
     CommandError;
@@ -60,6 +73,8 @@ impl NativeCommandRequest {
         max_head_bytes: usize,
         cancellation: PyRef<'_, NativeCommandCancellation>,
         owner_tag: Option<String>,
+        artifact_path: Option<PathBuf>,
+        max_artifact_bytes: u64,
     ) -> PyResult<Self> {
         if !timeout_seconds.is_finite() || !(1.0..=3_600.0).contains(&timeout_seconds) {
             return Err(NativeCommandConfigurationError::new_err(
@@ -76,6 +91,10 @@ impl NativeCommandRequest {
                 max_head_bytes,
                 cancellation: cancellation.inner.clone(),
                 owner_tag,
+                artifact: artifact_path.map(|path| OutputArtifact {
+                    path,
+                    max_bytes: max_artifact_bytes,
+                }),
             },
         })
     }
@@ -132,5 +151,8 @@ fn convert_result_to_tuple(result: CommandResult) -> NativeCommandResult {
         result.timed_out,
         result.wall_time_ms,
         result.workspace_revision,
+        result.artifact_bytes,
+        result.artifact_dropped_bytes,
+        result.artifact_error,
     )
 }

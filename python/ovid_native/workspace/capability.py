@@ -4,6 +4,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from ovid_core.artifacts import ArtifactStore
 from ovid_core.plugins import ServiceCapability
 from ovid_core.services import AgentServiceRef
 from ovid_core.tools.base import BaseTool
@@ -72,10 +73,12 @@ class WorkspaceToolCapability[Deps](WorkspaceCapability[Deps], ABC):
         provider: Provider,
         session: WorkspaceSession,
         tools: Sequence[type[WorkspaceSourceTool[Any, Provider, Any, Any]]],
+        artifacts: ArtifactStore | None = None,
     ) -> WorkspaceSourceToolset[Deps, Provider]:
         return toolset(
             provider=provider,
             state=session.edit_mode,
             observations=session.observations,
             tools={tool: self._build_tool_text(tool) for tool in tools},
+            artifacts=artifacts,
         )

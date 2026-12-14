@@ -1,9 +1,11 @@
+use std::path::PathBuf;
+
 use pyo3::prelude::*;
 
 use crate::python_boundary::{python_errors, register_exports, run_request_operation};
 use crate::search::SearchError;
 use crate::search::glob::glob;
-use crate::search::grep::grep;
+use crate::search::grep::{grep, grep_files};
 use crate::search::types::{
     GlobRequest, GrepRequest, NativeGlobResult, NativeGrepResult, NativeSearchCancellation,
 };
@@ -113,10 +115,25 @@ fn search_grep(
     run_request_operation(py, &workspace.inner, &request.inner, grep, to_python_error)
 }
 
+#[pyfunction]
+fn search_grep_files(
+    py: Python<'_>,
+    files: Vec<(PathBuf, String)>,
+    request: PyRef<'_, NativeGrepRequest>,
+) -> PyResult<NativeGrepResult> {
+    run_request_operation(
+        py,
+        &files,
+        &request.inner,
+        |files, request| grep_files(files, request),
+        to_python_error,
+    )
+}
+
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     register_exports!(module,
         classes [NativeSearchCancellation, NativeGlobRequest, NativeGrepRequest],
-        functions [search_glob, search_grep]
+        functions [search_glob, search_grep, search_grep_files]
     );
     add_exceptions(module)
 }

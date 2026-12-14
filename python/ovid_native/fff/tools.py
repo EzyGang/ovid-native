@@ -1,4 +1,7 @@
 import asyncio
+import re
+from collections.abc import Mapping
+from pathlib import Path
 
 from ovid_core.tools.base import ToolExecutionContext, ToolPresentation
 from ovid_core.tools.models import ToolEffect
@@ -8,21 +11,24 @@ from ovid_native.fff.models import (
     FffFindToolContent,
     FffFindToolResult,
     FffGrepMatch,
+    FffGrepMode,
     FffGrepRequest,
     FffGrepResult,
     FffGrepToolResult,
     FffMultiGrepRequest,
     FffMultiGrepToolResult,
 )
-from ovid_native.search.tools import GlobTool
+from ovid_native.search.artifacts import find_artifact_files
+from ovid_native.search.engine import grep_artifacts
+from ovid_native.search.models import GrepPatternMode, GrepRequest, GrepResult
+from ovid_native.search.tools import GlobTool, build_artifact_source_groups, build_grep_notices
 from ovid_native.workspace.evidence import (
     EditableSourceGroup,
     WorkspaceSourcePresenter,
     WorkspaceSourceSpanClaim,
-    build_source_line_ranges,
+    build_unobserved_group,
 )
 from ovid_native.workspace.models import WorkspaceFffProvider
-from ovid_native.workspace.observations import WorkspaceRenderedLine
 from ovid_native.workspace.toolsets import (
     WorkspaceResultTool,
     WorkspaceSourceTool,
@@ -42,6 +48,10 @@ GREP_DESCRIPTION = (
 MULTI_GREP_DESCRIPTION = (
     'Search indexed content for lines matching any of several literal patterns. Use for snake_case, PascalCase, '
     'camelCase, aliases, or related identifiers in one call. Patterns use OR semantics and are never regexes.'
+)
+_ARTIFACT_HINT = (
+    'To search the full text of saved tool output, put its `artifact://<id>` addresses in constraints.include, '
+    'without globs.'
 )
 
 
@@ -69,9 +79,24 @@ class FffGrepTool[Deps](WorkspaceSourceTool[Deps, WorkspaceFffProvider, FffGrepR
     args_type = FffGrepRequest
     result_type = FffGrepToolResult
     timeout_seconds = 10.0
+    artifact_hint = f'{_ARTIFACT_HINT} Fuzzy mode searches an artifact as plain text.'
 
     async def execute(self, context: ToolExecutionContext[Deps], arguments: FffGrepRequest) -> FffGrepToolResult:
-        del context
+        artifacts = await find_artifact_files(self._artifacts, context, arguments.constraints.include)
+        if artifacts:
+            modes: dict[FffGrepMode, GrepPatternMode] = {
+                'plain': 'literal',
+                'regex': 'regex',
+                'fuzzy': 'literal',
+                'auto': 'auto',
+            }
+            artifact_result = await _grep_fff_artifacts(
+                artifacts, arguments, pattern=arguments.query, mode=modes[arguments.mode]
+            )
+            return await self._present_result(
+                artifact_result, build_artifact_source_groups, build_grep_notices(artifact_result)
+            )
+
         result = await self._provider.grep(arguments)
         return await self._present_result(result, _build_fff_source_groups, _build_fff_notices(result))
 
@@ -85,19 +110,50 @@ class FffMultiGrepTool[Deps](
     args_type = FffMultiGrepRequest
     result_type = FffMultiGrepToolResult
     timeout_seconds = 10.0
+    artifact_hint = _ARTIFACT_HINT
 
     async def execute(
         self,
         context: ToolExecutionContext[Deps],
         arguments: FffMultiGrepRequest,
     ) -> FffMultiGrepToolResult:
-        del context
+        artifacts = await find_artifact_files(self._artifacts, context, arguments.constraints.include)
+        if artifacts:
+            pattern = '|'.join(re.escape(text) for text in arguments.patterns)
+            artifact_result = await _grep_fff_artifacts(artifacts, arguments, pattern=pattern, mode='regex')
+            return await self._present_result(
+                artifact_result, build_artifact_source_groups, build_grep_notices(artifact_result)
+            )
+
         result = await self._provider.grep_multiple(arguments)
         return await self._present_result(result, _build_fff_source_groups, _build_fff_notices(result))
 
 
 class FffSourceToolset[Deps](WorkspaceSourceToolset[Deps, WorkspaceFffProvider]):
     id = 'ovid_native.fff.source'
+
+
+async def _grep_fff_artifacts(
+    files: Mapping[str, Path],
+    arguments: FffGrepRequest | FffMultiGrepRequest,
+    *,
+    pattern: str,
+    mode: GrepPatternMode,
+) -> GrepResult:
+    return await grep_artifacts(
+        files,
+        GrepRequest(
+            pattern=pattern,
+            mode=mode,
+            case_sensitive=not arguments.smart_case or pattern != pattern.lower(),
+            file_offset=arguments.file_offset,
+            file_limit=arguments.limit,
+            matches_per_file=arguments.matches_per_file,
+            context_before=arguments.context_before,
+            context_after=arguments.context_after,
+            timeout_seconds=arguments.timeout_seconds,
+        ),
+    )
 
 
 def _build_fff_notices(result: FffGrepResult) -> list[str]:
@@ -150,17 +206,7 @@ async def _observe_fff_path(
     elif any(not match.match_ranges for match in matches):
         reason = 'FFF match has no exact source span; rerun an exact source-producing tool'
     if reason is not None:
-        return EditableSourceGroup(
-            path=path,
-            observation=None,
-            editable=False,
-            lines=tuple(
-                WorkspaceRenderedLine(line_number=line, short_hash='--', text=text)
-                for line, text in sorted(claimed.items())
-            ),
-            visible_ranges=build_source_line_ranges(claimed),
-            uneditable_reason=reason,
-        )
+        return build_unobserved_group(path=path, lines=claimed, reason=reason)
     return await presenter.observe_lines(
         path=path,
         revision=revision,
