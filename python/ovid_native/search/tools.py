@@ -83,7 +83,7 @@ class GrepTool[Deps](WorkspaceSourceTool[Deps, WorkspaceSearchProvider, GrepTool
         request = _build_grep_request(arguments)
         if artifacts:
             result = await grep_artifacts(artifacts, request)
-            return await self._present_result(result, build_artifact_source_groups, build_grep_notices(result))
+            return await self._present_result(context, result, build_artifact_source_groups, build_grep_notices(result))
 
         result = await self._provider.grep(request)
         return await self._present_result(context, result, _build_grep_source_groups, build_grep_notices(result))

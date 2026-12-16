@@ -81,16 +81,36 @@ pub(crate) fn validate_request_limits(
     context_after: usize,
     timeout_seconds: f64,
 ) -> Result<(), FffError> {
-    if query_characters > engine.limits.max_query_characters
-        || limit > engine.limits.max_results
-        || matches_per_file > engine.limits.max_matches_per_file
-        || limit.saturating_add(matches_per_file).saturating_sub(1) > engine.limits.max_results
-        || context_before > engine.limits.max_context_lines
-        || context_after > engine.limits.max_context_lines
-        || (timeout_seconds > 0.0 && timeout_seconds > engine.limits.max_search_timeout_seconds)
-    {
-        return Err(FffError::Limit(
-            "FFF request exceeds configured limits".to_owned(),
+    let limits = &engine.limits;
+    let checks = [
+        (
+            "query characters",
+            query_characters,
+            limits.max_query_characters,
+        ),
+        ("limit", limit, limits.max_results),
+        (
+            "matches_per_file",
+            matches_per_file,
+            limits.max_matches_per_file,
+        ),
+        (
+            "limit + matches_per_file - 1",
+            limit.saturating_add(matches_per_file).saturating_sub(1),
+            limits.max_results,
+        ),
+        ("context_before", context_before, limits.max_context_lines),
+        ("context_after", context_after, limits.max_context_lines),
+    ];
+    let mut exceeded: Vec<String> = checks
+        .iter()
+        .filter(|(_, value, maximum)| value > maximum)
+        .map(|(name, value, maximum)| format!("{name} {value} > {maximum}"))
+        .collect();
+    if timeout_seconds > 0.0 && timeout_seconds > limits.max_search_timeout_seconds {
+        exceeded.push(format!(
+            "timeout_seconds {timeout_seconds} > {}",
+            limits.max_search_timeout_seconds
         ));
     }
     if !exceeded.is_empty() {
