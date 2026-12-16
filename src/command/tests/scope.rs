@@ -21,7 +21,7 @@ fn launcher_marks_children_as_native_processes() {
     let scope = Arc::new(ProcessScope::default());
 
     runtime.block_on(async {
-        let mut shell = create_shell(temporary.path(), &[], Arc::clone(&scope))
+        let mut shell = create_shell(temporary.path(), &[], &[], Arc::clone(&scope))
             .await
             .expect("shell should start");
         let mut params = shell.default_exec_params();

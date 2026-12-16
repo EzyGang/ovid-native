@@ -10,6 +10,7 @@ pub(crate) struct CommandRequest {
     pub command: String,
     pub cwd: Option<String>,
     pub env: Vec<(String, String)>,
+    pub env_remove: Vec<String>,
     pub timeout: Duration,
     pub max_output_bytes: usize,
     pub max_head_bytes: usize,
@@ -56,7 +57,7 @@ impl CommandCancellation {
 
 impl CommandRequest {
     pub(crate) fn validate(&self) -> Result<(), CommandError> {
-        validate_input(&self.command, &self.env)?;
+        validate_input(&self.command, &self.env, &self.env_remove)?;
         if self.timeout < Duration::from_secs(1) || self.timeout > Duration::from_secs(3_600) {
             return Err(CommandError::Configuration(
                 "command timeout must be between 1 and 3600 seconds".to_owned(),
@@ -77,18 +78,25 @@ impl CommandRequest {
 }
 
 /// Checks the command text and environment that every command and command job share.
-pub(crate) fn validate_input(command: &str, env: &[(String, String)]) -> Result<(), CommandError> {
+pub(crate) fn validate_input(
+    command: &str,
+    env: &[(String, String)],
+    env_remove: &[String],
+) -> Result<(), CommandError> {
     if command.contains('\0') {
         return Err(CommandError::Configuration(
             "command cannot contain NUL bytes".to_owned(),
         ));
     }
-    for (name, value) in env {
-        if name.is_empty() || name.contains('=') || name.contains('\0') || value.contains('\0') {
-            return Err(CommandError::Configuration(
-                "command environment contains an invalid entry".to_owned(),
-            ));
-        }
+    let invalid_name = |name: &str| name.is_empty() || name.contains('=') || name.contains('\0');
+    if env
+        .iter()
+        .any(|(name, value)| invalid_name(name) || value.contains('\0'))
+        || env_remove.iter().any(|name| invalid_name(name))
+    {
+        return Err(CommandError::Configuration(
+            "command environment contains an invalid entry".to_owned(),
+        ));
     }
     Ok(())
 }

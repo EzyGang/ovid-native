@@ -157,7 +157,8 @@ async fn run(
     stdout: PipeWriter,
     stderr: PipeWriter,
 ) -> Result<CommandOutcome, CommandError> {
-    let mut shell = create_shell(cwd, &request.env, Arc::clone(&scope)).await?;
+    let mut shell =
+        create_shell(cwd, &request.env, &request.env_remove, Arc::clone(&scope)).await?;
     let stdin = openfiles::null().map_err(|error| CommandError::Output(error.to_string()))?;
     let params = build_execution_parameters(&shell, stdin, stdout, stderr);
     let source = SourceInfo::from("ovid-native:command");
@@ -194,6 +195,7 @@ async fn run(
 async fn create_shell(
     cwd: &Path,
     env: &[(String, String)],
+    env_remove: &[String],
     scope: Arc<ProcessScope>,
 ) -> Result<CommandShell, CommandError> {
     let mut shell = Shell::builder_with_extensions()
@@ -211,7 +213,18 @@ async fn create_shell(
             builtin.set_enabled(false);
         }
     }
-    for (name, value) in std::env::vars().chain(env.iter().cloned()) {
+    // Windows treats environment names case-insensitively, so a removal must match any case.
+    let is_removed = |name: &str| {
+        env_remove.iter().any(|removed| {
+            if cfg!(windows) {
+                removed.eq_ignore_ascii_case(name)
+            } else {
+                removed == name
+            }
+        })
+    };
+    let inherited = std::env::vars().filter(|(name, _)| !is_removed(name));
+    for (name, value) in inherited.chain(env.iter().cloned()) {
         let mut variable = ShellVariable::new(ShellValue::String(value));
         variable.export();
         shell
