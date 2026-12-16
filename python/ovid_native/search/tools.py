@@ -10,6 +10,7 @@ from ovid_native.search.models import (
     GrepFileMatches,
     GrepRequest,
     GrepResult,
+    GrepToolContent,
     GrepToolRequest,
     GrepToolResult,
 )
@@ -52,6 +53,7 @@ class GlobTool[Deps](WorkspaceResultTool[Deps, WorkspaceSearchProvider, GlobRequ
     presentation = ToolPresentation(wire_name='glob')
     args_type = GlobRequest
     result_type = GlobToolResult
+    script_result_type = GlobToolContent
     effect = ToolEffect(kind='read', replay='safe')
     timeout_seconds = 5.0
 
@@ -65,6 +67,7 @@ class GrepTool[Deps](WorkspaceSourceTool[Deps, WorkspaceSearchProvider, GrepTool
     presentation = ToolPresentation(wire_name='grep')
     args_type = GrepToolRequest
     result_type = GrepToolResult
+    script_result_type = GrepToolContent
     timeout_seconds = 30.0
     artifact_hint = (
         'To search the full text of saved tool output, put its `artifact://<id>` addresses in scan.paths, without '
@@ -83,7 +86,7 @@ class GrepTool[Deps](WorkspaceSourceTool[Deps, WorkspaceSearchProvider, GrepTool
             return await self._present_result(result, build_artifact_source_groups, build_grep_notices(result))
 
         result = await self._provider.grep(request)
-        return await self._present_result(result, _build_grep_source_groups, build_grep_notices(result))
+        return await self._present_result(context, result, _build_grep_source_groups, build_grep_notices(result))
 
 
 class SearchSourceToolset[Deps](WorkspaceSourceToolset[Deps, WorkspaceSearchProvider]):

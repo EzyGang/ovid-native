@@ -48,13 +48,15 @@ class WorkspaceFileSchemeHandler:
     async def resolve(
         self, url: str, request: ResourceRequest, limits: ResourceLimits, context: ToolExecutionContext[Any]
     ) -> Resource:
-        del context
         selection = self._state.current
         presentation = capture_source_presentation(selection.mode, selection.generation)
         ranges: tuple[ReadLineRange, ...] = ()
         if request.offset is not None or request.limit is not None:
             start = request.offset or 1
             ranges = (ReadLineRange(start=start, end=None if request.limit is None else start + request.limit - 1),)
+
+        if context.script_call:
+            return await self._read_script_text(url, ranges, presentation, limits.output_chars)
 
         content, metadata = await self._read(url, ranges, presentation, limits.output_chars)
         offset, total = _get_read_window(metadata)
@@ -76,6 +78,31 @@ class WorkspaceFileSchemeHandler:
 
         stream = _WorkspaceFileStream(provider=self._provider, path=file.path, max_bytes=limits.input_bytes)
         return ResourceSource(name=file.path, size=file.size, data=stream)
+
+    async def _read_script_text(
+        self,
+        url: str,
+        ranges: tuple[ReadLineRange, ...],
+        presentation: WorkspaceSourcePresentation,
+        chars: int,
+    ) -> Resource:
+        """Return the plain line text of one file, because a script needs the text without Hashline tags."""
+        try:
+            target = plan_read_target(parse_read_target(url, ranges), MAX_READ_LINES)
+            request = WorkspaceFileReadRequest(path=target.path, ranges=target.ranges, max_rendered_bytes=chars)
+            result = await self._provider.read_file(request)
+        except WorkspaceError as error:
+            raise ResourceReadError(
+                'not_found' if isinstance(error, WorkspacePathError) else 'unsupported', str(error)
+            ) from error
+
+        rendered = render_file_read(result, presentation, target)
+        return Resource(
+            text='\n'.join(line.text for line in result.lines),
+            offset=result.lines[0].line_number if result.lines else 1,
+            total=result.total_lines,
+            truncated=rendered.metadata.get('truncated') is True,
+        )
 
     async def _read(
         self,

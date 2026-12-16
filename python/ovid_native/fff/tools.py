@@ -14,8 +14,10 @@ from ovid_native.fff.models import (
     FffGrepMode,
     FffGrepRequest,
     FffGrepResult,
+    FffGrepToolContent,
     FffGrepToolResult,
     FffMultiGrepRequest,
+    FffMultiGrepToolContent,
     FffMultiGrepToolResult,
 )
 from ovid_native.search.artifacts import find_artifact_files
@@ -65,6 +67,7 @@ class FffFindTool[Deps](WorkspaceResultTool[Deps, WorkspaceFffProvider, FffFindR
     description = FIND_DESCRIPTION
     args_type = FffFindRequest
     result_type = FffFindToolResult
+    script_result_type = FffFindToolContent
     effect = ToolEffect(kind='read', replay='safe')
     timeout_seconds = 10.0
 
@@ -78,6 +81,7 @@ class FffGrepTool[Deps](WorkspaceSourceTool[Deps, WorkspaceFffProvider, FffGrepR
     description = GREP_DESCRIPTION
     args_type = FffGrepRequest
     result_type = FffGrepToolResult
+    script_result_type = FffGrepToolContent
     timeout_seconds = 10.0
     artifact_hint = f'{_ARTIFACT_HINT} Fuzzy mode searches an artifact as plain text.'
 
@@ -94,11 +98,11 @@ class FffGrepTool[Deps](WorkspaceSourceTool[Deps, WorkspaceFffProvider, FffGrepR
                 artifacts, arguments, pattern=arguments.query, mode=modes[arguments.mode]
             )
             return await self._present_result(
-                artifact_result, build_artifact_source_groups, build_grep_notices(artifact_result)
+                context, artifact_result, build_artifact_source_groups, build_grep_notices(artifact_result)
             )
 
         result = await self._provider.grep(arguments)
-        return await self._present_result(result, _build_fff_source_groups, _build_fff_notices(result))
+        return await self._present_result(context, result, _build_fff_source_groups, _build_fff_notices(result))
 
 
 class FffMultiGrepTool[Deps](
@@ -109,6 +113,7 @@ class FffMultiGrepTool[Deps](
     description = MULTI_GREP_DESCRIPTION
     args_type = FffMultiGrepRequest
     result_type = FffMultiGrepToolResult
+    script_result_type = FffMultiGrepToolContent
     timeout_seconds = 10.0
     artifact_hint = _ARTIFACT_HINT
 
@@ -122,11 +127,11 @@ class FffMultiGrepTool[Deps](
             pattern = '|'.join(re.escape(text) for text in arguments.patterns)
             artifact_result = await _grep_fff_artifacts(artifacts, arguments, pattern=pattern, mode='regex')
             return await self._present_result(
-                artifact_result, build_artifact_source_groups, build_grep_notices(artifact_result)
+                context, artifact_result, build_artifact_source_groups, build_grep_notices(artifact_result)
             )
 
         result = await self._provider.grep_multiple(arguments)
-        return await self._present_result(result, _build_fff_source_groups, _build_fff_notices(result))
+        return await self._present_result(context, result, _build_fff_source_groups, _build_fff_notices(result))
 
 
 class FffSourceToolset[Deps](WorkspaceSourceToolset[Deps, WorkspaceFffProvider]):

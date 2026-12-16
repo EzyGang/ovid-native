@@ -93,6 +93,12 @@ pub(crate) fn validate_request_limits(
             "FFF request exceeds configured limits".to_owned(),
         ));
     }
+    if !exceeded.is_empty() {
+        return Err(FffError::Limit(format!(
+            "FFF request exceeds configured limits: {}",
+            exceeded.join(", ")
+        )));
+    }
 
     Ok(())
 }

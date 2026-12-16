@@ -24,7 +24,7 @@ from ovid_native.workspace.service import NativeWorkspaceSession
 
 
 def create_tool_context() -> ToolExecutionContext[None]:
-    return cast('ToolExecutionContext[None]', None)
+    return ToolExecutionContext(run=cast('RunContext[None]', None), tool_call_id='call-1')
 
 
 def create_source_grep_tool(workspace: NativeWorkspaceSession) -> BaseTool[None, Any, Any]:
