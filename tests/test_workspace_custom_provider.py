@@ -55,7 +55,7 @@ def test_custom_provider_frontends_share_observations_and_hashline(
         search_capability = SearchCapability[None]().bind(services)
         files_capability = WorkspaceFilesCapability[None]().bind(services)
         run_context = cast('RunContext[None]', None)
-        tool_context = cast('ToolExecutionContext[None]', None)
+        tool_context = ToolExecutionContext(run=run_context, tool_call_id='call-1')
         grep = (await search_capability.contributions.toolsets[0].get_tools(run_context))[0]
         observed = await grep.execute(tool_context, GrepToolRequest(pattern='alpha'))
         header, rendered = cast(str, observed.content).splitlines()

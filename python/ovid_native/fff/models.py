@@ -5,6 +5,8 @@ from ovid_core.models import BaseModel
 from ovid_core.tools.models import ToolResult
 from pydantic import Field
 
+from ovid_native.search.models import GrepResult
+
 
 FffIndexState = Literal['new', 'indexing', 'ready', 'failed', 'closed']
 FffGitStatus = Literal['clean', 'modified', 'staged', 'untracked']
@@ -150,11 +152,11 @@ class FffFindToolContent(BaseModel):
 
 
 class FffGrepToolContent(BaseModel):
-    result: FffGrepResult
+    result: FffGrepResult | GrepResult
 
 
 class FffMultiGrepToolContent(BaseModel):
-    result: FffGrepResult
+    result: FffGrepResult | GrepResult
 
 
 class FffFindToolResult(ToolResult):

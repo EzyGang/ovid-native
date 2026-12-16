@@ -23,7 +23,7 @@ from ovid_native.workspace.service import NativeWorkspaceSession, create_workspa
 
 
 def create_tool_context() -> ToolExecutionContext[None]:
-    return cast('ToolExecutionContext[None]', None)
+    return ToolExecutionContext(run=cast('RunContext[None]', None), tool_call_id='call-1')
 
 
 def test_source_toolset_captures_plain_context_and_rejects_approximate_hashline(tmp_path: Path) -> None:

@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
+from ovid_core.runtime.context import RunContext
 from ovid_core.tools.base import ToolExecutionContext
 from ovid_core.tools.models import ToolResult
 from pydantic import JsonValue
@@ -33,7 +34,7 @@ _DIGEST = sha256(_SOURCE.encode()).hexdigest()
 
 
 def create_tool_context() -> ToolExecutionContext[None]:
-    return cast('ToolExecutionContext[None]', None)
+    return ToolExecutionContext(run=cast('RunContext[None]', None), tool_call_id='call-1')
 
 
 def get_metadata(result: ToolResult) -> JsonValue:

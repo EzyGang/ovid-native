@@ -27,7 +27,7 @@ from ovid_native.workspace.service import NativeWorkspaceSession
 
 
 def create_tool_context() -> ToolExecutionContext[None]:
-    return cast('ToolExecutionContext[None]', None)
+    return ToolExecutionContext(run=cast('RunContext[None]', None), tool_call_id='call-1')
 
 
 def test_search_tools_execute_glob_and_auto_mode_grep(tmp_path: Path) -> None:

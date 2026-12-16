@@ -10,6 +10,7 @@ from ovid_native.fff import (
     FffEngine,
     FffFindRequest,
     FffGrepRequest,
+    FffLimitError,
     FffMultiGrepRequest,
     FffPatternError,
     FffRuntimeError,
@@ -52,6 +53,19 @@ def test_invalid_regex_is_not_literal_fallback(tmp_path: Path) -> None:
         async with FffEngine(root=tmp_path, config=FffConfig(watch=False)) as engine:
             with pytest.raises(FffPatternError):
                 await engine.grep(FffGrepRequest(query='[', mode='regex'))
+
+    asyncio.run(run())
+
+
+def test_limit_error_names_each_exceeded_limit(tmp_path: Path) -> None:
+    async def run() -> None:
+        _write_fixture(tmp_path)
+        async with FffEngine(root=tmp_path, config=FffConfig(watch=False)) as engine:
+            with pytest.raises(FffLimitError) as raised:
+                await engine.grep(FffGrepRequest(query='credential', mode='plain', limit=200, matches_per_file=1000))
+
+        assert 'matches_per_file 1000 > 100' in str(raised.value)
+        assert 'limit + matches_per_file - 1 1199 >' in str(raised.value)
 
     asyncio.run(run())
 

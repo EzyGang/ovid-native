@@ -13,6 +13,7 @@ from ovid_native.ast.models import (
     AstRewritePreviewToolResult,
     AstSearchRequest,
     AstSearchResult,
+    AstSearchToolContent,
     AstSearchToolResult,
 )
 from ovid_native.workspace.evidence import (
@@ -53,6 +54,7 @@ class AstGrepTool[Deps](WorkspaceSourceTool[Deps, WorkspaceAstProvider, AstSearc
     presentation = ToolPresentation(wire_name='ast_grep')
     args_type = AstSearchRequest
     result_type = AstSearchToolResult
+    script_result_type = AstSearchToolContent
     timeout_seconds = 30.0
 
     async def execute(
@@ -60,10 +62,9 @@ class AstGrepTool[Deps](WorkspaceSourceTool[Deps, WorkspaceAstProvider, AstSearc
         context: ToolExecutionContext[Deps],
         arguments: AstSearchRequest,
     ) -> AstSearchToolResult:
-        del context
         result = await self._provider.search(arguments)
         return await self._present_result(
-            result, _build_ast_source_groups, _build_ast_notices(result, arguments.offset)
+            context, result, _build_ast_source_groups, _build_ast_notices(result, arguments.offset)
         )
 
 
@@ -79,6 +80,7 @@ class AstEditPreviewTool[Deps](
     presentation = ToolPresentation(wire_name='ast_edit_preview')
     args_type = AstRewritePreviewRequest
     result_type = AstRewritePreviewToolResult
+    script_result_type = AstRewritePreviewToolContent
     effect = ToolEffect(kind='read', replay='safe')
     timeout_seconds = 30.0
 

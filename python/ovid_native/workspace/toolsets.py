@@ -71,11 +71,14 @@ class WorkspaceSourceTool[Deps, Provider, Args: BaseModel, Result: ToolResult](W
 
     async def _present_result[Data: BaseModel](
         self,
+        context: ToolExecutionContext[Deps],
         result: Data,
         observe: Callable[[Data, WorkspaceSourcePresenter], Awaitable[tuple[EditableSourceGroup, ...]]],
         notices: Sequence[str],
     ) -> Result:
         structured = {'result': result.model_dump(mode='json')}
+        if context.script_call:
+            return self.result_type(content=structured)
         groups = await observe(result, self._presenter)
         observations = [
             build_observation_metadata(group.observation, [line.line_number for line in group.lines])
