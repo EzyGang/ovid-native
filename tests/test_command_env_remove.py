@@ -14,13 +14,14 @@ from ovid_native.workspace.service import NativeWorkspaceSession
 
 
 _NAMES = ('OVID_TEST_SECRET', 'OVID_TEST_BOTH', 'OVID_TEST_KEPT')
-_SCRIPT = f'import os; print("|".join(os.environ.get(name, "-") for name in {_NAMES!r}))'
+# cmd.exe ends a quoted argument at an inner double quote and then reads `|` as a pipe, so the script has neither.
+_SCRIPT = f"import os; print(':'.join(os.environ.get(name, '-') for name in {_NAMES!r}))"
 
 
-# Terminal jobs run through cmd.exe on Windows and /bin/sh on Unix, so each platform quotes differently.
-def _build_command() -> str:
+# Terminal jobs run through cmd.exe on Windows. Foreground runs and job shells use the Bash-compatible shell everywhere.
+def _build_command(path: str) -> str:
     arguments = (sys.executable, '-c', _SCRIPT)
-    if sys.platform == 'win32':
+    if path == 'terminal' and sys.platform == 'win32':
         return subprocess.list2cmdline(arguments)
     return shlex.join(arguments)
 
@@ -39,7 +40,7 @@ async def _run(session: NativeWorkspaceSession, path: str, fields: dict[str, obj
 def test_env_remove_hides_inherited_names_and_env_wins(tmp_path: Path, mocker: MockerFixture, path: str) -> None:
     mocker.patch.dict(os.environ, dict.fromkeys(_NAMES, 'inherited'))
     fields = {
-        'command': _build_command(),
+        'command': _build_command(path),
         'env': {'OVID_TEST_BOTH': 'explicit'},
         'env_remove': ('OVID_TEST_SECRET', 'OVID_TEST_BOTH'),
     }
@@ -52,4 +53,4 @@ def test_env_remove_hides_inherited_names_and_env_wins(tmp_path: Path, mocker: M
         finally:
             await session.close()
 
-    assert '-|explicit|inherited' in asyncio.run(run())
+    assert '-:explicit:inherited' in asyncio.run(run())
