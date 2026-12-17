@@ -30,10 +30,12 @@ pub(in crate::command) struct NativeCommandJobRequest {
 #[pymethods]
 impl NativeCommandJobRequest {
     #[new]
+    #[allow(clippy::too_many_arguments)]
     fn new(
         command: String,
         cwd: Option<String>,
         env: Vec<(String, String)>,
+        env_remove: Vec<String>,
         timeout_seconds: Option<f64>,
         terminal: Option<(u16, u16)>,
         max_buffer_bytes: usize,
@@ -48,6 +50,7 @@ impl NativeCommandJobRequest {
                 command,
                 cwd,
                 env,
+                env_remove,
                 timeout,
                 terminal: terminal.map(|(cols, rows)| TerminalSize { cols, rows }),
                 max_buffer_bytes,

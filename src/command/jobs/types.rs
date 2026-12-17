@@ -21,6 +21,7 @@ pub(crate) struct CommandJobRequest {
     pub command: String,
     pub cwd: Option<String>,
     pub env: Vec<(String, String)>,
+    pub env_remove: Vec<String>,
     pub timeout: Option<Duration>,
     pub terminal: Option<TerminalSize>,
     pub max_buffer_bytes: usize,
@@ -76,7 +77,7 @@ impl Default for CommandJobLimits {
 
 impl CommandJobRequest {
     pub(super) fn validate(&self, limits: &CommandJobLimits) -> Result<(), CommandError> {
-        validate_input(&self.command, &self.env)?;
+        validate_input(&self.command, &self.env, &self.env_remove)?;
         if self.timeout.is_some_and(|timeout| {
             timeout < Duration::from_secs(1) || timeout > Duration::from_secs(86_400)
         }) {

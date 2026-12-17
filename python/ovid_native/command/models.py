@@ -8,6 +8,7 @@ class WorkspaceCommandRequest(BaseModel):
     command: str = Field(min_length=1, max_length=131_072)
     cwd: str | None = Field(default=None, min_length=1, max_length=4_096)
     env: dict[str, str] = Field(default_factory=dict)
+    env_remove: tuple[str, ...] = ()
     timeout_seconds: int = Field(default=300, ge=1, le=3_600)
     max_output_bytes: int = Field(default=65_536, ge=1, le=16_777_216)
     max_head_bytes: int = Field(default=0, ge=0, le=16_777_216)
@@ -43,6 +44,7 @@ class WorkspaceCommandJobRequest(BaseModel):
     command: str = Field(min_length=1, max_length=131_072)
     cwd: str | None = Field(default=None, min_length=1, max_length=4_096)
     env: dict[str, str] = Field(default_factory=dict)
+    env_remove: tuple[str, ...] = ()
     timeout_seconds: int | None = Field(default=None, ge=1, le=86_400)
     pty: bool = False
     cols: int = Field(default=120, ge=1, le=1_000)

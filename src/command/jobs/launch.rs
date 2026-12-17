@@ -68,9 +68,11 @@ fn start_terminal(
     size: TerminalSize,
 ) -> Result<(), CommandError> {
     let mut command = build_shell_command(&request.command)?;
-    command
-        .current_dir(cwd)
-        .envs(request.env.iter().map(|(name, value)| (name, value)));
+    command.current_dir(cwd);
+    for name in &request.env_remove {
+        command.env_remove(name);
+    }
+    command.envs(request.env.iter().map(|(name, value)| (name, value)));
     let (started, spawned) = mpsc::sync_channel(1);
     // A Linux child dies with its spawning thread, so the thread that waits for the child spawns it.
     start_thread(job, move |job| {
@@ -158,7 +160,14 @@ async fn run_shell(
     stdout: PipeWriter,
     stderr: PipeWriter,
 ) -> JobEnd {
-    let mut shell = match create_shell(&cwd, &request.env, Arc::clone(&job.scope)).await {
+    let mut shell = match create_shell(
+        &cwd,
+        &request.env,
+        &request.env_remove,
+        Arc::clone(&job.scope),
+    )
+    .await
+    {
         Ok(shell) => shell,
         Err(error) => return JobEnd::Failed(error.to_string()),
     };

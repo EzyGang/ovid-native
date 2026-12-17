@@ -170,6 +170,10 @@ fn job_request_validation_rejects_invalid_values() {
             terminal: Some(TerminalSize { cols: 0, rows: 5 }),
             ..build_request()
         },
+        CommandJobRequest {
+            env_remove: vec!["BAD=NAME".to_owned()],
+            ..build_request()
+        },
     ];
 
     assert!(valid.validate(&limits).is_ok());
@@ -226,6 +230,7 @@ fn build_request() -> CommandJobRequest {
         command: "true".to_owned(),
         cwd: None,
         env: Vec::new(),
+        env_remove: Vec::new(),
         timeout: None,
         terminal: None,
         max_buffer_bytes: 1_048_576,

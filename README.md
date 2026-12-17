@@ -137,6 +137,8 @@ Give `NativeWorkspaceSession` a `state_dir` to journal hashline and patch edits.
 
 `NativeWorkspaceSession.command` runs foreground commands through an embedded Bash-compatible shell from the shared workspace root.
 Requests support a contained initial working directory, environment overrides, a 1–3600 second timeout, and bounded output.
+Commands and jobs inherit the environment of the host process.
+A name in `env_remove` is not inherited. A name in `env_remove` and in `env` gets the `env` value. On Windows, names compare without case.
 A result returns the first `max_head_bytes` as `head`, the last bytes as `tail`, and the dropped byte count as `omitted_bytes`.
 Give `artifact_path` to keep the full output in a new file when the output exceeds `max_output_bytes`.
 The file has mode `0o600` on Unix and keeps at most `max_artifact_bytes` bytes: 64 MiB by default, 1 GiB at most.
