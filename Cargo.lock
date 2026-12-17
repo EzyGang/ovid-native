@@ -1957,7 +1957,7 @@ dependencies = [
 
 [[package]]
 name = "ovid-native"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ast-grep-core",
  "ast-grep-language",
@@ -1984,7 +1984,7 @@ dependencies = [
 
 [[package]]
 name = "ovid-native-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "fs2",
  "globset",
@@ -1996,14 +1996,14 @@ dependencies = [
 
 [[package]]
 name = "ovid-native-ext"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "pyo3",
 ]
 
 [[package]]
 name = "ovid-native-process"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "libc",
  "tokio",
