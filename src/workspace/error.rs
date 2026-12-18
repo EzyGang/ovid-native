@@ -1,3 +1,5 @@
+use ovid_native_core::RenderedLine;
+
 use crate::workspace::FileChange;
 
 #[derive(Debug)]
@@ -15,6 +17,12 @@ pub(crate) enum WorkspaceError {
     Stale(String),
     EditMode(String),
     Patch(String),
+    HashlineRejected {
+        message: String,
+        path: String,
+        tag: String,
+        rows: Vec<RenderedLine>,
+    },
     PartialCommit {
         landed: Vec<String>,
         pending: Vec<String>,
@@ -44,6 +52,7 @@ impl WorkspaceError {
             | Self::EditMode(message)
             | Self::Patch(message)
             | Self::Write(message) => message,
+            Self::HashlineRejected { message, .. } => message,
             Self::PartialCommit {
                 landed, pending, ..
             } => format!(

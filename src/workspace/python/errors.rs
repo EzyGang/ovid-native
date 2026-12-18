@@ -6,7 +6,9 @@ use pyo3::{
 
 use crate::python_boundary::add_exceptions;
 use crate::workspace::WorkspaceError;
-use crate::workspace::python::results::{NativeFileChange, convert_native_items};
+use crate::workspace::python::results::{
+    NativeFileChange, convert_native_items, convert_native_lines,
+};
 
 create_exception!(_native, NativeWorkspaceReadError, PyException);
 create_exception!(
@@ -40,6 +42,7 @@ create_exception!(_native, NativeWorkspaceStaleError, PyException);
 create_exception!(_native, NativeWorkspaceEditModeError, PyException);
 create_exception!(_native, NativeWorkspacePatchError, PyException);
 create_exception!(_native, NativeWorkspacePartialCommitError, PyException);
+create_exception!(_native, NativeWorkspaceHashlineRejectedError, PyException);
 create_exception!(_native, NativeWorkspaceWriteError, PyException);
 create_exception!(_native, NativeWorkspacePathError, PyException);
 create_exception!(_native, NativeWorkspaceClosedError, PyException);
@@ -75,6 +78,17 @@ pub(crate) fn to_python_error(error: WorkspaceError) -> PyErr {
             pending,
             convert_native_items::<_, NativeFileChange>(changes),
         )),
+        WorkspaceError::HashlineRejected {
+            message,
+            path,
+            tag,
+            rows,
+        } => NativeWorkspaceHashlineRejectedError::new_err((
+            message,
+            path,
+            tag,
+            convert_native_lines(rows),
+        )),
         WorkspaceError::Write(message) => NativeWorkspaceWriteError::new_err(message),
         WorkspaceError::Cancelled => {
             NativeWorkspaceWriteError::new_err("workspace operation was cancelled")
@@ -108,6 +122,9 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
             module.py().get_type::<NativeWorkspaceEditModeError>(),
             module.py().get_type::<NativeWorkspacePatchError>(),
             module.py().get_type::<NativeWorkspacePartialCommitError>(),
+            module
+                .py()
+                .get_type::<NativeWorkspaceHashlineRejectedError>(),
             module.py().get_type::<NativeWorkspaceWriteError>(),
             module.py().get_type::<NativeWorkspacePathError>(),
             module.py().get_type::<NativeWorkspaceClosedError>(),

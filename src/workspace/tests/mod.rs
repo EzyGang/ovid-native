@@ -10,6 +10,7 @@ use crate::workspace::{
 
 mod directory_tree;
 mod hashline;
+mod hashline_rejection;
 mod journal;
 mod observation;
 mod rehydration;

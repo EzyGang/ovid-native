@@ -1,12 +1,16 @@
 use std::collections::{HashMap, HashSet};
 
-use ovid_native_core::{Workspace, compute_sha256, normalize_relative, resolve_new_file};
+use ovid_native_core::{
+    Authorization, NormalizedText, Workspace, compute_sha256, normalize_relative, resolve_new_file,
+};
 
 use crate::files::MutationContext;
 use crate::workspace::hashline_apply::apply_operations;
 use crate::workspace::hashline_locator::resolve_operations;
+use crate::workspace::hashline_rejection::AnchorScope;
 use crate::workspace::hashline_types::{
     HashlineFilePlan, HashlinePlan, HashlineRegister, HashlineSection, PreparedHashlineSection,
+    ResolvedHashlineOperation,
 };
 use crate::workspace::workflows::load_current;
 use crate::workspace::{WorkspaceError, read_file_identity};
@@ -78,6 +82,37 @@ fn prepare_section(
             )),
             other => other,
         })?;
+    let (destination, remove) = read_file_directives(section, path)?;
+    let whole_file = remove || destination.is_some();
+    let authorization = authorize_section(workspace, section, path, &current, whole_file)?;
+    let scope = AnchorScope {
+        workspace,
+        policy: &context.policy,
+        path,
+        text: &current,
+        authorization: &authorization,
+    };
+    let operations = resolve_editable_operations(&scope, section)?;
+
+    Ok(PreparedHashlineSection {
+        file: HashlineFilePlan {
+            path: path.to_owned(),
+            destination,
+            remove,
+            identity: Some(read_file_identity(&target, path)?),
+            target,
+            final_source: current.source.clone(),
+            changed_range: None,
+            current,
+        },
+        operations,
+    })
+}
+
+fn read_file_directives(
+    section: &HashlineSection,
+    path: &str,
+) -> Result<(Option<String>, bool), WorkspaceError> {
     let directives = section
         .operations
         .iter()
@@ -104,7 +139,17 @@ fn prepare_section(
     let remove = directives
         .first()
         .is_some_and(|operation| operation.kind == "remove");
-    let authorization = if remove || destination.is_some() {
+    Ok((destination, remove))
+}
+
+fn authorize_section(
+    workspace: &Workspace,
+    section: &HashlineSection,
+    path: &str,
+    current: &NormalizedText,
+    whole_file: bool,
+) -> Result<Authorization, WorkspaceError> {
+    let authorization = if whole_file {
         let digest = compute_sha256(current.source.as_bytes());
         workspace
             .lock_observations()?
@@ -114,29 +159,21 @@ fn prepare_section(
             .lock_observations()?
             .resolve_tag(path, &section.tag)?
     };
-    if remove || destination.is_some() {
+    if whole_file {
         authorization.require_complete(path)?;
     }
+    Ok(authorization)
+}
 
+fn resolve_editable_operations(
+    scope: &AnchorScope<'_>,
+    section: &HashlineSection,
+) -> Result<Vec<ResolvedHashlineOperation>, WorkspaceError> {
     let editable = section
         .operations
         .iter()
         .filter(|operation| !matches!(operation.kind.as_str(), "remove" | "move"))
         .cloned()
         .collect::<Vec<_>>();
-    let operations = resolve_operations(path, &current, &authorization, &editable)?;
-
-    Ok(PreparedHashlineSection {
-        file: HashlineFilePlan {
-            path: path.to_owned(),
-            destination,
-            remove,
-            identity: Some(read_file_identity(&target, path)?),
-            target,
-            final_source: current.source.clone(),
-            changed_range: None,
-            current,
-        },
-        operations,
-    })
+    resolve_operations(scope, &editable)
 }

@@ -4,12 +4,11 @@ use ovid_native_core::{LineRange, Workspace, compute_sha256};
 
 use crate::files::FilesState;
 use crate::workspace::hashline_types::{HashlineOperation, HashlineSection};
-use crate::workspace::line_hash::compute_short_line_hash;
 use crate::workspace::{
     EditResult, WorkspaceError, ensure_current_file, read_file, read_file_identity,
 };
 
-fn apply_hashline_sections(
+pub(super) fn apply_hashline_sections(
     workspace: &Workspace,
     sections: &[HashlineSection],
 ) -> Result<EditResult, WorkspaceError> {
@@ -18,7 +17,7 @@ fn apply_hashline_sections(
     files.apply_hashline(sections, &context)
 }
 
-fn build_put_range(
+pub(super) fn build_put_range(
     start: usize,
     start_hash: &str,
     end: usize,
@@ -102,61 +101,6 @@ fn hashline_replaces_exact_observed_lines_and_returns_fresh_source() {
     assert_eq!(result.post_edit_sources[0].lines[0].number, 2);
     assert_eq!(result.post_edit_sources[0].lines[0].text, "changed");
     assert_ne!(result.post_edit_sources[0].observation.tag, receipt.tag);
-}
-
-#[test]
-fn hashline_rejects_unseen_and_changed_anchors_without_writing() {
-    let root = tempfile::tempdir().expect("workspace");
-    let path = root.path().join("source.txt");
-    fs::write(&path, "one\ntwo\nthree\n").expect("source");
-    let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
-    let partial = read_file(
-        &workspace,
-        "source.txt",
-        &[LineRange { start: 1, end: 1 }],
-        None,
-    )
-    .expect("partial observation");
-    let receipt = partial.observation.expect("receipt");
-    let unseen_hash = format!("{:02X}", compute_short_line_hash(b"two"));
-    let unseen = HashlineSection {
-        path: "source.txt".to_owned(),
-        tag: receipt.tag,
-        operations: vec![build_put_range(
-            2,
-            &unseen_hash,
-            2,
-            &unseen_hash,
-            &["changed"],
-        )],
-    };
-    assert!(matches!(
-        apply_hashline_sections(&workspace, &[unseen]),
-        Err(WorkspaceError::UnseenLine(_))
-    ));
-
-    let complete = read_file(&workspace, "source.txt", &[], None).expect("observation");
-    let receipt = complete.observation.expect("receipt");
-    fs::write(&path, "one\nmodified\nthree\n").expect("external change");
-    let stale = HashlineSection {
-        path: "source.txt".to_owned(),
-        tag: receipt.tag,
-        operations: vec![build_put_range(
-            2,
-            &complete.lines[1].short_hash,
-            2,
-            &complete.lines[1].short_hash,
-            &["changed"],
-        )],
-    };
-    assert!(matches!(
-        apply_hashline_sections(&workspace, &[stale]),
-        Err(WorkspaceError::ObservedLineChanged(_))
-    ));
-    assert_eq!(
-        fs::read_to_string(path).expect("source"),
-        "one\nmodified\nthree\n"
-    );
 }
 
 #[test]

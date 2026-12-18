@@ -235,6 +235,7 @@ where
         WorkspaceError::Configuration(_)
         | WorkspaceError::EditMode(_)
         | WorkspaceError::Patch(_)
+        | WorkspaceError::HashlineRejected { .. }
         | WorkspaceError::PartialCommit { .. }
         | WorkspaceError::Cancelled
         | WorkspaceError::Deadline => OvidStatus::FAILED,

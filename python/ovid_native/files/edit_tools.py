@@ -60,8 +60,8 @@ HASHLINE_DESCRIPTION = (
     'REM deletes the file. MV dest moves the file to a new path. Use a JSON string when dest has spaces. Use one REM '
     'or MV per file, after a complete render of the file.\n'
     'Replaced ranges, replaced blocks, and cuts must not overlap. The complete request is checked before the first '
-    'write. Changed, unseen, or missing anchors fail, so reread the file. Use write to create a file. Anchors '
-    're-rendered in an edit result replace earlier anchors.\n'
+    'write. A changed, unseen, or missing anchor fails. The error then shows the current rows with a new tag. Send '
+    'the edit again with that tag. Use write to create a file. Anchors re-rendered in a result replace earlier ones.\n'
     f'Examples:\n{"".join(HASHLINE_EXAMPLES)}'
 )
 
