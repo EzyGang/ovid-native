@@ -239,6 +239,19 @@ def test_hashline_parser_supports_registers_moves_and_rejects_invalid_escapes() 
         parse_hashline('*** Begin Patch\n[a.py#ABCD]\nMV "bad\\q"\n*** End Patch\n')
 
 
+def test_hashline_single_line_locator_targets_one_line_range() -> None:
+    single = parse_hashline(
+        '*** Begin Patch\n[a.py#ABCD]\nPUT 169:35:\n+body\nPUT 3:0A @kept\nCUT 7:1F @gone\n*** End Patch\n'
+    )
+    ranged = parse_hashline(
+        '*** Begin Patch\n[a.py#ABCD]\nPUT 169:35.=169:35:\n+body\nPUT 3:0A.=3:0A @kept\nCUT 7:1F.=7:1F @gone\n'
+        '*** End Patch\n'
+    )
+
+    assert single == ranged
+    assert [operation[0] for operation in single[0][2]] == ['put_range', 'put_range', 'cut_range']
+
+
 def test_hashline_parser_enforces_limits_boundaries_and_unique_sections() -> None:
     operations = parse_hashline(
         '*** Begin Patch\n[source.txt#ABCD]\nPUT <^:\n+first\nPUT >$:\n+last\nREM\nMV moved.txt\n*** End Patch\n'

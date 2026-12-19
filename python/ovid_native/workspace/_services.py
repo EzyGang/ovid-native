@@ -35,7 +35,7 @@ from ovid_native.workspace.observations import (
 )
 from ovid_native.workspace.operations import WorkspaceOperation
 from ovid_native.workspace.policy import WorkspacePolicy, WorkspacePolicyState
-from ovid_native.workspace.stores import NativeObservationStore
+from ovid_native.workspace.provider_observations import ProviderWorkspaceObservationService
 from ovid_native.workspace.views import NativeViewAstProvider
 
 
@@ -164,7 +164,7 @@ class NativeWorkspaceServices:
             return store.bind(session_id=identity.session_id, files=self.files)
         if custom_files:
             assert self.files is not None
-            return NativeObservationStore().bind(session_id=identity.session_id, files=self.files)
+            return ProviderWorkspaceObservationService(self.files, session_id=identity.session_id, root=identity.root)
         return NativeWorkspaceObservationService(identity.workspace, session_id=identity.session_id)
 
 

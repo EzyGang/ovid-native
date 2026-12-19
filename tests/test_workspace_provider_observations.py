@@ -1,5 +1,6 @@
 import asyncio
 from hashlib import sha256
+from pathlib import Path
 
 import pytest
 from pytest_mock import MockerFixture
@@ -69,6 +70,23 @@ def test_provider_observations_retain_full_line_digests(mocker: MockerFixture) -
             await service.validate_observed_lines(
                 WorkspaceLineValidationRequest(path='source.py', tag='abcd', line_numbers=(1, 2))
             )
+
+    asyncio.run(run())
+
+
+def test_provider_observations_map_absolute_paths_inside_the_root(mocker: MockerFixture) -> None:
+    async def run() -> None:
+        files = mocker.Mock()
+        files.read_file = mocker.AsyncMock(return_value=_build_read_result())
+        service = ProviderWorkspaceObservationService(files, session_id=WorkspaceSessionId('outer'), root=Path('/work'))
+        observed = await service.observe_claims(
+            path='/work/source.py', claims=((1, 'alpha'),), spans=((1, 0, 1, 5),), complete_presentation=False
+        )
+
+        assert files.read_file.await_args.args[0].path == 'source.py'
+        assert (await service.resolve_observation('/work/source.py', 'abcd')) == observed.observation
+        with pytest.raises(WorkspacePathError, match='outside the workspace root /work: /other/source.py'):
+            await service.resolve_observation('/other/source.py', 'abcd')
 
     asyncio.run(run())
 

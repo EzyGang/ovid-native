@@ -1,15 +1,13 @@
 use std::fs;
 
-use ovid_native_core::{
-    NormalizedText, Workspace, compute_sha256, normalize_relative, resolve_new_file,
-};
+use ovid_native_core::{NormalizedText, Workspace, compute_sha256, resolve_new_file};
 
 use crate::files::MutationContext;
 use crate::workspace::workflows::{
     build_edit_result, load_complete_file, load_current, record_edit,
 };
 use crate::workspace::{
-    EditResult, FileChange, WorkspaceError, create_file, move_file_noclobber,
+    EditResult, FileChange, PostEditSource, WorkspaceError, create_file, move_file_noclobber,
     replace_path_atomically,
 };
 
@@ -22,7 +20,7 @@ pub(crate) fn create_text_file(
 ) -> Result<EditResult, WorkspaceError> {
     context.ensure_active()?;
 
-    let path = normalize_relative(path)?;
+    let path = workspace.normalize_path(path)?;
     let _coordinator = workspace.acquire_write_guard()?;
     let text = NormalizedText::from_replacement(content);
     let parents_allowed = create_parents && context.edit_policy.create_parent_directories;
@@ -34,16 +32,9 @@ pub(crate) fn create_text_file(
     context.ensure_active()?;
     create_file(workspace.root(), &path, &text.serialize(), parents_allowed)?;
     let after = compute_sha256(text.source.as_bytes());
-    let (change, post) = record_edit(workspace, &path, &text, None, &context.policy)?
+    let change = record_edit(workspace, &path, &text, None, &context.policy)?
         .into_change(path, "create", None, None, after);
-
-    Ok(build_edit_result(
-        context,
-        vec![change],
-        post.into_iter().collect(),
-        None,
-        None,
-    ))
+    Ok(build_single_change_result(context, change))
 }
 
 pub(crate) fn replace_text_file(
@@ -53,31 +44,37 @@ pub(crate) fn replace_text_file(
     expected_observation: &str,
     context: &MutationContext,
 ) -> Result<EditResult, WorkspaceError> {
-    let path = normalize_relative(path)?;
+    let path = workspace.normalize_path(path)?;
     let _coordinator = workspace.acquire_write_guard()?;
     context.ensure_active()?;
 
     let (target, current) = load_current(workspace, &path, &context.policy)?;
     let before = compute_sha256(current.source.as_bytes());
-    let authorization =
-        workspace
-            .lock_observations()?
-            .resolve(&path, expected_observation, &before)?;
-    authorization.require_complete(&path)?;
+    let tag = expected_observation.to_ascii_uppercase();
+    let resolved = workspace.lock_observations()?.resolve(&path, &tag, &before);
+    let authorization = resolved.map_err(|error| match error {
+        ovid_native_core::WorkspaceError::ObservationNotFound(_) => WorkspaceError::ObservationNotFound(format!(
+            "no read in this session gave {path}#{tag}. Read {path} without a line range and use the tag of its \
+             [{path}#TAG] header"
+        )),
+        other => other.into(),
+    })?;
+    if !authorization.receipt.complete_presentation {
+        let visible = &authorization.receipt.visible_ranges;
+        let ranges = visible.iter().map(ToString::to_string).collect::<Vec<_>>();
+        return Err(WorkspaceError::UnseenLine(format!(
+            "replace needs a read of all of {path}. Tag #{tag} covers lines {} only. Read {path} without a range, \
+             or use edit",
+            ranges.join(", ")
+        )));
+    }
     let replacement = NormalizedText::from_replacement(content);
     context.ensure_active()?;
     replace_path_atomically(&target, &path, &before, &replacement.serialize())?;
     let after = compute_sha256(replacement.source.as_bytes());
-    let (change, post) = record_edit(workspace, &path, &replacement, None, &context.policy)?
-        .into_change(path, "update", None, Some(before), after);
-
-    Ok(build_edit_result(
-        context,
-        vec![change],
-        post.into_iter().collect(),
-        None,
-        None,
-    ))
+    let edited = record_edit(workspace, &path, &replacement, None, &context.policy)?;
+    let change = edited.into_change(path, "update", None, Some(before), after);
+    Ok(build_single_change_result(context, change))
 }
 
 pub(crate) fn delete_text_file(
@@ -85,7 +82,7 @@ pub(crate) fn delete_text_file(
     path: &str,
     context: &MutationContext,
 ) -> Result<EditResult, WorkspaceError> {
-    let path = normalize_relative(path)?;
+    let path = workspace.normalize_path(path)?;
     let _coordinator = workspace.acquire_write_guard()?;
     context.ensure_active()?;
 
@@ -119,15 +116,15 @@ pub(crate) fn move_text_file(
     destination: &str,
     context: &MutationContext,
 ) -> Result<EditResult, WorkspaceError> {
-    let path = normalize_relative(path)?;
-    let destination = normalize_relative(destination)?;
+    let path = workspace.normalize_path(path)?;
+    let destination = workspace.normalize_path(destination)?;
     let _coordinator = workspace.acquire_write_guard()?;
     let (target, current, before) = load_complete_file(workspace, &path, &context.policy)?;
     context.ensure_active()?;
     let destination_path = resolve_new_file(workspace.root(), &destination, false)?;
     context.ensure_active()?;
     move_file_noclobber(&target, &destination_path, &path, &destination)?;
-    let (change, post) = record_edit(workspace, &destination, &current, None, &context.policy)?
+    let change = record_edit(workspace, &destination, &current, None, &context.policy)?
         .into_change(
             path,
             "move",
@@ -135,12 +132,18 @@ pub(crate) fn move_text_file(
             Some(before.clone()),
             before,
         );
+    Ok(build_single_change_result(context, change))
+}
 
-    Ok(build_edit_result(
+fn build_single_change_result(
+    context: &MutationContext,
+    (change, post): (FileChange, Option<PostEditSource>),
+) -> EditResult {
+    build_edit_result(
         context,
         vec![change],
         post.into_iter().collect(),
         None,
         None,
-    ))
+    )
 }

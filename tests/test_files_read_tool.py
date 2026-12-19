@@ -1,7 +1,9 @@
 import asyncio
+import re
 from pathlib import Path
 
 import pytest
+from ovid_core.errors import ToolExecutionError
 from ovid_core.read import ResourceLimits
 from pytest_mock import MockerFixture
 from read_support import create_core_read
@@ -61,14 +63,14 @@ def test_file_urls_plain_paths_and_window_arguments_read_the_same_lines(tmp_path
     path = asyncio.run(read.execute_read('src/app.py:1-10'))
     window = asyncio.run(read('src/app.py', offset=3, limit=2))
     open_window = asyncio.run(read('src/app.py', offset=19))
-    both = asyncio.run(read('src/app.py:1-2', offset=1))
+    with pytest.raises(ToolExecutionError, match='Use either inline read selectors or offset and limit, not both'):
+        asyncio.run(read('src/app.py:1-2', offset=1))
 
     assert url.content == path.content == '\n'.join(['[src/app.py]', *(f'{n}:line-{n}' for n in range(1, 11))])
     assert url.metadata['resource'] == path.metadata['resource']
     assert (path.metadata['offset'], path.metadata['total'], path.metadata['immutable']) == (1, 20, False)
     assert window[0] == '[src/app.py]\n3:line-3\n4:line-4'
     assert open_window[0] == '[src/app.py]\n19:line-19\n20:line-20'
-    assert both[0] == '[Could not read src/app.py:1-2: Use either inline read selectors or offset and limit, not both]'
     asyncio.run(workspace.close())
 
 
@@ -132,30 +134,24 @@ def test_read_tool_combines_targets_and_keeps_partial_failures(tmp_path: Path) -
 
 
 @pytest.mark.parametrize(
-    ('path', 'error_type', 'diagnostic'),
+    ('path', 'diagnostic'),
     [
-        ('missing.txt', 'WorkspacePathError', 'cannot inspect missing.txt'),
-        ('source.txt:1+x', 'WorkspaceReadError', 'Invalid read selector'),
-        ('../outside.txt', 'WorkspacePathError', 'outside'),
-        ('source.txt;;missing.txt', 'WorkspaceReadError', 'cannot be empty'),
-        ('literal;name.txt:1+x', 'WorkspaceReadError', 'Invalid read selector'),
-        ('binary;name.bin', 'WorkspaceBinaryFileError', 'binary'),
+        ('missing.txt', 'cannot inspect missing.txt'),
+        ('source.txt:1+x', 'Invalid read selector'),
+        ('../outside.txt', 'must remain relative'),
+        ('source.txt;;missing.txt', 'cannot be empty'),
+        ('literal;name.txt:1+x', 'Invalid read selector'),
+        ('binary;name.bin', 'binary'),
     ],
 )
-def test_read_tool_returns_expected_errors_and_allows_later_reads(
-    tmp_path: Path, path: str, error_type: str, diagnostic: str
-) -> None:
+def test_read_tool_fails_expected_errors_and_allows_later_reads(tmp_path: Path, path: str, diagnostic: str) -> None:
     (tmp_path / 'source.txt').write_text('recovered\n')
     (tmp_path / 'binary;name.bin').write_bytes(b'\x00binary')
     workspace = NativeWorkspaceSession(root=tmp_path)
     read = create_core_read(workspace)
 
-    failed, failed_metadata = asyncio.run(read(path))
-    assert failed_metadata['status'] == 'error'
-    assert failed_metadata['error_type'] == error_type
-    assert failed_metadata['requested'] == path
-    assert diagnostic in str(failed_metadata['error'])
-    assert diagnostic in failed
+    with pytest.raises(ToolExecutionError, match=f'Could not read .*{re.escape(diagnostic)}'):
+        asyncio.run(read(path))
     recovered, recovered_metadata = asyncio.run(read('source.txt'))
     assert recovered_metadata['status'] == 'ok'
     assert '1:recovered' in recovered

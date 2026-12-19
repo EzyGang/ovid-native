@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use ovid_native_core::{
     LineRange, NormalizedText, ObservationReceipt, Workspace, WorkspacePolicy, compute_sha256,
-    normalize_relative, resolve_contained_file,
+    resolve_contained_file,
 };
 
 use crate::files::MutationContext;
@@ -21,7 +21,7 @@ pub(crate) fn resolve_observation(
     path: &str,
     tag: &str,
 ) -> Result<ObservationReceipt, WorkspaceError> {
-    let path = normalize_relative(path)?;
+    let path = workspace.normalize_path(path)?;
     let policy = workspace.get_policy()?;
     let (_, text) = load_current(workspace, &path, &policy.policy)?;
     let digest = compute_sha256(text.source.as_bytes());
@@ -37,7 +37,7 @@ pub(crate) fn validate_observed_lines(
     tag: &str,
     lines: &[usize],
 ) -> Result<ObservationReceipt, WorkspaceError> {
-    let path = normalize_relative(path)?;
+    let path = workspace.normalize_path(path)?;
     let policy = workspace.get_policy()?;
     let (_, text) = load_current(workspace, &path, &policy.policy)?;
     let digest = compute_sha256(text.source.as_bytes());

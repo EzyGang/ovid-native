@@ -1,6 +1,7 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
 from hashlib import sha256
+from pathlib import Path
 
 from ovid_native.files.models import ReadLineRange, WorkspaceFileReadRequest, WorkspaceReadFileResult
 from ovid_native.workspace.errors import (
@@ -12,6 +13,7 @@ from ovid_native.workspace.errors import (
     WorkspaceStaleError,
     WorkspaceUnseenLineError,
 )
+from ovid_native.workspace.evidence import build_source_line_ranges
 from ovid_native.workspace.models import WorkspaceFilesProvider, WorkspaceSessionId
 from ovid_native.workspace.observations import (
     ObservedWorkspaceFile,
@@ -38,9 +40,12 @@ class _ProviderObservation:
 
 
 class ProviderWorkspaceObservationService:
-    def __init__(self, files: WorkspaceFilesProvider, *, session_id: WorkspaceSessionId) -> None:
+    def __init__(
+        self, files: WorkspaceFilesProvider, *, session_id: WorkspaceSessionId, root: Path | None = None
+    ) -> None:
         self._files = files
         self._session_id = session_id
+        self._root = root
         self._entries: dict[tuple[str, str], _ProviderObservation] = {}
         self._collisions: set[tuple[str, str]] = set()
 
@@ -105,7 +110,7 @@ class ProviderWorkspaceObservationService:
         request: WorkspaceLineValidationRequest,
     ) -> WorkspaceLineValidationResult:
         retained = self._resolve(request.path, request.tag)
-        result = await self._read(retained.receipt.path, _build_line_ranges(request.line_numbers))
+        result = await self._read(retained.receipt.path, build_source_line_ranges(set(request.line_numbers)))
         self._require_receipt(result.path, result.observation)
         current = {line.line_number: line for line in result.lines}
 
@@ -127,7 +132,7 @@ class ProviderWorkspaceObservationService:
 
     async def _restore(self, request: WorkspaceRehydrationRequest) -> WorkspaceRehydrationStatus:
         wanted = sorted(set(request.line_numbers))
-        ranges = _build_line_ranges(tuple(wanted))
+        ranges = build_source_line_ranges(wanted)
         try:
             result = await self._read(request.path, ranges)
             observation = result.observation
@@ -148,7 +153,7 @@ class ProviderWorkspaceObservationService:
         path: str,
         ranges: tuple[WorkspaceLineRange, ...],
     ) -> WorkspaceReadFileResult:
-        normalized = _normalize_path(path)
+        normalized = _normalize_path(path, self._root)
         request = WorkspaceFileReadRequest(
             path=normalized,
             ranges=tuple(ReadLineRange(start=value.start, end=value.end) for value in ranges),
@@ -163,7 +168,7 @@ class ProviderWorkspaceObservationService:
         receipt: WorkspaceObservationReceipt,
         lines: tuple[WorkspaceRenderedLine, ...],
     ) -> WorkspaceObservationReceipt:
-        normalized = _normalize_path(receipt.path)
+        normalized = _normalize_path(receipt.path, self._root)
         if receipt.path != normalized:
             raise WorkspaceStaleError(
                 f'Custom files provider returned a non-canonical observation path: {receipt.path}'
@@ -193,7 +198,7 @@ class ProviderWorkspaceObservationService:
         return scoped
 
     def _resolve(self, path: str, tag: str) -> _ProviderObservation:
-        normalized = _normalize_path(path)
+        normalized = _normalize_path(path, self._root)
         key = (normalized, tag.upper())
         if key in self._collisions:
             raise WorkspaceObservationCollisionError(
@@ -216,8 +221,12 @@ class ProviderWorkspaceObservationService:
         return receipt
 
 
-def _normalize_path(path: str) -> str:
+def _normalize_path(path: str, root: Path | None) -> str:
     separators = path.replace('\\', '/')
+    if root is not None and separators.startswith('/'):
+        if not Path(separators).is_relative_to(root):
+            raise WorkspacePathError(f'Path is outside the workspace root {root}: {path}')
+        separators = Path(separators).relative_to(root).as_posix()
     windows_prefix = len(separators) >= 2 and separators[0].isalpha() and separators[1] == ':'
     if not separators or '\0' in separators or separators.startswith('/') or windows_prefix:
         raise WorkspacePathError(f'Workspace path must remain relative: {path}')
@@ -236,13 +245,3 @@ def _normalize_path(path: str) -> str:
 
 def _compute_digest(text: str) -> str:
     return sha256(text.encode()).hexdigest()
-
-
-def _build_line_ranges(lines: tuple[int, ...]) -> tuple[WorkspaceLineRange, ...]:
-    ranges: list[WorkspaceLineRange] = []
-    for line in sorted(set(lines)):
-        if ranges and line == ranges[-1].end + 1:
-            ranges[-1] = WorkspaceLineRange(start=ranges[-1].start, end=line)
-        else:
-            ranges.append(WorkspaceLineRange(start=line, end=line))
-    return tuple(ranges)

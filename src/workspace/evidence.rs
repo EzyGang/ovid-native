@@ -1,8 +1,6 @@
 use std::collections::HashMap;
 
-use ovid_native_core::{
-    LineEnding, NormalizedText, ObservationReceipt, RenderedLine, Workspace, normalize_relative,
-};
+use ovid_native_core::{LineEnding, NormalizedText, ObservationReceipt, RenderedLine, Workspace};
 
 use crate::workspace::WorkspaceError;
 use crate::workspace::line_hash::compute_short_line_hash;
@@ -15,7 +13,7 @@ pub(crate) fn observe_source_lines(
     spans: &[(usize, usize, usize, usize)],
     complete_presentation: bool,
 ) -> Result<(ObservationReceipt, Vec<RenderedLine>), WorkspaceError> {
-    let path = normalize_relative(path)?;
+    let path = workspace.normalize_path(path)?;
     let policy = workspace.get_policy()?;
     let (_, text) = load_current(workspace, &path, &policy.policy)?;
     let mut claimed = HashMap::new();

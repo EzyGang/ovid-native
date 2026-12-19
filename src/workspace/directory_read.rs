@@ -1,8 +1,6 @@
 use std::{fs, path::Path};
 
-use ovid_native_core::{
-    Workspace, format_relative_path, normalize_relative_directory, resolve_contained_directory,
-};
+use ovid_native_core::{Workspace, format_relative_path, resolve_contained_directory};
 
 use crate::workspace::{
     WorkspaceDirectoryEntry, WorkspaceDirectoryRead, WorkspaceDirectoryTreeRead, WorkspaceError,
@@ -14,7 +12,7 @@ pub(crate) fn list_directory(
     path: &str,
     depth: usize,
 ) -> Result<WorkspaceDirectoryRead, WorkspaceError> {
-    let path = normalize_relative_directory(path)?;
+    let path = workspace.normalize_directory_path(path)?;
     workspace.ensure_open()?;
     if !(1..=2).contains(&depth) {
         return Err(WorkspaceError::Limit(

@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from ovid_core.errors import ToolExecutionError
 from ovid_core.read import Resource, ResourceLimits, ResourceRequest, ResourceSource
 from ovid_core.tools.base import ToolExecutionContext
 from pytest_mock import MockerFixture
@@ -107,14 +108,14 @@ def test_detected_formats_take_binary_files_and_text_keeps_the_native_path(tmp_p
         notes, notes_metadata = await read('notes.txt')
         selected, _ = await read('notes.txt:2')
         directory, _ = await read('src')
-        missing, _ = await read('missing.txt')
+        with pytest.raises(ToolExecutionError, match=r'^\[Could not read missing.txt: cannot inspect missing.txt'):
+            await read('missing.txt')
 
         assert str(scan.content).endswith('6 bytes of pages')
         assert notes.splitlines()[0].startswith('[notes.txt#')
         assert len(notes_metadata['observations']) == 1
         assert selected.splitlines()[1].startswith('2:')
         assert directory.splitlines() == ['[src]', 'app.py']
-        assert missing.startswith('[Could not read missing.txt: cannot inspect missing.txt')
         assert pages.names == ['scan.bin']
         await workspace.close()
 

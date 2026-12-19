@@ -2,7 +2,7 @@ use std::{fs, path::Path};
 
 use ovid_native_core::{
     Cancellation, LineRange, NormalizedText, RenderedLine, WorkControl, Workspace,
-    normalize_relative, resolve_contained_file,
+    resolve_contained_file,
 };
 
 use crate::workspace::read_ranges::{self, ReadBudget, render_bounded};
@@ -19,7 +19,7 @@ pub(crate) fn read_file(
     max_rendered: Option<u64>,
 ) -> Result<WorkspaceFileRead, WorkspaceError> {
     workspace.ensure_open()?;
-    let path = normalize_relative(path)?;
+    let path = workspace.normalize_path(path)?;
     let policy = workspace.get_policy()?;
     let target = resolve_contained_file(workspace.root(), &path)?;
     let metadata = fs::metadata(&target)
@@ -110,7 +110,7 @@ pub(crate) fn read_bytes(
     extent: ReadExtent,
 ) -> Result<WorkspaceBytesRead, WorkspaceError> {
     workspace.ensure_open()?;
-    let path = normalize_relative(path)?;
+    let path = workspace.normalize_path(path)?;
     let target = resolve_contained_file(workspace.root(), &path)?;
     let size = fs::metadata(&target)
         .map_err(|error| WorkspaceError::Read(format!("cannot inspect {path}: {error}")))?

@@ -1,4 +1,4 @@
-use ovid_native_core::{Workspace, normalize_relative};
+use ovid_native_core::Workspace;
 
 use crate::files::MutationContext;
 use crate::workspace::patch_commit::commit_patch;
@@ -23,14 +23,14 @@ pub(crate) enum PatchOperationKind {
     Delete,
 }
 impl PatchOperation {
-    fn normalize(&self) -> Result<Self, WorkspaceError> {
+    fn normalize(&self, workspace: &Workspace) -> Result<Self, WorkspaceError> {
         Ok(Self {
             kind: self.kind,
-            path: normalize_relative(&self.path)?,
+            path: workspace.normalize_path(&self.path)?,
             destination: self
                 .destination
                 .as_deref()
-                .map(normalize_relative)
+                .map(|destination| workspace.normalize_path(destination))
                 .transpose()?,
             body: self.body.clone(),
         })
@@ -68,7 +68,7 @@ pub(crate) fn apply_patch_operations(
     }
     let operations = operations
         .iter()
-        .map(PatchOperation::normalize)
+        .map(|operation| operation.normalize(workspace))
         .collect::<Result<Vec<_>, _>>()?;
     let _coordinator = workspace.acquire_write_guard()?;
     context.validate_mode(expected_mode)?;

@@ -156,24 +156,6 @@ class WorkspaceMoveRequest(BaseModel):
     destination: str = Field(min_length=1)
 
 
-class WorkspaceWriteRequest(BaseModel):
-    path: str = Field(min_length=1)
-    content: str
-    operation: Literal['create', 'replace'] = 'create'
-    expected_observation: str | None = Field(default=None, pattern=r'^[0-9A-Fa-f]{4}$')
-    create_parents: bool = False
-
-    @model_validator(mode='after')
-    def validate_observation(self) -> Self:
-        if self.operation == 'replace' and self.expected_observation is None:
-            raise ValueError('replace requires expected_observation')
-        if self.operation == 'create' and self.expected_observation is not None:
-            raise ValueError('create does not accept expected_observation')
-        if self.operation == 'replace' and self.create_parents:
-            raise ValueError('replace does not accept create_parents')
-        return self
-
-
 class WorkspaceFileChange(WorkspacePathChange):
     operation: Literal['create', 'update', 'delete', 'move']
     before_sha256: str | None = None

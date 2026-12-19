@@ -231,7 +231,11 @@ def test_whole_file_replace_requires_complete_current_observation(tmp_path: Path
         workspace.files.read_file(WorkspaceFileReadRequest(path='source.txt', ranges=(ReadLineRange(start=1, end=1),)))
     )
     assert partial.observation is not None
-    with pytest.raises(WorkspaceUnseenLineError):
+    with pytest.raises(
+        WorkspaceUnseenLineError,
+        match=rf'replace needs a read of all of source\.txt\. Tag #{partial.observation.tag} covers lines 1 only\. '
+        r'Read source\.txt without a range, or use edit',
+    ):
         asyncio.run(
             workspace.files.replace_file(
                 WorkspaceReplaceRequest(
@@ -239,6 +243,16 @@ def test_whole_file_replace_requires_complete_current_observation(tmp_path: Path
                     content='replacement',
                     expected_observation=partial.observation.tag,
                 )
+            )
+        )
+    with pytest.raises(
+        WorkspaceObservationNotFoundError,
+        match=r'no read in this session gave source\.txt#ABCD\. Read source\.txt without a line range and use the '
+        r'tag of its \[source\.txt#TAG\] header',
+    ):
+        asyncio.run(
+            workspace.files.replace_file(
+                WorkspaceReplaceRequest(path='source.txt', content='replacement', expected_observation='abcd')
             )
         )
 

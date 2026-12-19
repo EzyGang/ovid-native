@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::time::{Duration, UNIX_EPOCH};
 
 use ovid_native_core::{
@@ -37,7 +38,11 @@ pub(crate) fn glob(
     );
     let scan = workspace.scan(
         &ScanRequest {
-            selections: request.patterns,
+            selections: request
+                .patterns
+                .iter()
+                .map(|pattern| workspace.strip_root(pattern).map(Cow::into_owned))
+                .collect::<Result<_, _>>()?,
             include_hidden: request.include_hidden,
             respect_gitignore: request.respect_gitignore,
             exclude_directories: request.exclude_directories,

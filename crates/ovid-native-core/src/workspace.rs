@@ -35,6 +35,7 @@ pub struct WorkspaceWriteGuard {
 #[derive(Debug)]
 struct WorkspaceState {
     canonical_root: PathBuf,
+    configured_root: PathBuf,
     state_dir: Option<PathBuf>,
     closed: AtomicBool,
     revision: AtomicU64,
@@ -55,22 +56,31 @@ impl Workspace {
     ///
     /// Returns [`WorkspaceError::Configuration`] when `value` is not an existing directory.
     pub fn new(value: &str, state_dir: Option<PathBuf>) -> Result<Self, WorkspaceError> {
-        Ok(Self::with_root(
-            path::resolve_canonical_root(value)?,
-            state_dir,
-        ))
+        let canonical_root = path::resolve_canonical_root(value)?;
+        let configured_root = std::path::absolute(value).map_err(|error| {
+            WorkspaceError::Configuration(format!("cannot resolve workspace root: {error}"))
+        })?;
+        Ok(Self::with_root(canonical_root, configured_root, state_dir))
     }
 
     /// Opens the workspace at a `root` that the caller already made canonical.
     #[must_use]
     pub fn from_canonical(root: &Path) -> Self {
-        Self::with_root(root.to_path_buf(), None)
+        Self::with_root(root.to_path_buf(), root.to_path_buf(), None)
     }
 
     /// Returns the canonical root directory.
     #[must_use]
     pub fn root(&self) -> &Path {
         &self.state.canonical_root
+    }
+
+    /// Returns the root directory in the absolute form that opened the workspace.
+    ///
+    /// The form can differ from [`Workspace::root`] when the root path contains a symbolic link.
+    #[must_use]
+    pub fn configured_root(&self) -> &Path {
+        &self.state.configured_root
     }
 
     /// Returns the state directory, when the workspace has one.
@@ -197,10 +207,15 @@ impl Workspace {
         Ok(current.clone())
     }
 
-    fn with_root(root: PathBuf, state_dir: Option<PathBuf>) -> Self {
+    fn with_root(
+        canonical_root: PathBuf,
+        configured_root: PathBuf,
+        state_dir: Option<PathBuf>,
+    ) -> Self {
         Self {
             state: Arc::new(WorkspaceState {
-                canonical_root: root,
+                canonical_root,
+                configured_root,
                 state_dir,
                 closed: AtomicBool::new(false),
                 revision: AtomicU64::new(1),

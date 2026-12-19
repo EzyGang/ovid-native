@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::ops::Range;
 
-use ovid_native_core::{LineRange, NormalizedText, Workspace, compute_sha256, normalize_relative};
+use ovid_native_core::{LineRange, NormalizedText, Workspace, compute_sha256};
 
 use crate::files::{EditPolicy, MutationContext};
 use crate::workspace::text_similarity::compute_similarity;
@@ -21,7 +21,7 @@ pub(crate) fn replace_text(
             "replace old string must be non-empty".to_owned(),
         ));
     }
-    let path = normalize_relative(path)?;
+    let path = workspace.normalize_path(path)?;
     let _coordinator = workspace.acquire_write_guard()?;
     context.validate_mode("replace")?;
 

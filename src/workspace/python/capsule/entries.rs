@@ -3,7 +3,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::{slice, str};
 
-use ovid_native_core::{Workspace, WorkspaceWriteGuard, normalize_relative};
+use ovid_native_core::{Workspace, WorkspaceWriteGuard};
 use ovid_native_ext::abi::OvidStatus;
 
 use crate::workspace::{WorkspaceError, validate_observed_lines};
@@ -59,7 +59,9 @@ pub(super) unsafe extern "C" fn mark_file_changed(
         let (workspace, path) =
             unsafe { (borrow_workspace(handle)?, borrow_text(path_ptr, path_len)?) };
         workspace.ensure_open().map_err(convert_error_to_status)?;
-        let path = normalize_relative(path).map_err(convert_error_to_status)?;
+        let path = workspace
+            .normalize_path(path)
+            .map_err(convert_error_to_status)?;
         let (generation, revision) = workspace
             .mark_file_changed(&path)
             .map_err(convert_error_to_status)?;
