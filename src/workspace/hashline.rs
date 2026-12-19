@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use ovid_native_core::{
-    NormalizedText, ObservationReceipt, Workspace, compute_sha256, resolve_new_file,
+    LineRange, NormalizedText, ObservationReceipt, Workspace, compute_sha256, resolve_new_file,
 };
 
 use crate::files::MutationContext;
@@ -123,12 +123,20 @@ fn commit_hashline_file(
     let final_text =
         NormalizedText::decode(file.current.serialize_with_current(&file.final_source))?;
     let after = compute_sha256(final_text.source.as_bytes());
+    let changed = file.edit_span.map(|span| {
+        let start = span.start.min(final_text.count_lines().max(1));
+        LineRange {
+            start,
+            end: span.new_end.max(start),
+        }
+    });
     let post = record_post_edit(
         workspace,
         final_path,
         &final_text,
         generation,
-        file.changed_range,
+        changed,
+        file.edit_span.map(|span| (&file.authorization, span)),
         &context.policy,
     )?;
     let observation = post.as_ref().map(|source| source.observation.clone());

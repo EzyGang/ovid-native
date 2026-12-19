@@ -99,7 +99,7 @@ fn commit_patch_operation(
             context.ensure_active()?;
             create_file(workspace.root(), &path, &text.serialize(), create_parents)?;
             let after = compute_sha256(text.source.as_bytes());
-            let (change, post) = record_edit(workspace, &path, &text, None, &context.policy)?
+            let (change, post) = record_edit(workspace, &path, &text, None, None, &context.policy)?
                 .into_change(path.clone(), "create", None, None, after);
             post_edit_sources.extend(post);
             changes.push(change);
@@ -113,6 +113,7 @@ fn commit_patch_operation(
             text,
             bytes,
             changed,
+            carried,
         } => {
             context.ensure_active()?;
             replace_path_atomically(&target, &path, &before, &bytes)?;
@@ -125,14 +126,24 @@ fn commit_patch_operation(
                 None => (path.clone(), "update", None),
             };
             let after = compute_sha256(text.source.as_bytes());
-            let (change, post) =
-                record_edit(workspace, &result_path, &text, changed, &context.policy)?.into_change(
-                    path.clone(),
-                    operation,
-                    destination_name,
-                    Some(before),
-                    after,
-                );
+            let carried = carried
+                .as_deref()
+                .map(|(authorization, span)| (authorization, *span));
+            let (change, post) = record_edit(
+                workspace,
+                &result_path,
+                &text,
+                changed,
+                carried,
+                &context.policy,
+            )?
+            .into_change(
+                path.clone(),
+                operation,
+                destination_name,
+                Some(before),
+                after,
+            );
             post_edit_sources.extend(post);
             changes.push(change);
             Ok(path)

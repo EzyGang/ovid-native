@@ -32,7 +32,7 @@ pub(crate) fn create_text_file(
     context.ensure_active()?;
     create_file(workspace.root(), &path, &text.serialize(), parents_allowed)?;
     let after = compute_sha256(text.source.as_bytes());
-    let change = record_edit(workspace, &path, &text, None, &context.policy)?
+    let change = record_edit(workspace, &path, &text, None, None, &context.policy)?
         .into_change(path, "create", None, None, after);
     Ok(build_single_change_result(context, change))
 }
@@ -72,7 +72,7 @@ pub(crate) fn replace_text_file(
     context.ensure_active()?;
     replace_path_atomically(&target, &path, &before, &replacement.serialize())?;
     let after = compute_sha256(replacement.source.as_bytes());
-    let edited = record_edit(workspace, &path, &replacement, None, &context.policy)?;
+    let edited = record_edit(workspace, &path, &replacement, None, None, &context.policy)?;
     let change = edited.into_change(path, "update", None, Some(before), after);
     Ok(build_single_change_result(context, change))
 }
@@ -124,14 +124,21 @@ pub(crate) fn move_text_file(
     let destination_path = resolve_new_file(workspace.root(), &destination, false)?;
     context.ensure_active()?;
     move_file_noclobber(&target, &destination_path, &path, &destination)?;
-    let change = record_edit(workspace, &destination, &current, None, &context.policy)?
-        .into_change(
-            path,
-            "move",
-            Some(destination),
-            Some(before.clone()),
-            before,
-        );
+    let change = record_edit(
+        workspace,
+        &destination,
+        &current,
+        None,
+        None,
+        &context.policy,
+    )?
+    .into_change(
+        path,
+        "move",
+        Some(destination),
+        Some(before.clone()),
+        before,
+    );
     Ok(build_single_change_result(context, change))
 }
 

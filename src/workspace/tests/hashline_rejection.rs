@@ -7,13 +7,13 @@ use crate::workspace::hashline_types::{HashlineOperation, HashlineSection};
 use crate::workspace::line_hash::compute_short_line_hash;
 use crate::workspace::{WorkspaceError, read_file};
 
-fn build_source(lines: usize) -> String {
+pub(super) fn build_source(lines: usize) -> String {
     (1..=lines)
         .map(|number| format!("line {number}\n"))
         .collect()
 }
 
-fn compute_hash(text: &str) -> String {
+pub(super) fn compute_hash(text: &str) -> String {
     format!("{:02X}", compute_short_line_hash(text.as_bytes()))
 }
 
@@ -25,7 +25,10 @@ fn build_replacement(path: &str, tag: &str, line: usize, hash: &str) -> Hashline
     }
 }
 
-fn reject(workspace: &Workspace, section: HashlineSection) -> (String, String, Vec<RenderedLine>) {
+pub(super) fn reject(
+    workspace: &Workspace,
+    section: HashlineSection,
+) -> (String, String, Vec<RenderedLine>) {
     match apply_hashline_sections(workspace, &[section]) {
         Err(WorkspaceError::HashlineRejected {
             message, tag, rows, ..

@@ -1,11 +1,12 @@
 use std::collections::HashMap;
 
-use ovid_native_core::{LineRange, NormalizedText};
+use ovid_native_core::NormalizedText;
 
 use crate::workspace::WorkspaceError;
 use crate::workspace::hashline_types::{
     HashlineContent, HashlineRegister, PreparedHashlineSection, ResolvedHashlineOperation,
 };
+use crate::workspace::workflows::find_edit_span;
 
 pub(crate) fn apply_operations(
     section: &mut PreparedHashlineSection,
@@ -55,8 +56,8 @@ pub(crate) fn apply_operations(
         }
     }
     section.file.final_source = apply_edits(original, edits, trailing_newline);
-    section.file.changed_range =
-        find_changed_range(&section.file.current.source, &section.file.final_source);
+    section.file.edit_span =
+        find_edit_span(&section.file.current.source, &section.file.final_source);
     Ok(())
 }
 
@@ -121,29 +122,4 @@ fn join_lines(lines: &[String], trailing_newline: bool) -> String {
         source.push('\n');
     }
     source
-}
-
-fn find_changed_range(before: &str, after: &str) -> Option<LineRange> {
-    if before == after {
-        return None;
-    }
-    let before_lines = before.lines().collect::<Vec<_>>();
-    let after_lines = after.lines().collect::<Vec<_>>();
-    let prefix = before_lines
-        .iter()
-        .zip(&after_lines)
-        .take_while(|(left, right)| left == right)
-        .count();
-    let suffix = before_lines[prefix..]
-        .iter()
-        .rev()
-        .zip(after_lines[prefix..].iter().rev())
-        .take_while(|(left, right)| left == right)
-        .count();
-    let end = after_lines.len().saturating_sub(suffix);
-    let line = prefix.saturating_add(1).min(after_lines.len().max(1));
-    Some(LineRange {
-        start: line,
-        end: end.max(line),
-    })
 }
