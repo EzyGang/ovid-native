@@ -20,7 +20,7 @@ from ovid_native.files import (
     WorkspaceWriteRequest,
     WriteTool,
 )
-from ovid_native.workspace.errors import WorkspaceUnseenLineError
+from ovid_native.workspace.errors import WorkspaceHashlineRejectedError
 from ovid_native.workspace.service import NativeWorkspaceSession
 
 
@@ -155,7 +155,7 @@ def test_read_and_hashline_tools_render_captured_source_modes(tmp_path: Path) ->
         third = (await other.files.read_file(WorkspaceFileReadRequest(path='source.txt'))).lines[2].short_hash
         await other.close()
         unseen = patch.replace(f'PUT {locator}.={locator}', f'PUT 3:{third}.=3:{third}')
-        with pytest.raises(WorkspaceUnseenLineError, match='source.txt:3'):
+        with pytest.raises(WorkspaceHashlineRejectedError, match='source.txt:3'):
             await hashline.execute(create_tool_context(), HashlineEditRequest(input=unseen))
         edited = await hashline.execute(create_tool_context(), HashlineEditRequest(input=patch))
         assert cast(str, edited.content).startswith('[source.txt#')

@@ -4,22 +4,33 @@ use ovid_native_core::{Authorization, NormalizedText};
 
 use crate::workspace::WorkspaceError;
 use crate::workspace::hashline_block::resolve_syntax_block;
+use crate::workspace::hashline_rejection::{AnchorScope, reject_anchors};
 use crate::workspace::hashline_types::{
     HashlineContent, HashlineOperation, ResolvedHashlineOperation,
 };
 use crate::workspace::line_hash::compute_short_line_hash;
 
 pub(crate) fn resolve_operations(
-    path: &str,
-    text: &NormalizedText,
-    authorization: &Authorization,
+    scope: &AnchorScope<'_>,
     operations: &[HashlineOperation],
 ) -> Result<Vec<ResolvedHashlineOperation>, WorkspaceError> {
+    let (path, text, authorization) = (scope.path, scope.text, scope.authorization);
     let mut resolved = Vec::new();
     let mut destructive = Vec::new();
+    let mut rejected = Vec::new();
+    let mut rejection = None;
 
     for (order, operation) in operations.iter().enumerate() {
-        let item = resolve_operation(path, text, authorization, operation, order)?;
+        let item = match resolve_operation(path, text, authorization, operation, order) {
+            Err(
+                error @ (WorkspaceError::UnseenLine(_) | WorkspaceError::ObservedLineChanged(_)),
+            ) => {
+                rejection.get_or_insert(error);
+                rejected.push(operation);
+                continue;
+            }
+            other => other?,
+        };
         if let Some(range) = get_destructive_range(&item) {
             if destructive
                 .iter()
@@ -34,7 +45,9 @@ pub(crate) fn resolve_operations(
         resolved.push(item);
     }
 
-    Ok(resolved)
+    rejection.map_or(Ok(resolved), |error| {
+        Err(reject_anchors(scope, error, &rejected))
+    })
 }
 
 fn resolve_operation(

@@ -14,7 +14,7 @@ from ovid_native.files.hashline import parse_hashline
 from ovid_native.files.models import HashlineEditRequest, WorkspaceFileReadRequest
 from ovid_native.search.models import GrepToolRequest
 from ovid_native.search.tools import GrepTool
-from ovid_native.workspace.errors import WorkspaceObservedLineChangedError, WorkspacePatchError
+from ovid_native.workspace.errors import WorkspaceHashlineRejectedError, WorkspacePatchError
 from ovid_native.workspace.evidence import WorkspaceSourcePresenter, capture_source_presentation
 from ovid_native.workspace.service import NativeWorkspaceSession
 
@@ -172,7 +172,7 @@ def test_fff_exact_lines_authorize_hashline_and_stale_lines_fail(tmp_path: Path)
         )
         source.write_text('external\n')
 
-        with pytest.raises(WorkspaceObservedLineChangedError, match='source.txt:1'):
+        with pytest.raises(WorkspaceHashlineRejectedError, match='source.txt:1'):
             await workspace.files.apply_hashline(
                 HashlineEditRequest(input=build_patch_from_source(cast(str, third.content), 'rejected'))
             )
@@ -204,7 +204,7 @@ def test_hashline_allows_unrelated_current_change_but_rejects_changed_anchor(tmp
         current_receipt = current.observation
         assert current_receipt is not None
         source.write_text('one\nstale\nthree\nexternal\n')
-        with pytest.raises(WorkspaceObservedLineChangedError, match='source.txt:2'):
+        with pytest.raises(WorkspaceHashlineRejectedError, match='source.txt:2'):
             await workspace.files.apply_hashline(
                 HashlineEditRequest(
                     input=build_replacement(

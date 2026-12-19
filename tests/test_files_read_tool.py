@@ -7,7 +7,7 @@ from pytest_mock import MockerFixture
 from read_support import create_core_read
 
 from ovid_native.files import HashlineEditRequest, WorkspaceFileReadRequest
-from ovid_native.workspace.errors import WorkspaceUnseenLineError
+from ovid_native.workspace.errors import WorkspaceHashlineRejectedError
 from ovid_native.workspace.policy import WorkspacePolicy
 from ovid_native.workspace.service import NativeWorkspaceSession
 
@@ -98,7 +98,7 @@ def test_long_reads_fit_the_output_limit_and_observe_only_the_returned_lines(tmp
         assert rows[-1] == f'[Read limit reached. Continue with big.txt:{last + 1}-300]'
         assert (result.metadata['truncated'], result.metadata['resource']['visible_ranges']) == (True, [[1, last]])
         assert result.metadata['resource']['observations'][0]['visible_ranges'] == [[1, last]]
-        with pytest.raises(WorkspaceUnseenLineError, match=f'big.txt:{last + 1}'):
+        with pytest.raises(WorkspaceHashlineRejectedError, match=f'big.txt:{last + 1}'):
             await workspace.files.apply_hashline(HashlineEditRequest(input=patch))
         assert len(tree) <= 4_000
         assert tree.splitlines()[-1].startswith('[Read limit reached. Continue with tree:')

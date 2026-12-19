@@ -58,6 +58,22 @@ class WorkspaceObservedLineChangedError(WorkspaceObservationError):
     pass
 
 
+class WorkspaceHashlineRejectedError(WorkspaceObservationError):
+    def __init__(self, message: str, *, path: str, tag: str, rows: tuple[tuple[int, str, str], ...]) -> None:
+        lines = [message, f'Current rows of {path}#{tag}:']
+        previous = 0
+        for number, short_hash, text in rows:
+            if previous and number > previous + 1:
+                lines.append('…')
+            lines.append(f'{number}:{short_hash}|{text}')
+            previous = number
+        lines.append('Send the edit again with this tag. Do not read the file again.')
+        super().__init__('\n'.join(lines))
+        self.path = path
+        self.tag = tag
+        self.rows = rows
+
+
 class WorkspaceStaleError(WorkspaceError):
     pass
 
@@ -95,6 +111,7 @@ _ERROR_TRANSLATOR = NativeErrorTranslator(
         _native.NativeWorkspaceEditModeError: WorkspaceEditModeError,
         _native.NativeWorkspacePatchError: WorkspacePatchError,
         _native.NativeWorkspacePartialCommitError: WorkspaceError,
+        _native.NativeWorkspaceHashlineRejectedError: WorkspaceError,
         _native.NativeWorkspaceWriteError: WorkspaceWriteError,
         _native.NativeWorkspacePathError: WorkspacePathError,
         _native.NativeWorkspaceClosedError: WorkspaceClosedError,
@@ -106,4 +123,7 @@ def translate_native_workspace_error(error: Exception) -> WorkspaceError:
     if isinstance(error, _native.NativeWorkspacePartialCommitError):
         _, landed, pending, _ = error.args
         return WorkspacePartialCommitError(landed=tuple(landed), pending=tuple(pending))
+    if isinstance(error, _native.NativeWorkspaceHashlineRejectedError):
+        message, path, tag, rows = error.args
+        return WorkspaceHashlineRejectedError(message, path=path, tag=tag, rows=tuple(rows))
     return _ERROR_TRANSLATOR(error)

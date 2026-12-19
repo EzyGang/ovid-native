@@ -9,7 +9,7 @@ from read_support import create_core_read
 
 from ovid_native.files.models import HashlineEditRequest
 from ovid_native.files.rehydration import collect_receipts_from_tool_results
-from ovid_native.workspace.errors import WorkspaceObservationNotFoundError, WorkspaceUnseenLineError
+from ovid_native.workspace.errors import WorkspaceHashlineRejectedError, WorkspaceObservationNotFoundError
 from ovid_native.workspace.policy import WorkspacePolicy
 from ovid_native.workspace.rehydration import WorkspaceRehydrationReport
 from ovid_native.workspace.service import NativeWorkspaceSession
@@ -90,7 +90,7 @@ def test_rehydration_authorizes_only_rendered_lines(tmp_path: Path) -> None:
 
         await workspace.observations.rehydrate(collect_receipts_from_tool_results([metadata]))
 
-        with pytest.raises(WorkspaceUnseenLineError, match='source.txt:3'):
+        with pytest.raises(WorkspaceHashlineRejectedError, match='source.txt:3'):
             await workspace.files.apply_hashline(
                 HashlineEditRequest(input=build_line_replacement(header, third, 'rejected'))
             )

@@ -10,6 +10,7 @@ mod hashline_apply;
 mod hashline_block;
 mod hashline_locator;
 mod hashline_plan;
+mod hashline_rejection;
 mod hashline_stage;
 pub(crate) mod hashline_types;
 mod journal;
