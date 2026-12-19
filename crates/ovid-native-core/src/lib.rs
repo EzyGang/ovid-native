@@ -32,7 +32,7 @@ mod workspace;
 pub use control::{Cancellation, WorkControl, WorkStopped};
 pub use digest::compute_sha256;
 pub use error::WorkspaceError;
-pub use observation_types::{Authorization, LineRange, ObservationReceipt, RenderedLine};
+pub use observation_types::{Authorization, EditSpan, LineRange, ObservationReceipt, RenderedLine};
 pub use observations::ObservationLedger;
 pub use ovid_native_process::ProcessScope;
 pub use path::{

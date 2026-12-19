@@ -2,8 +2,8 @@ use std::fs;
 use std::path::PathBuf;
 
 use ovid_native_core::{
-    LineRange, NormalizedText, ObservationReceipt, Workspace, WorkspacePolicy, compute_sha256,
-    resolve_contained_file,
+    Authorization, EditSpan, LineRange, NormalizedText, ObservationReceipt, Workspace,
+    WorkspacePolicy, compute_sha256, resolve_contained_file,
 };
 
 use crate::files::MutationContext;
@@ -54,6 +54,7 @@ pub(crate) fn record_post_edit(
     text: &NormalizedText,
     generation: u64,
     changed: Option<LineRange>,
+    carried: Option<(&Authorization, EditSpan)>,
     policy: &WorkspacePolicy,
 ) -> Result<Option<PostEditSource>, WorkspaceError> {
     if text.source.len() as u64 > policy.max_observation_file_bytes {
@@ -72,17 +73,24 @@ pub(crate) fn record_post_edit(
     };
     let lines = render_bounded(text, &ranges, budget);
     let complete_presentation = lines.len() == text.count_lines();
-    let observation = workspace.lock_observations()?.record(
-        path,
-        text,
-        generation,
-        &lines,
-        complete_presentation,
-        (
-            policy.max_observation_entries,
-            policy.max_observation_store_bytes,
-        ),
-    )?;
+    let retention = (
+        policy.max_observation_entries,
+        policy.max_observation_store_bytes,
+    );
+    let mut ledger = workspace.lock_observations()?;
+    let observation = match carried {
+        Some(carried) => {
+            ledger.record_carried(path, text, generation, &lines, carried, retention)?
+        }
+        None => ledger.record(
+            path,
+            text,
+            generation,
+            &lines,
+            complete_presentation,
+            retention,
+        )?,
+    };
 
     Ok(Some(PostEditSource {
         path: path.to_owned(),
@@ -97,14 +105,48 @@ pub(crate) fn record_edit(
     path: &str,
     text: &NormalizedText,
     changed: Option<LineRange>,
+    carried: Option<(&Authorization, EditSpan)>,
     policy: &WorkspacePolicy,
 ) -> Result<RecordedEdit, WorkspaceError> {
     let (file_generation, revision) = workspace.mark_file_changed(path)?;
-    let post = record_post_edit(workspace, path, text, file_generation, changed, policy)?;
+    let post = record_post_edit(
+        workspace,
+        path,
+        text,
+        file_generation,
+        changed,
+        carried,
+        policy,
+    )?;
     Ok(RecordedEdit {
         file_generation,
         revision,
         post,
+    })
+}
+
+pub(crate) fn find_edit_span(before: &str, after: &str) -> Option<EditSpan> {
+    if before == after {
+        return None;
+    }
+    let old_count = before.lines().count();
+    let new_count = after.lines().count();
+    let prefix = before
+        .lines()
+        .zip(after.lines())
+        .take_while(|(left, right)| left == right)
+        .count();
+    let suffix = before
+        .lines()
+        .rev()
+        .zip(after.lines().rev())
+        .take(old_count.min(new_count) - prefix)
+        .take_while(|(left, right)| left == right)
+        .count();
+    Some(EditSpan {
+        start: prefix + 1,
+        old_end: old_count - suffix,
+        new_end: new_count - suffix,
     })
 }
 

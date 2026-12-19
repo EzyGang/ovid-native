@@ -3,14 +3,16 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use ovid_native_core::{LineRange, NormalizedText, Workspace, compute_sha256, resolve_new_file};
+use ovid_native_core::{
+    Authorization, EditSpan, LineRange, NormalizedText, Workspace, compute_sha256, resolve_new_file,
+};
 
 use crate::files::MutationContext;
 use crate::workspace::WorkspaceError;
 use crate::workspace::journal::JournalEntry;
 use crate::workspace::patch::{PatchOperation, PatchOperationKind};
 use crate::workspace::unified_diff::apply_unified_diff;
-use crate::workspace::workflows::{load_complete_file, load_current};
+use crate::workspace::workflows::{find_edit_span, load_complete_file, load_current};
 
 #[derive(Debug)]
 pub(super) enum PreparedOperation {
@@ -26,6 +28,7 @@ pub(super) enum PreparedOperation {
         text: NormalizedText,
         bytes: Vec<u8>,
         changed: Option<LineRange>,
+        carried: Option<Box<(Authorization, EditSpan)>>,
     },
     Delete {
         path: String,
@@ -178,6 +181,8 @@ impl PatchOperation {
                 ))
             })
             .transpose()?;
+        let carried = find_edit_span(&current.source, &text.source)
+            .map(|span| Box::new((authorization, span)));
         Ok(PreparedOperation::Update {
             path: self.path.clone(),
             target,
@@ -186,6 +191,7 @@ impl PatchOperation {
             text,
             bytes,
             changed,
+            carried,
         })
     }
 

@@ -13,6 +13,7 @@ mod hashline;
 mod hashline_rejection;
 mod journal;
 mod observation;
+mod observation_carry;
 mod rehydration;
 mod workflow;
 

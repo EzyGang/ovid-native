@@ -10,13 +10,13 @@ use crate::workspace::{
     replace_text_file,
 };
 
-fn capture_context(files: &FilesState, mode: &str) -> MutationContext {
+pub(super) fn capture_context(files: &FilesState, mode: &str) -> MutationContext {
     files
         .capture_mutation(Some(mode.to_owned()))
         .expect("mutation")
 }
 
-fn capture_write_context(files: &FilesState) -> MutationContext {
+pub(super) fn capture_write_context(files: &FilesState) -> MutationContext {
     let policy = files.workspace().get_policy().expect("policy");
     let edit_policy = files.get_edit_policy().expect("edit policy");
     MutationContext::write(policy, edit_policy, Cancellation::new())

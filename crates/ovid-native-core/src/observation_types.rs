@@ -22,6 +22,20 @@ impl std::fmt::Display for LineRange {
     }
 }
 
+/// The lines that an edit changed, as one span in the old text and one span in the new text.
+///
+/// The lines before `start` and the lines after the span are identical in both texts. A span
+/// with an end of `start - 1` is empty: the edit only inserted or only removed lines.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EditSpan {
+    /// The first changed line in the old text and in the new text.
+    pub start: usize,
+    /// The last changed line of the old text.
+    pub old_end: usize,
+    /// The last changed line of the new text.
+    pub new_end: usize,
+}
+
 /// One line that a reader saw.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RenderedLine {
@@ -108,6 +122,28 @@ impl Authorization {
         }
 
         Ok(())
+    }
+
+    pub(crate) fn carry_lines(
+        &self,
+        text: &NormalizedText,
+        span: EditSpan,
+    ) -> HashMap<usize, String> {
+        self.line_digests
+            .iter()
+            .filter_map(|(&line, digest)| {
+                let moved = if line < span.start {
+                    line
+                } else if line > span.old_end {
+                    (line - span.old_end).checked_add(span.new_end)?
+                } else {
+                    return None;
+                };
+                // A tag can name older content, so each carried line must still match.
+                let current = text.get_line(moved)?;
+                (compute_sha256(current.as_bytes()) == *digest).then(|| (moved, digest.clone()))
+            })
+            .collect()
     }
 }
 

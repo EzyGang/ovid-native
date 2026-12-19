@@ -3,7 +3,7 @@ mod retention;
 use std::collections::{HashMap, HashSet};
 
 use crate::observation_types::{
-    Authorization, ObservationReceipt, RenderedLine, build_line_ranges,
+    Authorization, EditSpan, ObservationReceipt, RenderedLine, build_line_ranges,
 };
 use crate::{NormalizedText, WorkspaceError, compute_sha256};
 
@@ -53,6 +53,55 @@ impl ObservationLedger {
         complete_presentation: bool,
         retention: (usize, usize),
     ) -> Result<ObservationReceipt, WorkspaceError> {
+        let line_digests = digest_rendered(text, rendered);
+        self.insert_lines(
+            path,
+            text,
+            generation,
+            line_digests,
+            complete_presentation,
+            retention,
+        )
+    }
+
+    /// Records the `rendered` lines of the edited `text` and carries the observed lines over.
+    ///
+    /// `carried` is the authorization of the edit and the span that the edit changed. Each line
+    /// of the authorization outside the span moves to its line in `text` when the line content is
+    /// unchanged. The entry is complete when it holds every line of `text`. Returns the same
+    /// errors as [`ObservationLedger::record`].
+    pub fn record_carried(
+        &mut self,
+        path: &str,
+        text: &NormalizedText,
+        generation: u64,
+        rendered: &[RenderedLine],
+        carried: (&Authorization, EditSpan),
+        retention: (usize, usize),
+    ) -> Result<ObservationReceipt, WorkspaceError> {
+        let (authorization, span) = carried;
+        let mut line_digests = authorization.carry_lines(text, span);
+        line_digests.extend(digest_rendered(text, rendered));
+        let complete_presentation = line_digests.len() == text.count_lines();
+        self.insert_lines(
+            path,
+            text,
+            generation,
+            line_digests,
+            complete_presentation,
+            retention,
+        )
+    }
+
+    fn insert_lines(
+        &mut self,
+        path: &str,
+        text: &NormalizedText,
+        generation: u64,
+        line_digests: HashMap<usize, String>,
+        complete_presentation: bool,
+        retention: (usize, usize),
+    ) -> Result<ObservationReceipt, WorkspaceError> {
         let (max_entries, max_bytes) = retention;
         let digest = compute_sha256(text.source.as_bytes());
         let tag = digest[..4].to_ascii_uppercase();
@@ -63,7 +112,7 @@ impl ObservationLedger {
         let key = (path.to_owned(), digest.clone());
         if let Some(entry) = self.entries.get_mut(&key) {
             self.retained_bytes = self.retained_bytes.saturating_sub(entry.retained_bytes);
-            merge_rendered(entry, text, rendered);
+            entry.line_digests.extend(line_digests);
             entry.receipt.visible_ranges = build_line_ranges(entry.line_digests.keys().copied());
             entry.receipt.complete_presentation |= complete_presentation;
             entry.receipt.generation = generation;
@@ -71,12 +120,6 @@ impl ObservationLedger {
             entry.retained_bytes = compute_retained_size(path, entry.line_digests.len());
             self.retained_bytes = self.retained_bytes.saturating_add(entry.retained_bytes);
         } else {
-            let mut line_digests = HashMap::new();
-            for line in rendered {
-                if let Some(source) = text.get_line(line.number) {
-                    line_digests.insert(line.number, compute_sha256(source.as_bytes()));
-                }
-            }
             let receipt = ObservationReceipt {
                 path: path.to_owned(),
                 tag,
@@ -234,12 +277,12 @@ impl ObservationLedger {
     }
 }
 
-fn merge_rendered(entry: &mut ObservationEntry, text: &NormalizedText, rendered: &[RenderedLine]) {
-    for line in rendered {
-        if let Some(source) = text.get_line(line.number) {
-            entry
-                .line_digests
-                .insert(line.number, compute_sha256(source.as_bytes()));
-        }
-    }
+fn digest_rendered(text: &NormalizedText, rendered: &[RenderedLine]) -> HashMap<usize, String> {
+    rendered
+        .iter()
+        .filter_map(|line| {
+            let source = text.get_line(line.number)?;
+            Some((line.number, compute_sha256(source.as_bytes())))
+        })
+        .collect()
 }
