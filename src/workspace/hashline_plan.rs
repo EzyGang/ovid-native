@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use ovid_native_core::{
-    Authorization, NormalizedText, Workspace, compute_sha256, normalize_relative, resolve_new_file,
+    Authorization, NormalizedText, Workspace, compute_sha256, resolve_new_file,
 };
 
 use crate::files::MutationContext;
@@ -36,7 +36,7 @@ pub(crate) fn build_plan(
     let mut prepared = Vec::new();
     for section in sections {
         context.ensure_active()?;
-        let path = normalize_relative(&section.path)?;
+        let path = workspace.normalize_path(&section.path)?;
         if !seen_paths.insert(path.clone()) {
             return Err(WorkspaceError::Patch(format!(
                 "duplicate Hashline file section: {}",
@@ -82,7 +82,7 @@ fn prepare_section(
             )),
             other => other,
         })?;
-    let (destination, remove) = read_file_directives(section, path)?;
+    let (destination, remove) = read_file_directives(workspace, section, path)?;
     let whole_file = remove || destination.is_some();
     let authorization = authorize_section(workspace, section, path, &current, whole_file)?;
     let scope = AnchorScope {
@@ -110,6 +110,7 @@ fn prepare_section(
 }
 
 fn read_file_directives(
+    workspace: &Workspace,
     section: &HashlineSection,
     path: &str,
 ) -> Result<(Option<String>, bool), WorkspaceError> {
@@ -134,7 +135,7 @@ fn read_file_directives(
     let destination = directives
         .first()
         .and_then(|operation| operation.destination.as_deref())
-        .map(normalize_relative)
+        .map(|destination| workspace.normalize_path(destination))
         .transpose()?;
     let remove = directives
         .first()

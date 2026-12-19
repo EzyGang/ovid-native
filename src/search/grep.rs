@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -33,7 +34,11 @@ pub(crate) fn grep(
     request: GrepRequest,
 ) -> Result<NativeGrepResult, SearchError> {
     let scan = ScanRequest {
-        selections: request.paths.clone(),
+        selections: request
+            .paths
+            .iter()
+            .map(|path| workspace.strip_root(path).map(Cow::into_owned))
+            .collect::<Result<_, _>>()?,
         include_hidden: request.include_hidden,
         respect_gitignore: request.respect_gitignore,
         exclude_directories: request.exclude_directories.clone(),

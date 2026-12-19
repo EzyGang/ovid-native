@@ -184,18 +184,16 @@ def test_real_agent_recovers_from_native_read_errors(tmp_path: Path, mocker: Moc
         if not returns:
             return ModelResponse(parts=[ToolCallPart('read', {'path': 'missing.txt'})])
         result = returns[-1]
-        resource = result.metadata['resource']
         if len(returns) == 1:
-            assert resource['status'] == 'error'
-            assert resource['error_type'] == 'WorkspacePathError'
+            assert result.outcome == 'failed'
             assert 'cannot inspect missing.txt' in result.content
             return ModelResponse(parts=[ToolCallPart('read', {'path': 'source.txt:1+x'})])
         if len(returns) == 2:
-            assert resource['status'] == 'error'
-            assert resource['error_type'] == 'WorkspaceReadError'
+            assert result.outcome == 'failed'
             assert 'Invalid read selector' in result.content
             return ModelResponse(parts=[ToolCallPart('read', {'path': 'source.txt'})])
-        assert resource['status'] == 'ok'
+        assert result.outcome == 'success'
+        assert result.metadata['resource']['status'] == 'ok'
         assert '1:recovered' in result.content
         return ModelResponse(parts=[TextPart('recovered after native read errors')])
 

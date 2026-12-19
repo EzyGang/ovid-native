@@ -1,4 +1,4 @@
-use ovid_native_core::{RenderedLine, Workspace, compute_sha256, normalize_relative};
+use ovid_native_core::{RenderedLine, Workspace, compute_sha256};
 
 use crate::workspace::WorkspaceError;
 use crate::workspace::line_hash::compute_short_line_hash;
@@ -24,7 +24,7 @@ pub(crate) fn rehydrate_observation(
 ) -> Result<RehydrationStatus, WorkspaceError> {
     workspace.ensure_open()?;
     let policy = workspace.get_policy()?.policy;
-    let Ok(path) = normalize_relative(path) else {
+    let Ok(path) = workspace.normalize_path(path) else {
         return Ok(RehydrationStatus::Stale);
     };
     let Ok((_, text)) = load_current(workspace, &path, &policy) else {

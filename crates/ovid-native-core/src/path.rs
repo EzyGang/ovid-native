@@ -1,7 +1,56 @@
+use std::borrow::Cow;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use crate::WorkspaceError;
+use crate::{Workspace, WorkspaceError};
+
+impl Workspace {
+    /// Normalizes a file path with [`normalize_relative`] after [`Workspace::strip_root`].
+    pub fn normalize_path(&self, value: &str) -> Result<String, WorkspaceError> {
+        normalize_relative(&self.strip_root(value)?)
+    }
+
+    /// Normalizes a directory path with [`normalize_relative_directory`] after
+    /// [`Workspace::strip_root`].
+    pub fn normalize_directory_path(&self, value: &str) -> Result<String, WorkspaceError> {
+        normalize_relative_directory(&self.strip_root(value)?)
+    }
+
+    /// Makes an absolute `value` below the canonical root or the configured root relative.
+    ///
+    /// The root itself becomes `.`. A relative `value` stays unchanged. Returns
+    /// [`WorkspaceError::Path`] for an absolute `value` outside both root forms.
+    pub fn strip_root<'a>(&self, value: &'a str) -> Result<Cow<'a, str>, WorkspaceError> {
+        if !value.starts_with(['/', '\\']) && !Path::new(value).is_absolute() {
+            return Ok(Cow::Borrowed(value));
+        }
+
+        let separators = value.replace('\\', "/");
+        let path = Path::new(&separators);
+        let canonical = self.root().to_string_lossy();
+        // Windows canonicalization gives a `\\?\C:\` root, which never prefixes a `C:\` path.
+        let drive_root = canonical
+            .strip_prefix(r"\\?\")
+            .filter(|rest| !rest.starts_with(r"UNC\"))
+            .map(Path::new);
+        let roots = [Some(self.root()), drive_root, Some(self.configured_root())];
+        for root in roots.into_iter().flatten() {
+            if let Ok(relative) = path.strip_prefix(root) {
+                let relative = relative.to_string_lossy();
+                return Ok(Cow::Owned(if relative.is_empty() {
+                    ".".to_owned()
+                } else {
+                    relative.into_owned()
+                }));
+            }
+        }
+
+        Err(WorkspaceError::Path(format!(
+            "path is outside the workspace root {}: {value}",
+            self.configured_root().display()
+        )))
+    }
+}
 
 pub(crate) fn resolve_canonical_root(value: &str) -> Result<PathBuf, WorkspaceError> {
     if value.contains('\0') {

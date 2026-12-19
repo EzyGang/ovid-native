@@ -18,8 +18,9 @@ put_register: "PUT" _WS locator (_WS REGISTER)? _NL
 cut: "CUT" _WS cut_locator (_WS REGISTER)? _NL
 remove: "REM" _NL
 move: "MV" _WS destination _NL
-?locator: range | block | before | after_block | after | beginning | ending
-?cut_locator: range | block
+?locator: line | range | block | before | after_block | after | beginning | ending
+?cut_locator: line | range | block
+line: LINE_HASH                       -> single_line
 range: LINE_HASH ".=" LINE_HASH      -> inclusive_range
 block: LINE_HASH "*"                  -> syntax_block
 before: "<" LINE_HASH                 -> before_line
@@ -142,6 +143,8 @@ def _parse_locator(tree: Tree[Any]) -> _Locator:
         return _Locator(kind='put_end')
 
     start, start_hash = _parse_line_hash(cast(Token, tree.children[0]))
+    if kind == 'single_line':
+        return _Locator('put_range', start, start_hash, start, start_hash)
     if kind == 'inclusive_range':
         end, end_hash = _parse_line_hash(cast(Token, tree.children[1]))
         return _Locator('put_range', start, start_hash, end, end_hash)

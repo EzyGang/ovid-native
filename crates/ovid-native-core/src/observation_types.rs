@@ -11,6 +11,17 @@ pub struct LineRange {
     pub end: usize,
 }
 
+/// Formats a single-line range as `N` and a longer range as `A-B`.
+impl std::fmt::Display for LineRange {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.start == self.end {
+            write!(formatter, "{}", self.start)
+        } else {
+            write!(formatter, "{}-{}", self.start, self.end)
+        }
+    }
+}
+
 /// One line that a reader saw.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RenderedLine {

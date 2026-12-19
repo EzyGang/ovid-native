@@ -1,5 +1,6 @@
 from typing import Any, cast
 
+from ovid_core.errors import ToolExecutionError
 from ovid_core.read import Resource, ResourceLimits, ResourceReadError, ResourceRequest, ResourceSource, ResourceSpec
 from ovid_core.tools.base import ToolExecutionContext
 from pydantic import JsonValue
@@ -59,6 +60,9 @@ class WorkspaceFileSchemeHandler:
             return await self._read_script_text(url, ranges, presentation, limits.output_chars)
 
         content, metadata = await self._read(url, ranges, presentation, limits.output_chars)
+        if metadata.get('status') == 'error':
+            raise ToolExecutionError(content)
+
         offset, total = _get_read_window(metadata)
         return Resource(
             text=content,
