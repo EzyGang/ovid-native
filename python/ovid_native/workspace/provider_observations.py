@@ -223,9 +223,9 @@ class ProviderWorkspaceObservationService:
 
 def _normalize_path(path: str, root: Path | None) -> str:
     separators = path.replace('\\', '/')
-    if root is not None and separators.startswith('/'):
+    if root is not None and (separators.startswith('/') or Path(separators).is_absolute()):
         if not Path(separators).is_relative_to(root):
-            raise WorkspacePathError(f'Path is outside the workspace root {root}: {path}')
+            raise WorkspacePathError(f'path is outside the workspace root {root}: {path}')
         separators = Path(separators).relative_to(root).as_posix()
     windows_prefix = len(separators) >= 2 and separators[0].isalpha() and separators[1] == ':'
     if not separators or '\0' in separators or separators.startswith('/') or windows_prefix:

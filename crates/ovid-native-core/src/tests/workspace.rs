@@ -53,11 +53,19 @@ fn absolute_drive_paths_inside_the_root_become_relative() {
     let root = parent.path().join("root");
     std::fs::create_dir(&root).expect("root");
     let workspace = Workspace::new(&root.to_string_lossy(), None).expect("workspace");
+    let verbatim_root = root.canonicalize().expect("canonical root");
+    let verbatim = Workspace::new(&verbatim_root.to_string_lossy(), None).expect("workspace");
 
     let inside = workspace.normalize_path(&format!("{}\\src\\x.rs", root.display()));
     let outside = workspace.normalize_path(&format!("{}\\x.rs", parent.path().display()));
+    let verbatim_text = verbatim_root.to_string_lossy();
+    let drive_root = verbatim_text
+        .strip_prefix(r"\\?\")
+        .expect("verbatim drive root");
+    let drive_path = verbatim.normalize_path(&format!("{drive_root}\\src\\x.rs"));
 
     assert_eq!(inside.expect("inside"), "src/x.rs");
+    assert_eq!(drive_path.expect("drive path"), "src/x.rs");
     assert!(matches!(outside, Err(WorkspaceError::Path(message))
         if message.contains("outside the workspace root")));
 }

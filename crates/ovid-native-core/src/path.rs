@@ -27,7 +27,14 @@ impl Workspace {
 
         let separators = value.replace('\\', "/");
         let path = Path::new(&separators);
-        for root in [self.root(), self.configured_root()] {
+        let canonical = self.root().to_string_lossy();
+        // Windows canonicalization gives a `\\?\C:\` root, which never prefixes a `C:\` path.
+        let drive_root = canonical
+            .strip_prefix(r"\\?\")
+            .filter(|rest| !rest.starts_with(r"UNC\"))
+            .map(Path::new);
+        let roots = [Some(self.root()), drive_root, Some(self.configured_root())];
+        for root in roots.into_iter().flatten() {
             if let Ok(relative) = path.strip_prefix(root) {
                 let relative = relative.to_string_lossy();
                 return Ok(Cow::Owned(if relative.is_empty() {

@@ -25,9 +25,10 @@ def test_file_tools_accept_absolute_paths_inside_either_root_form(tmp_path: Path
         )
         observed = await workspace.files.read_file(WorkspaceFileReadRequest(path=f'{base}/new.txt'))
         assert observed.observation is not None
+        header = f'{base}/new.txt'.replace('\\', '\\\\').replace(']', '\\]')
         await workspace.files.apply_hashline(
             HashlineEditRequest(
-                input=f'*** Begin Patch\n[{base}/new.txt#{observed.observation.tag}]\n'
+                input=f'*** Begin Patch\n[{header}#{observed.observation.tag}]\n'
                 f'PUT 2:{observed.lines[1].short_hash}:\n+TWO\n*** End Patch\n'
             )
         )

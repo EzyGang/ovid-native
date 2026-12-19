@@ -1,4 +1,5 @@
 import asyncio
+import re
 from hashlib import sha256
 from pathlib import Path
 
@@ -74,19 +75,23 @@ def test_provider_observations_retain_full_line_digests(mocker: MockerFixture) -
     asyncio.run(run())
 
 
-def test_provider_observations_map_absolute_paths_inside_the_root(mocker: MockerFixture) -> None:
+def test_provider_observations_map_absolute_paths_inside_the_root(tmp_path: Path, mocker: MockerFixture) -> None:
     async def run() -> None:
         files = mocker.Mock()
         files.read_file = mocker.AsyncMock(return_value=_build_read_result())
-        service = ProviderWorkspaceObservationService(files, session_id=WorkspaceSessionId('outer'), root=Path('/work'))
+        service = ProviderWorkspaceObservationService(files, session_id=WorkspaceSessionId('outer'), root=tmp_path)
+        inside = str(tmp_path / 'source.py')
+        outside = str(tmp_path.parent / 'source.py')
         observed = await service.observe_claims(
-            path='/work/source.py', claims=((1, 'alpha'),), spans=((1, 0, 1, 5),), complete_presentation=False
+            path=inside, claims=((1, 'alpha'),), spans=((1, 0, 1, 5),), complete_presentation=False
         )
 
         assert files.read_file.await_args.args[0].path == 'source.py'
-        assert (await service.resolve_observation('/work/source.py', 'abcd')) == observed.observation
-        with pytest.raises(WorkspacePathError, match='outside the workspace root /work: /other/source.py'):
-            await service.resolve_observation('/other/source.py', 'abcd')
+        assert (await service.resolve_observation(inside, 'abcd')) == observed.observation
+        with pytest.raises(
+            WorkspacePathError, match=f'^{re.escape(f"path is outside the workspace root {tmp_path}: {outside}")}$'
+        ):
+            await service.resolve_observation(outside, 'abcd')
 
     asyncio.run(run())
 
