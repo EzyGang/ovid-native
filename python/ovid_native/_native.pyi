@@ -2,7 +2,7 @@ from pathlib import Path
 from types import CapsuleType
 from typing import Literal
 
-type NativeCommandResult = tuple[str, str, int, int | None, bool, int, int, int, int, str | None]
+type NativeCommandResult = tuple[str, str, int, int | None, bool, int, int, int, int, str | None, bool]
 type NativeCommandReapReport = tuple[list[tuple[int, str | None, str]], int]
 type NativeCommandJobSnapshot = tuple[
     int, Literal['running', 'exited', 'failed', 'timed_out', 'killed'], int | None, str, str, int, int, int, int

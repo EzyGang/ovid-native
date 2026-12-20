@@ -138,6 +138,43 @@ fn scope_keeps_children_in_one_group_apart_from_the_host() {
     });
 }
 
+#[cfg(unix)]
+#[test]
+fn scope_spawn_starts_a_new_group_when_the_last_member_leaves_during_the_spawn() {
+    let runtime = COMMAND_RUNTIME.as_ref().expect("runtime should start");
+    let started = Instant::now();
+    let mut delay = Duration::ZERO;
+
+    runtime.block_on(async {
+        while started.elapsed() < Duration::from_secs(2) {
+            let scope = ProcessScope::default();
+            let (mut leader, _) = scope
+                .spawn(Command::new("true"), false)
+                .expect("leader should start");
+            let reaped = tokio::spawn(async move { leader.wait().await });
+            let paused = Instant::now();
+            while paused.elapsed() < delay {
+                std::hint::spin_loop();
+            }
+
+            let (mut follower, _) = scope
+                .spawn(Command::new("true"), false)
+                .expect("a spawn into an ending group should start");
+
+            follower.wait().await.expect("follower should be reaped");
+            reaped
+                .await
+                .expect("leader waiter should join")
+                .expect("leader should be reaped");
+            delay = if delay >= Duration::from_millis(2) {
+                Duration::ZERO
+            } else {
+                delay + Duration::from_micros(20)
+            };
+        }
+    });
+}
+
 const SLEEPER_ARGUMENTS: [&str; 3] = [
     "--exact",
     "command::tests::command_child_sleeps",

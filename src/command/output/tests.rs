@@ -1,10 +1,12 @@
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, PipeReader, Read, Write};
+use std::sync::{Arc, mpsc};
+use std::thread;
 
 use tempfile::TempDir;
 
 use crate::command::CommandError;
-use crate::command::output::{CapturedOutput, OutputArtifact, capture};
+use crate::command::output::{CapturedOutput, OutputArtifact, OutputCapture};
 
 struct FailingReader;
 
@@ -26,6 +28,23 @@ impl Read for ChunkedReader<'_> {
         buffer[..length].copy_from_slice(chunk);
         self.bytes = rest;
         Ok(length)
+    }
+}
+
+struct SignallingReader {
+    first: Option<&'static [u8]>,
+    pushed: mpsc::Sender<()>,
+    rest: PipeReader,
+}
+
+impl Read for SignallingReader {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if let Some(first) = self.first.take() {
+            buffer[..first.len()].copy_from_slice(first);
+            return Ok(first.len());
+        }
+        let _ = self.pushed.send(());
+        self.rest.read(buffer)
     }
 }
 
@@ -237,6 +256,53 @@ fn capture_creates_the_artifact_file_for_the_owner_only() {
     assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
 }
 
+#[test]
+fn take_returns_the_output_so_far_and_the_read_drops_later_bytes() {
+    let (rest, mut writer) = io::pipe().expect("pipe should open");
+    let (pushed, first_pushed) = mpsc::channel();
+    let output = Arc::new(OutputCapture::new(0, 10, None));
+    let reading = Arc::clone(&output);
+    let reader = thread::spawn(move || {
+        reading.read(SignallingReader {
+            first: Some(b"before"),
+            pushed,
+            rest,
+        });
+    });
+    first_pushed
+        .recv()
+        .expect("the first chunk should be pushed");
+
+    let taken = output.take().expect("take should succeed");
+    writer
+        .write_all(&[b'x'; 1 << 20])
+        .expect("the read should drain later bytes");
+    drop(writer);
+    reader.join().expect("the read should end");
+
+    assert_eq!(
+        taken,
+        CapturedOutput {
+            open: true,
+            ..build_captured_output("", "before", 0)
+        }
+    );
+}
+
+fn capture<R>(
+    reader: R,
+    head_limit: usize,
+    output_limit: usize,
+    artifact: Option<OutputArtifact>,
+) -> Result<CapturedOutput, CommandError>
+where
+    R: Read,
+{
+    let output = OutputCapture::new(head_limit, output_limit, artifact);
+    output.read(reader);
+    output.take()
+}
+
 fn build_printed(length: usize) -> Vec<u8> {
     (0..length).map(|index| b'a' + (index % 26) as u8).collect()
 }
@@ -256,5 +322,6 @@ fn build_captured_output(head: &str, tail: &str, omitted_bytes: u64) -> Captured
         artifact_bytes: 0,
         artifact_dropped_bytes: 0,
         artifact_error: None,
+        open: false,
     }
 }

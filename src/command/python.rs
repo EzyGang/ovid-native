@@ -22,6 +22,7 @@ type NativeCommandResult = (
     u64,
     u64,
     Option<String>,
+    bool,
 );
 
 python_errors! {
@@ -156,5 +157,6 @@ fn convert_result_to_tuple(result: CommandResult) -> NativeCommandResult {
         result.artifact_bytes,
         result.artifact_dropped_bytes,
         result.artifact_error,
+        result.output_open,
     )
 }

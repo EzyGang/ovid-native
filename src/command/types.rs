@@ -27,6 +27,9 @@ pub(crate) struct CommandResult {
     pub artifact_bytes: u64,
     pub artifact_dropped_bytes: u64,
     pub artifact_error: Option<String>,
+    /// True when a background process still held the output when the command returned. The
+    /// result then does not contain the output that the process prints later.
+    pub output_open: bool,
     pub exit_code: Option<i32>,
     pub timed_out: bool,
     pub wall_time_ms: u64,

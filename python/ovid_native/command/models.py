@@ -34,6 +34,7 @@ class WorkspaceCommandResult(BaseModel):
     artifact_bytes: int = Field(ge=0)
     artifact_dropped_bytes: int = Field(ge=0)
     artifact_error: str | None = None
+    output_open: bool = False
 
 
 type CommandJobStatus = Literal['running', 'exited', 'failed', 'timed_out', 'killed']

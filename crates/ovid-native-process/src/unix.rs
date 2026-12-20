@@ -20,13 +20,25 @@ pub(crate) fn spawn(
     kill_on_drop: bool,
 ) -> io::Result<(Child, Option<i32>)> {
     // The first process leads a new group. A group with no live member cannot be joined.
-    let joined = members.group.filter(|group| is_existing_group(*group));
+    let mut joined = members.group.filter(|group| is_existing_group(*group));
     command.process_group(joined.unwrap_or(0));
     #[cfg(target_os = "linux")]
     let command = configure_die_with_host(command);
     let mut command = tokio::process::Command::from(command);
     command.kill_on_drop(kill_on_drop);
-    let mut child = command.spawn()?;
+    let mut child = match command.spawn() {
+        // The last member can leave the group between the check and the spawn. The child then
+        // leads a new group.
+        Err(error)
+            if error.raw_os_error() == Some(libc::EPERM)
+                && joined.is_some_and(|group| !is_existing_group(group)) =>
+        {
+            joined = None;
+            command.process_group(0);
+            command.spawn()?
+        }
+        spawned => spawned?,
+    };
 
     let Some(group) = joined.or_else(|| child.id().and_then(|id| i32::try_from(id).ok())) else {
         let _ = child.start_kill();
