@@ -11,7 +11,7 @@ from ovid_native.workspace.errors import WorkspacePatchError
 HASHLINE_GRAMMAR = r"""
 start: _NL* (_envelope+ | section+)
 _envelope: "*** Begin Patch" _NL section+ "*** End Patch" _NL*
-section: header _NL statement+ _NL*
+section: header _NL statement* _NL*
 header: HEADER
 ?statement: put_body | put_register | cut | remove | move
 put_body: "PUT" _WS locator ":" _NL body+
@@ -82,10 +82,16 @@ def parse_hashline(value: str) -> list[_native.NativeHashlineSection]:
     operation_count = sum(len(section[2]) for section in sections)
     if operation_count > _MAX_OPERATIONS:
         raise WorkspacePatchError(f'Hashline input exceeds the {_MAX_OPERATIONS}-operation limit')
-    paths = [section[0] for section in sections]
-    if len(paths) != len(set(paths)):
-        raise WorkspacePatchError('Hashline input contains duplicate path sections')
-    return sections
+    merged: dict[str, _native.NativeHashlineSection] = {}
+    for path, tag, operations in sections:
+        first = merged.setdefault(path, (path, tag, []))
+        if first[1] != tag:
+            raise WorkspacePatchError(
+                f'Hashline input has sections of {path} with the tags {first[1]} and {tag}. '
+                'Put all statements for this file in one section with the newest tag.'
+            )
+        first[2].extend(operations)
+    return list(merged.values())
 
 
 def _build_parse_error(value: str, error: UnexpectedToken | UnexpectedCharacters) -> WorkspacePatchError:

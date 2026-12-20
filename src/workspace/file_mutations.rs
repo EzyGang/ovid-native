@@ -26,7 +26,8 @@ pub(crate) fn create_text_file(
     let parents_allowed = create_parents && context.edit_policy.create_parent_directories;
     if create_parents && !parents_allowed {
         return Err(WorkspaceError::Write(format!(
-            "workspace policy does not allow parent creation: {path}"
+            "The workspace policy does not allow parent folder creation: {path}. Create the \
+             parent folder first, for example with bash `mkdir -p`. Then write the file again."
         )));
     }
     context.ensure_active()?;

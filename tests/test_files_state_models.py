@@ -120,13 +120,13 @@ def test_edit_policy_state_versions_changes_and_mutations_capture_both_generatio
     ).build()
     initial = workspace.edit_policy.current
     captured = workspace.edit_mode.capture()
-    updated = workspace.edit_policy.update(create_parent_directories=True)
+    updated = workspace.edit_policy.update(create_parent_directories=False)
     unchanged = workspace.edit_policy.set(updated.policy)
     workspace.policy.update(max_read_bytes=1024)
     current = workspace.edit_mode.capture()
 
     assert initial == EditPolicyGeneration(policy=EditPolicy(allow_fuzzy_replace=True), generation=2)
-    assert updated.policy == EditPolicy(allow_fuzzy_replace=True, create_parent_directories=True)
+    assert updated.policy == EditPolicy(allow_fuzzy_replace=True, create_parent_directories=False)
     assert (updated.generation, unchanged.generation) == (3, 3)
     assert (captured.policy_generation, captured.edit_policy_generation) == (1, 2)
     assert (current.policy_generation, current.edit_policy_generation) == (2, 3)

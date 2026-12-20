@@ -42,7 +42,7 @@ class WorkspaceWriteRequest(BaseModel):
         pattern=r'^[0-9A-Fa-f]{4}$',
         description='For replace: the tag of a whole-file read (no line range), or of the latest write or edit result.',
     )
-    create_parents: bool = False
+    create_parents: bool = Field(default=False, description='For create: make the missing parent folders of the path.')
 
     @model_validator(mode='after')
     def validate_observation(self) -> Self:

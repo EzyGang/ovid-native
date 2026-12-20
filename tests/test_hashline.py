@@ -263,7 +263,7 @@ def test_hashline_parser_enforces_limits_boundaries_and_unique_sections() -> Non
         parse_hashline('x' * (1024 * 1024 + 1))
     with pytest.raises(WorkspacePatchError, match='1024-operation limit'):
         parse_hashline('*** Begin Patch\n[source.txt#ABCD]\n' + ('REM\n' * 1025) + '*** End Patch\n')
-    with pytest.raises(WorkspacePatchError, match='duplicate path sections'):
+    with pytest.raises(WorkspacePatchError, match='tags ABCD and 1234. Put all statements'):
         parse_hashline('*** Begin Patch\n[source.txt#ABCD]\nREM\n[source.txt#1234]\nREM\n*** End Patch\n')
     with pytest.raises(WorkspacePatchError, match='Malformed Hashline'):
         parse_hashline('*** Begin Patch\n[source.txt#ABCD]\nREM\n')

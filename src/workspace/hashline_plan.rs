@@ -5,7 +5,9 @@ use ovid_native_core::{Authorization, Workspace, compute_sha256, resolve_new_fil
 use crate::files::MutationContext;
 use crate::workspace::hashline_apply::apply_operations;
 use crate::workspace::hashline_locator::resolve_operations;
-use crate::workspace::hashline_rejection::{AnchorScope, RowScope, reject_unknown_tag};
+use crate::workspace::hashline_rejection::{
+    AnchorScope, RowScope, reject_empty_section, reject_unknown_tag,
+};
 use crate::workspace::hashline_types::{
     HashlineFilePlan, HashlinePlan, HashlineRegister, HashlineSection, PreparedHashlineSection,
     ResolvedHashlineOperation,
@@ -88,6 +90,9 @@ fn prepare_section(
         path,
         text: &current,
     };
+    if section.operations.is_empty() {
+        return Err(reject_empty_section(&rows));
+    }
     let authorization = authorize_section(&rows, section, whole_file)?;
     let scope = AnchorScope {
         rows,

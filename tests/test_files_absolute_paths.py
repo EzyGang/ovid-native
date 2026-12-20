@@ -18,7 +18,7 @@ from ovid_native.files import (
     WorkspaceReplaceRequest,
 )
 from ovid_native.search import GlobRequest
-from ovid_native.workspace.errors import WorkspaceObservationNotFoundError, WorkspacePathError
+from ovid_native.workspace.errors import WorkspaceHashlineRejectedError, WorkspacePathError
 from ovid_native.workspace.events import WorkspaceChangeEvent
 from ovid_native.workspace.service import NativeWorkspaceSession
 
@@ -72,7 +72,7 @@ def test_file_tools_edit_files_outside_the_root_only_after_a_read(tmp_path: Path
         created = await workspace.files.create_file(
             WorkspaceCreateRequest(path=f'{base.as_posix()}/created.txt', content='new\n')
         )
-        with pytest.raises(WorkspaceObservationNotFoundError):
+        with pytest.raises(WorkspaceHashlineRejectedError, match='this session did not issue'):
             await workspace.files.apply_hashline(_build_hashline(notes, 'ABCD', '1:00', 'ONE'))
         observed = await workspace.files.read_file(WorkspaceFileReadRequest(path=notes))
         assert observed.observation is not None
@@ -171,6 +171,22 @@ def _create_root_and_outside(tmp_path: Path) -> tuple[Path, Path]:
     root.mkdir()
     outside.mkdir()
     return root, outside
+
+
+def test_create_with_parents_makes_nested_folders_outside_the_root(tmp_path: Path) -> None:
+    root = tmp_path / 'root'
+    root.mkdir()
+    target = tmp_path / 'mock' / 'server' / 'server.mjs'
+
+    async def run() -> None:
+        workspace = NativeWorkspaceSession(root=root)
+        await workspace.files.create_file(
+            WorkspaceCreateRequest(path=str(target), content='export {}\n', create_parents=True)
+        )
+        await workspace.close()
+
+    asyncio.run(run())
+    assert target.read_text() == 'export {}\n'
 
 
 def _build_hashline(path: str, tag: str, anchor: str, text: str) -> HashlineEditRequest:

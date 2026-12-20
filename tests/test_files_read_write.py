@@ -190,19 +190,20 @@ def test_create_replace_generations_events_and_parent_policy(tmp_path: Path) -> 
     assert created.changes[0].revision == 2
     with pytest.raises(WorkspaceWriteError):
         asyncio.run(workspace.files.create_file(WorkspaceCreateRequest(path='created.txt', content='again')))
-    with pytest.raises(WorkspaceWriteError, match='policy'):
-        asyncio.run(
-            workspace.files.create_file(
-                WorkspaceCreateRequest(path='nested/file.txt', content='nested', create_parents=True)
-            )
-        )
-
-    workspace.edit_policy.update(create_parent_directories=True)
     nested = asyncio.run(
         workspace.files.create_file(
-            WorkspaceCreateRequest(path='nested/file.txt', content='nested', create_parents=True)
+            WorkspaceCreateRequest(path='nested/deeper/file.txt', content='nested', create_parents=True)
         )
     )
+    assert (tmp_path / 'nested/deeper/file.txt').read_text() == 'nested'
+
+    workspace.edit_policy.update(create_parent_directories=False)
+    with pytest.raises(WorkspaceWriteError, match='mkdir -p'):
+        asyncio.run(
+            workspace.files.create_file(
+                WorkspaceCreateRequest(path='other/file.txt', content='other', create_parents=True)
+            )
+        )
     expected = created.changes[0].observation
     assert expected is not None
     replaced = asyncio.run(

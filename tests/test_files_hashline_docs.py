@@ -96,7 +96,7 @@ def test_hashline_parse_errors_name_expected_tokens_and_offending_line() -> None
         ('[a\\q.py#ABCD]\nREM\n', 'header path contains an invalid escape'),
         (
             '*** Begin Patch\n[a.py#ABCD]\nREM\n*** End Patch\n*** Begin Patch\n[a.py#1234]\nREM\n*** End Patch\n',
-            'duplicate path sections',
+            'sections of a.py with the tags ABCD and 1234',
         ),
     ],
 )

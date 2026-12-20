@@ -164,7 +164,7 @@ impl Default for EditPolicy {
         Self {
             allow_fuzzy_replace: false,
             fuzzy_replace_threshold: 0.9,
-            create_parent_directories: false,
+            create_parent_directories: true,
         }
     }
 }
