@@ -4,6 +4,7 @@ use ovid_native_core::{Authorization, NormalizedText};
 
 use crate::workspace::WorkspaceError;
 use crate::workspace::hashline_block::resolve_syntax_block;
+use crate::workspace::hashline_overlap::DestructiveRanges;
 use crate::workspace::hashline_rejection::{AnchorScope, reject_anchors};
 use crate::workspace::hashline_types::{
     HashlineContent, HashlineOperation, ResolvedHashlineOperation,
@@ -14,9 +15,9 @@ pub(crate) fn resolve_operations(
     scope: &AnchorScope<'_>,
     operations: &[HashlineOperation],
 ) -> Result<Vec<ResolvedHashlineOperation>, WorkspaceError> {
-    let (path, text, authorization) = (scope.path, scope.text, scope.authorization);
+    let (path, text, authorization) = (scope.rows.path, scope.rows.text, scope.authorization);
     let mut resolved = Vec::new();
-    let mut destructive = Vec::new();
+    let mut destructive = DestructiveRanges::default();
     let mut rejected = Vec::new();
     let mut rejection = None;
 
@@ -31,17 +32,7 @@ pub(crate) fn resolve_operations(
             }
             other => other?,
         };
-        if let Some(range) = get_destructive_range(&item) {
-            if destructive
-                .iter()
-                .any(|other| is_overlapping(range, *other))
-            {
-                return Err(WorkspaceError::Patch(format!(
-                    "Hashline destructive locators overlap: {path}"
-                )));
-            }
-            destructive.push(range);
-        }
+        destructive.insert(path, &item, operation)?;
         resolved.push(item);
     }
 
@@ -232,19 +223,4 @@ fn cut(
         register: operation.register.clone(),
         order,
     }
-}
-
-fn get_destructive_range(operation: &ResolvedHashlineOperation) -> Option<(usize, usize)> {
-    match operation {
-        ResolvedHashlineOperation::Put {
-            remove: Some(range),
-            ..
-        } => Some(*range),
-        ResolvedHashlineOperation::Cut { start, end, .. } => Some((*start, *end)),
-        ResolvedHashlineOperation::Put { remove: None, .. } => None,
-    }
-}
-
-fn is_overlapping(left: (usize, usize), right: (usize, usize)) -> bool {
-    left.0 <= right.1 && right.0 <= left.1
 }

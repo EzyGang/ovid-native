@@ -154,7 +154,7 @@ impl ObservationLedger {
     ///
     /// Returns [`WorkspaceError::ObservationCollision`] for an ambiguous tag,
     /// [`WorkspaceError::Stale`] when the tag names other content, and
-    /// [`WorkspaceError::ObservationNotFound`] when the ledger does not hold the tag.
+    /// [`WorkspaceError::ObservationNotFound`] when the ledger did not issue the tag for `path`.
     pub fn resolve(
         &mut self,
         path: &str,
@@ -162,24 +162,10 @@ impl ObservationLedger {
         current_digest: &str,
     ) -> Result<Authorization, WorkspaceError> {
         let normalized_tag = tag.to_ascii_uppercase();
-        let tag_key = (path.to_owned(), normalized_tag.clone());
-        match self.tags.get(&tag_key) {
-            Some(TagState::Collision) => {
-                return Err(WorkspaceError::ObservationCollision(format!(
-                    "workspace observation tag is ambiguous: {path}#{normalized_tag}"
-                )));
-            }
-            Some(TagState::Digest(digest)) if digest == current_digest => (),
-            Some(TagState::Digest(_)) => {
-                return Err(WorkspaceError::Stale(format!(
-                    "workspace observation is stale: {path}#{normalized_tag}"
-                )));
-            }
-            None => {
-                return Err(WorkspaceError::ObservationNotFound(format!(
-                    "workspace observation was not retained: {path}#{normalized_tag}"
-                )));
-            }
+        if self.find_tag_digest(path, &normalized_tag)? != current_digest {
+            return Err(WorkspaceError::Stale(format!(
+                "workspace observation is stale: {path}#{normalized_tag}"
+            )));
         }
 
         self.authorize(path, current_digest)
@@ -188,29 +174,44 @@ impl ObservationLedger {
     /// Authorizes the content that the observation `tag` names, without a check of the file.
     ///
     /// Returns [`WorkspaceError::ObservationCollision`] for an ambiguous tag and
-    /// [`WorkspaceError::ObservationNotFound`] for a tag that the ledger does not hold.
+    /// [`WorkspaceError::ObservationNotFound`] for a tag that the ledger does not hold. The
+    /// message names each other path that the ledger issued the tag for.
     pub fn resolve_tag(&mut self, path: &str, tag: &str) -> Result<Authorization, WorkspaceError> {
         let normalized_tag = tag.to_ascii_uppercase();
-        let tag_key = (path.to_owned(), normalized_tag.clone());
-        let digest = match self.tags.get(&tag_key) {
-            Some(TagState::Collision) => {
-                return Err(WorkspaceError::ObservationCollision(format!(
-                    "workspace observation tag is ambiguous: {path}#{normalized_tag}"
-                )));
-            }
-            Some(TagState::Digest(digest)) => digest.clone(),
-            None => {
-                return Err(WorkspaceError::ObservationNotFound(format!(
-                    "workspace observation was not retained: {path}#{normalized_tag}"
-                )));
-            }
-        };
-        let key = (path.to_owned(), digest);
+        let key = (
+            path.to_owned(),
+            self.find_tag_digest(path, &normalized_tag)?.to_owned(),
+        );
         self.use_entry(&key).ok_or_else(|| {
             WorkspaceError::ObservationNotFound(format!(
                 "workspace observation was evicted: {path}#{normalized_tag}"
             ))
         })
+    }
+
+    fn find_tag_digest(&self, path: &str, tag: &str) -> Result<&str, WorkspaceError> {
+        match self.tags.get(&(path.to_owned(), tag.to_owned())) {
+            Some(TagState::Digest(digest)) => Ok(digest),
+            Some(TagState::Collision) => Err(WorkspaceError::ObservationCollision(format!(
+                "workspace observation tag is ambiguous: {path}#{tag}"
+            ))),
+            None => {
+                let mut others = self
+                    .tags
+                    .keys()
+                    .filter_map(|(other, other_tag)| (other_tag == tag).then_some(other.as_str()))
+                    .collect::<Vec<_>>();
+                others.sort_unstable();
+                Err(WorkspaceError::ObservationNotFound(if others.is_empty() {
+                    format!("this session did not issue {path}#{tag}")
+                } else {
+                    format!(
+                        "{path}#{tag} was issued for {}, not for {path}",
+                        others.join(", ")
+                    )
+                }))
+            }
+        }
     }
 
     /// Authorizes the current content of `path` with digest `current_digest`.

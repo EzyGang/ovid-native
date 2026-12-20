@@ -1,13 +1,11 @@
 use std::collections::{HashMap, HashSet};
 
-use ovid_native_core::{
-    Authorization, NormalizedText, Workspace, compute_sha256, resolve_new_file,
-};
+use ovid_native_core::{Authorization, Workspace, compute_sha256, resolve_new_file};
 
 use crate::files::MutationContext;
 use crate::workspace::hashline_apply::apply_operations;
 use crate::workspace::hashline_locator::resolve_operations;
-use crate::workspace::hashline_rejection::AnchorScope;
+use crate::workspace::hashline_rejection::{AnchorScope, RowScope, reject_unknown_tag};
 use crate::workspace::hashline_types::{
     HashlineFilePlan, HashlinePlan, HashlineRegister, HashlineSection, PreparedHashlineSection,
     ResolvedHashlineOperation,
@@ -84,12 +82,15 @@ fn prepare_section(
         })?;
     let (destination, remove) = read_file_directives(workspace, section, path)?;
     let whole_file = remove || destination.is_some();
-    let authorization = authorize_section(workspace, section, path, &current, whole_file)?;
-    let scope = AnchorScope {
+    let rows = RowScope {
         workspace,
         policy: &context.policy,
         path,
         text: &current,
+    };
+    let authorization = authorize_section(&rows, section, whole_file)?;
+    let scope = AnchorScope {
+        rows,
         authorization: &authorization,
     };
     let operations = resolve_editable_operations(&scope, section)?;
@@ -145,26 +146,35 @@ fn read_file_directives(
 }
 
 fn authorize_section(
-    workspace: &Workspace,
+    scope: &RowScope<'_>,
     section: &HashlineSection,
-    path: &str,
-    current: &NormalizedText,
     whole_file: bool,
 ) -> Result<Authorization, WorkspaceError> {
-    let authorization = if whole_file {
-        let digest = compute_sha256(current.source.as_bytes());
-        workspace
-            .lock_observations()?
-            .resolve(path, &section.tag, &digest)?
-    } else {
-        workspace
-            .lock_observations()?
-            .resolve_tag(path, &section.tag)?
-    };
     if whole_file {
-        authorization.require_complete(path)?;
+        let digest = compute_sha256(scope.text.source.as_bytes());
+        let authorization =
+            scope
+                .workspace
+                .lock_observations()?
+                .resolve(scope.path, &section.tag, &digest)?;
+        authorization.require_complete(scope.path)?;
+        return Ok(authorization);
     }
-    Ok(authorization)
+
+    let resolved = scope
+        .workspace
+        .lock_observations()?
+        .resolve_tag(scope.path, &section.tag);
+    match resolved {
+        Err(ovid_native_core::WorkspaceError::ObservationNotFound(message)) => {
+            Err(reject_unknown_tag(
+                scope,
+                WorkspaceError::ObservationNotFound(message),
+                &section.operations,
+            ))
+        }
+        other => Ok(other?),
+    }
 }
 
 fn resolve_editable_operations(

@@ -32,6 +32,9 @@ class SearchLimits(BaseModel):
     max_timeout_seconds: float = Field(default=30.0, gt=0)
 
 
+_LIMITS = SearchLimits()
+
+
 class GlobRequest(BaseModel):
     patterns: tuple[str, ...] = ('.',)
     include_hidden: bool = False
@@ -65,13 +68,13 @@ class GrepRequest(BaseModel):
     case_sensitive: bool = True
     multiline: bool = False
     file_offset: int = Field(default=0, ge=0)
-    file_limit: int = Field(default=20, ge=1)
-    matches_per_file: int = Field(default=20, ge=1)
-    context_before: int = Field(default=0, ge=0)
-    context_after: int = Field(default=0, ge=0)
+    file_limit: int = Field(default=20, ge=1, le=_LIMITS.max_grep_files)
+    matches_per_file: int = Field(default=20, ge=1, le=_LIMITS.max_matches_per_file)
+    context_before: int = Field(default=0, ge=0, le=_LIMITS.max_context_lines)
+    context_after: int = Field(default=0, ge=0, le=_LIMITS.max_context_lines)
     max_file_bytes: int = Field(default=4 * 1024 * 1024, ge=1)
     large_file_mode: GrepLargeFileMode = 'prefix'
-    timeout_seconds: float = Field(default=30.0, gt=0)
+    timeout_seconds: float = Field(default=30.0, gt=0, le=_LIMITS.max_timeout_seconds)
 
 
 class GrepToolRequest(GrepRequest):

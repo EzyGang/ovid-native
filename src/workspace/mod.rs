@@ -9,6 +9,7 @@ mod hashline;
 mod hashline_apply;
 mod hashline_block;
 mod hashline_locator;
+mod hashline_overlap;
 mod hashline_plan;
 mod hashline_rejection;
 mod hashline_stage;

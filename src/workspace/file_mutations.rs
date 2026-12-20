@@ -30,11 +30,44 @@ pub(crate) fn create_text_file(
         )));
     }
     context.ensure_active()?;
-    create_file(workspace.root(), &path, &text.serialize(), parents_allowed)?;
+    create_file(workspace.root(), &path, &text.serialize(), parents_allowed)
+        .map_err(|error| reject_existing_file(workspace, &path, context, error))?;
     let after = compute_sha256(text.source.as_bytes());
     let change = record_edit(workspace, &path, &text, None, None, &context.policy)?
         .into_change(path, "create", None, None, after);
     Ok(build_single_change_result(context, change))
+}
+
+fn reject_existing_file(
+    workspace: &Workspace,
+    path: &str,
+    context: &MutationContext,
+    error: WorkspaceError,
+) -> WorkspaceError {
+    let exists = fs::symlink_metadata(workspace.root().join(path)).is_ok();
+    if !exists || !matches!(error, WorkspaceError::Write(_)) {
+        return error;
+    }
+
+    let tag = load_current(workspace, path, &context.policy)
+        .ok()
+        .and_then(|(_, current)| {
+            let digest = compute_sha256(current.source.as_bytes());
+            let mut ledger = workspace.lock_observations().ok()?;
+            let receipt = ledger.authorize_current(path, &digest).ok()?.receipt;
+            receipt.complete_presentation.then_some(receipt.tag)
+        });
+    WorkspaceError::Write(match tag {
+        Some(tag) => format!(
+            "{path} already exists. To overwrite it, send write with operation replace and \
+             expected_observation {tag}. To change part of it, use edit."
+        ),
+        None => format!(
+            "{path} already exists. To overwrite it, read {path} without a line range. Then send \
+             write with operation replace and the tag of its [{path}#TAG] header as \
+             expected_observation. To change part of it, use edit."
+        ),
+    })
 }
 
 pub(crate) fn replace_text_file(

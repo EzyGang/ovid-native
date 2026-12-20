@@ -15,6 +15,7 @@ from ovid_native.fff import (
     FffPatternError,
     FffRuntimeError,
 )
+from ovid_native.fff.models import FffLimits
 
 
 def _write_fixture(root: Path) -> None:
@@ -60,12 +61,13 @@ def test_invalid_regex_is_not_literal_fallback(tmp_path: Path) -> None:
 def test_limit_error_names_each_exceeded_limit(tmp_path: Path) -> None:
     async def run() -> None:
         _write_fixture(tmp_path)
-        async with FffEngine(root=tmp_path, config=FffConfig(watch=False)) as engine:
+        limits = FffLimits(max_results=20, max_matches_per_file=5)
+        async with FffEngine(root=tmp_path, config=FffConfig(watch=False), limits=limits) as engine:
             with pytest.raises(FffLimitError) as raised:
-                await engine.grep(FffGrepRequest(query='credential', mode='plain', limit=200, matches_per_file=1000))
+                await engine.grep(FffGrepRequest(query='credential', mode='plain', limit=20, matches_per_file=10))
 
-        assert 'matches_per_file 1000 > 100' in str(raised.value)
-        assert 'limit + matches_per_file - 1 1199 >' in str(raised.value)
+        assert 'matches_per_file 10 > 5' in str(raised.value)
+        assert 'limit + matches_per_file - 1 29 >' in str(raised.value)
 
     asyncio.run(run())
 

@@ -82,3 +82,45 @@ def test_hashline_parse_errors_name_expected_tokens_and_offending_line() -> None
         'Malformed Hashline input at line 1, column 16: expected one of newline. Line 1: *** Begin Patch'
     )
     assert str(long_line.value).endswith(f'Line 3: PUT {"x" * 116}')
+
+
+@pytest.mark.parametrize(
+    ('value', 'message'),
+    [
+        ('', 'expected one of *** Begin Patch, [path#TAG], newline. Line 1: '),
+        ('*** Begin Patch\n[a.py#ABCD]\nPUT 1:AA:\n', 'needs + body rows'),
+        ('*** Begin Patch\n[a.py#ABCD]\nPUT 1:AA:\n*** End Patch\n', 'Line 3: PUT 1:AA:'),
+        ('[a.py#ABCD]\nREM\n*** Begin Patch\n', 'Malformed Hashline input at line 3'),
+        ('\n\n*** Begin Patch\n[a.py]\nREM\n*** End Patch\n', 'line 4, column 1: expected one of [path#TAG]'),
+        ('\n[a.py#ABCD]\nPUT 1:AA:\n+x\n\n+y\n', 'Malformed Hashline input at line 6, column 1'),
+        ('[a\\q.py#ABCD]\nREM\n', 'header path contains an invalid escape'),
+        (
+            '*** Begin Patch\n[a.py#ABCD]\nREM\n*** End Patch\n*** Begin Patch\n[a.py#1234]\nREM\n*** End Patch\n',
+            'duplicate path sections',
+        ),
+    ],
+)
+def test_malformed_hashline_inputs_raise_patch_errors(value: str, message: str) -> None:
+    with pytest.raises(WorkspacePatchError, match=re.escape(message)):
+        parse_hashline(value)
+
+
+def test_every_truncated_or_damaged_hashline_input_parses_or_raises_a_patch_error() -> None:
+    bare = '[app/[id]/route.ts#ABCD]\nPUT 1:AA*:\n+x\nCUT 2:BB.=3:CC @kept\nPUT >4:DD @kept\nMV "a b.ts"\n'
+    candidates = [
+        candidate
+        for valid in (''.join(HASHLINE_EXAMPLES), bare)
+        for index in range(len(valid))
+        for candidate in (valid[:index], valid[:index] + valid[index + 1 :])
+    ]
+    outcomes: set[str] = set()
+
+    for candidate in candidates:
+        try:
+            parse_hashline(candidate)
+        except WorkspacePatchError:
+            outcomes.add('rejected')
+        else:
+            outcomes.add('parsed')
+
+    assert outcomes == {'parsed', 'rejected'}

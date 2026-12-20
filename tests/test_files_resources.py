@@ -12,7 +12,7 @@ from pytest_mock import MockerFixture
 from read_support import create_core_read
 
 from ovid_native.files import HashlineEditRequest, WorkspaceBytesReadRequest
-from ovid_native.workspace.errors import WorkspaceLimitError, WorkspaceObservationNotFoundError, WorkspacePathError
+from ovid_native.workspace.errors import WorkspaceHashlineRejectedError, WorkspaceLimitError, WorkspacePathError
 from ovid_native.workspace.service import NativeWorkspaceSession
 
 
@@ -62,7 +62,7 @@ def test_read_bytes_stays_in_the_root_and_the_limit_and_records_no_observation(t
             await workspace.files.read_bytes(WorkspaceBytesReadRequest(path='docs/a.pdf', max_bytes=4))
         with pytest.raises(WorkspacePathError):
             await workspace.files.read_bytes(WorkspaceBytesReadRequest(path='../a.pdf', max_bytes=64))
-        with pytest.raises(WorkspaceObservationNotFoundError, match='not retained'):
+        with pytest.raises(WorkspaceHashlineRejectedError, match='this session did not issue docs/a.pdf#'):
             await workspace.files.apply_hashline(build_edit_without_receipt('docs/a.pdf', _PDF))
 
         assert (complete.path, complete.data, complete.size) == ('docs/a.pdf', _PDF, len(_PDF))
@@ -82,7 +82,7 @@ def test_format_reads_render_the_handler_output_and_never_authorize_edits(tmp_pa
 
         result = await read.execute_read('docs/a.pdf')
         missing = await read.execute_read('missing.pdf')
-        with pytest.raises(WorkspaceObservationNotFoundError, match='not retained'):
+        with pytest.raises(WorkspaceHashlineRejectedError, match='this session did not issue docs/a.pdf#'):
             await workspace.files.apply_hashline(build_edit_without_receipt('docs/a.pdf', _PDF))
 
         assert str(result.content).endswith(f'\n\n{len(_PDF)} bytes of pages')
