@@ -123,6 +123,8 @@ Read the [workspace search guide](https://github.com/EzyGang/ovid-core/blob/main
 
 Read text with stable line observations. Create, replace, delete, move, and patch files under explicit policy. A change fails when its observation is stale or its path is unsafe.
 
+A relative path starts at the workspace root and cannot leave it. An absolute path can point outside the workspace root. A file outside the root follows the same observation rules, but its changes publish no change event. The application approval policy decides which of these writes run.
+
 `WorkspaceFilesCapability` has no `read` tool. It registers the `file` scheme handler of the Ovid Core `read` tool. Add `ReadCapability` from `ovid_core.read` to the agent to read workspace files.
 
 The file layer supports plain lines, hashline edits, and exact patches. It preserves byte order marks, line endings, and final newlines when needed.
@@ -136,7 +138,7 @@ Give `NativeWorkspaceSession` a `state_dir` to journal hashline and patch edits.
 ### Workspace commands and jobs
 
 `NativeWorkspaceSession.command` runs foreground commands through an embedded Bash-compatible shell from the shared workspace root.
-Requests support a contained initial working directory, environment overrides, a 1–3600 second timeout, and bounded output.
+Requests support an initial working directory inside or outside the workspace root, environment overrides, a 1–3600 second timeout, and bounded output.
 Commands and jobs inherit the environment of the host process.
 A name in `env_remove` is not inherited. A name in `env_remove` and in `env` gets the `env` value. On Windows, names compare without case.
 A result returns the first `max_head_bytes` as `head`, the last bytes as `tail`, and the dropped byte count as `omitted_bytes`.
@@ -148,7 +150,7 @@ When the runner cannot create or write the file, for example because a file alre
 The result then keeps `head`, `tail`, and `exit_code`, and `artifact_error` gives the reason without the path or the output. `artifact_bytes` counts the bytes written before the error.
 Each run increases the workspace revision, also when the command fails, times out, or is cancelled.
 The result reports the new revision as `workspace_revision`.
-The session also publishes an `invalidate` change event for the working directory of the command.
+The session also publishes an `invalidate` change event for the working directory of the command. For a working directory outside the workspace root, the event invalidates the complete workspace.
 The command itself is trusted host execution and can access paths outside the workspace. It is not a sandbox.
 The embedding application owns the model-facing tool, non-interactive environment defaults, approval policy, and result presentation.
 
@@ -321,7 +323,7 @@ The application owns:
 - workspace and index lifetime
 - user-facing errors and fallbacks
 
-Workspace file, search, and AST operations reject paths outside the workspace. Long operations support cooperative cancellation. File changes check policy and current observations.
+Workspace search and AST operations reject paths outside the workspace. File operations accept an absolute path outside the workspace. Long operations support cooperative cancellation. File changes check policy and current observations.
 
 ## Platforms
 

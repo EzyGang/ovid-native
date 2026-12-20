@@ -1,5 +1,4 @@
 import asyncio
-import re
 from hashlib import sha256
 from pathlib import Path
 
@@ -75,23 +74,26 @@ def test_provider_observations_retain_full_line_digests(mocker: MockerFixture) -
     asyncio.run(run())
 
 
-def test_provider_observations_map_absolute_paths_inside_the_root(tmp_path: Path, mocker: MockerFixture) -> None:
+def test_provider_observations_map_absolute_paths_inside_and_outside_the_root(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
     async def run() -> None:
         files = mocker.Mock()
         files.read_file = mocker.AsyncMock(return_value=_build_read_result())
         service = ProviderWorkspaceObservationService(files, session_id=WorkspaceSessionId('outer'), root=tmp_path)
         inside = str(tmp_path / 'source.py')
-        outside = str(tmp_path.parent / 'source.py')
+        outside = (tmp_path.parent / 'source.py').as_posix()
         observed = await service.observe_claims(
             path=inside, claims=((1, 'alpha'),), spans=((1, 0, 1, 5),), complete_presentation=False
         )
+        files.read_file.return_value = _build_read_result(path=outside, receipt=_build_receipt(path=outside))
+        external = await service.observe_claims(
+            path=f'{tmp_path}/../source.py', claims=((1, 'alpha'),), spans=((1, 0, 1, 5),), complete_presentation=False
+        )
 
-        assert files.read_file.await_args.args[0].path == 'source.py'
+        assert [call.args[0].path for call in files.read_file.await_args_list] == ['source.py', outside]
         assert (await service.resolve_observation(inside, 'abcd')) == observed.observation
-        with pytest.raises(
-            WorkspacePathError, match=f'^{re.escape(f"path is outside the workspace root {tmp_path}: {outside}")}$'
-        ):
-            await service.resolve_observation(outside, 'abcd')
+        assert (await service.resolve_observation(outside, 'abcd')) == external.observation
 
     asyncio.run(run())
 
@@ -106,7 +108,7 @@ def test_provider_observations_reject_invalid_or_stale_evidence(mocker: MockerFi
             await service.observe_file(
                 WorkspaceObservationRequest(path='source.py', expected_revision='old', visible_ranges=())
             )
-        for path in ('/source.py', '../source.py', '.'):
+        for path in ('C:source.py', '../source.py', '.'):
             with pytest.raises(WorkspacePathError, match='remain relative|identify a file'):
                 await service.observe_claims(
                     path=path,

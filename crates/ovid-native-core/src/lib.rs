@@ -17,6 +17,7 @@ mod error;
 mod observation_types;
 mod observations;
 mod path;
+mod path_identity;
 mod policy;
 mod scan;
 mod scan_entry;
@@ -36,9 +37,9 @@ pub use observation_types::{Authorization, EditSpan, LineRange, ObservationRecei
 pub use observations::ObservationLedger;
 pub use ovid_native_process::ProcessScope;
 pub use path::{
-    format_relative_path, normalize_relative, normalize_relative_directory,
-    resolve_contained_directory, resolve_contained_file, resolve_new_file,
+    format_relative_path, resolve_contained_directory, resolve_contained_file, resolve_new_file,
 };
+pub use path_identity::{normalize_relative, normalize_relative_directory};
 pub use policy::{PolicyGeneration, WorkspacePolicy};
 pub use text::{LineEnding, NormalizedText, TextSerialization};
 pub use types::{

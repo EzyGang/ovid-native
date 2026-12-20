@@ -7,6 +7,7 @@ use tempfile::TempDir;
 
 use super::{CommandCancellation, CommandError, CommandRequest, execute};
 
+mod cwd;
 mod scope;
 
 #[test]
@@ -192,7 +193,7 @@ fn command_rejects_invalid_configuration_and_paths() {
         None,
     )
     .expect("workspace should exist");
-    let outside = TempDir::new().expect("outside directory should exist");
+    fs::write(temporary.path().join("file.txt"), "file").expect("file should exist");
 
     let mut invalid_timeout = build_request("true");
     invalid_timeout.timeout = Duration::ZERO;
@@ -215,11 +216,11 @@ fn command_rejects_invalid_configuration_and_paths() {
         Err(CommandError::Configuration(_))
     ));
 
-    let mut escaped = build_request("true");
-    escaped.cwd = Some(outside.path().display().to_string());
+    let mut not_directory = build_request("true");
+    not_directory.cwd = Some("file.txt".to_owned());
     assert!(matches!(
-        execute(&workspace, escaped),
-        Err(CommandError::Path(_))
+        execute(&workspace, not_directory),
+        Err(CommandError::Path(message)) if message.contains("not a directory")
     ));
     assert_eq!(workspace.revision(), 1);
 

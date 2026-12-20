@@ -21,6 +21,7 @@ fn capsule_shares_root_revision_and_generations_after_the_table_is_gone() {
 
     let change = borrowed.mark_file_changed("notes.txt").expect("change");
     let escape = borrowed.mark_file_changed("../escape").expect_err("escape");
+    let absolute = borrowed.mark_file_changed("/escape").expect_err("absolute");
 
     assert_eq!(
         borrowed.get_root().expect("root"),
@@ -44,6 +45,7 @@ fn capsule_shares_root_revision_and_generations_after_the_table_is_gone() {
         workspace.revision()
     );
     assert_eq!(get_error_status(&escape), OvidStatus::PATH);
+    assert_eq!(get_error_status(&absolute), OvidStatus::PATH);
     workspace.close();
     let closed = borrowed.mark_file_changed("notes.txt").expect_err("closed");
     assert_eq!(get_error_status(&closed), OvidStatus::CLOSED);
@@ -97,11 +99,21 @@ fn capsule_validates_observed_lines_against_the_ledger() {
     let stale = borrowed
         .validate_observed_lines("notes.txt", &receipt.tag, &[2])
         .expect_err("stale");
+    let outside = tempfile::tempdir().expect("outside");
+    let outside_path = outside.path().join("notes.txt");
+    fs::write(&outside_path, "one\n").expect("outside file");
+    let outside_path = outside_path.to_string_lossy();
+    let outside_read = read_file(&workspace, &outside_path, &[], None).expect("outside read");
+    let outside_tag = outside_read.observation.expect("outside observation").tag;
+    let absolute = borrowed
+        .validate_observed_lines(&outside_path, &outside_tag, &[1])
+        .expect_err("absolute");
 
     assert_eq!(observation.generation, receipt.generation);
     assert_eq!(observation.content_sha256, receipt.content_sha256);
     assert_eq!(get_error_status(&unseen), OvidStatus::UNSEEN_LINE);
     assert_eq!(get_error_status(&stale), OvidStatus::STALE);
+    assert_eq!(get_error_status(&absolute), OvidStatus::PATH);
 }
 
 #[test]
