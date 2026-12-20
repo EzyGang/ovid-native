@@ -20,10 +20,16 @@ pub(crate) fn list_directory(
         ));
     }
     let target = resolve_contained_directory(workspace.root(), &path)?;
+    let (base, prefix) = if Path::new(&path).is_absolute() {
+        (target.as_path(), format!("{}/", path.trim_end_matches('/')))
+    } else {
+        (workspace.root(), String::new())
+    };
     let mut entries = Vec::new();
     let mut truncated = false;
     collect_directory_entries(
-        workspace.root(),
+        base,
+        &prefix,
         &target,
         depth,
         4096,
@@ -55,7 +61,8 @@ pub(crate) fn read_directory_tree(
 }
 
 fn collect_directory_entries(
-    root: &Path,
+    base: &Path,
+    prefix: &str,
     directory: &Path,
     depth: usize,
     limit: usize,
@@ -78,7 +85,7 @@ fn collect_directory_entries(
         let metadata = fs::symlink_metadata(&target).map_err(|error| {
             WorkspaceError::Read(format!("cannot inspect workspace entry: {error}"))
         })?;
-        let relative = format_relative_path(root, &target)?;
+        let relative = format_relative_path(base, &target)?;
         let file_type = metadata.file_type();
         let kind = if file_type.is_symlink() {
             "symlink"
@@ -88,12 +95,16 @@ fn collect_directory_entries(
             "file"
         };
         entries.push(WorkspaceDirectoryEntry {
-            path: relative,
+            path: if prefix.is_empty() {
+                relative
+            } else {
+                format!("{prefix}{relative}")
+            },
             kind: kind.to_owned(),
             size: metadata.is_file().then_some(metadata.len()),
         });
         if depth > 1 && metadata.is_dir() {
-            collect_directory_entries(root, &target, depth - 1, limit, entries, truncated)?;
+            collect_directory_entries(base, prefix, &target, depth - 1, limit, entries, truncated)?;
             if *truncated {
                 return Ok(());
             }

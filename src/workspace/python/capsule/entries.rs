@@ -60,7 +60,7 @@ pub(super) unsafe extern "C" fn mark_file_changed(
             unsafe { (borrow_workspace(handle)?, borrow_text(path_ptr, path_len)?) };
         workspace.ensure_open().map_err(convert_error_to_status)?;
         let path = workspace
-            .normalize_path(path)
+            .normalize_contained_path(path)
             .map_err(convert_error_to_status)?;
         let (generation, revision) = workspace
             .mark_file_changed(&path)
@@ -133,7 +133,10 @@ pub(super) unsafe extern "C" fn validate_lines(
             .map(|line| usize::try_from(*line))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|_| OvidStatus::INVALID_ARGUMENT)?;
-        let receipt = validate_observed_lines(workspace, path, tag, &lines)
+        let path = workspace
+            .normalize_contained_path(path)
+            .map_err(convert_error_to_status)?;
+        let receipt = validate_observed_lines(workspace, &path, tag, &lines)
             .map_err(convert_error_to_status)?;
         let digest = <[u8; 64]>::try_from(receipt.content_sha256.as_bytes())
             .map_err(|_| OvidStatus::FAILED)?;

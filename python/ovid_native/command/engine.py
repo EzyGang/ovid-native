@@ -208,7 +208,8 @@ class CommandEngine:
         )
 
     def _resolve_command_path(self, cwd: str | None) -> str:
-        return (self._root / (cwd or '.')).resolve().relative_to(self._root).as_posix()
+        resolved = (self._root / (cwd or '.')).resolve()
+        return resolved.relative_to(self._root).as_posix() if resolved.is_relative_to(self._root) else '.'
 
     def _invalidate(self, path: str, revision: int) -> None:
         self._change_events.publish(

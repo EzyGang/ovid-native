@@ -1,3 +1,4 @@
+import os
 from collections.abc import Sequence
 from dataclasses import dataclass
 from hashlib import sha256
@@ -223,12 +224,13 @@ class ProviderWorkspaceObservationService:
 
 def _normalize_path(path: str, root: Path | None) -> str:
     separators = path.replace('\\', '/')
-    if root is not None and (separators.startswith('/') or Path(separators).is_absolute()):
-        if not Path(separators).is_relative_to(root):
-            raise WorkspacePathError(f'path is outside the workspace root {root}: {path}')
-        separators = Path(separators).relative_to(root).as_posix()
+    if separators.startswith('/') or Path(separators).is_absolute():
+        absolute = Path(os.path.abspath(separators))
+        if root is None or not absolute.is_relative_to(root):
+            return absolute.as_posix()
+        separators = absolute.relative_to(root).as_posix()
     windows_prefix = len(separators) >= 2 and separators[0].isalpha() and separators[1] == ':'
-    if not separators or '\0' in separators or separators.startswith('/') or windows_prefix:
+    if not separators or '\0' in separators or windows_prefix:
         raise WorkspacePathError(f'Workspace path must remain relative: {path}')
 
     parts = []

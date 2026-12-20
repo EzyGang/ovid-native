@@ -96,7 +96,7 @@ fn get_relative_entry_path<'a>(root: &str, entry: &'a str) -> &'a str {
         return entry;
     }
     entry
-        .strip_prefix(root)
+        .strip_prefix(root.trim_end_matches('/'))
         .and_then(|relative| relative.strip_prefix('/'))
         .unwrap_or(entry)
 }

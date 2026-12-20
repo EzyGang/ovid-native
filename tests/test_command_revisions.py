@@ -82,3 +82,31 @@ def test_job_end_increases_revision_and_publishes_one_invalidate(tmp_path: Path)
 
     assert (tmp_path / 'jobs' / 'job.txt').read_text() == 'hi\n'
     assert [(event.operation, event.path, event.revision) for event in events] == [('invalidate', 'jobs', revision + 1)]
+
+
+def test_command_and_job_run_in_a_cwd_outside_the_root_and_invalidate_the_workspace(tmp_path: Path) -> None:
+    root = tmp_path / 'root'
+    outside = tmp_path / 'outside'
+    root.mkdir()
+    outside.mkdir()
+
+    async def run() -> tuple[str, list[WorkspaceChangeEvent]]:
+        session = NativeWorkspaceSession(root=root)
+        events: list[WorkspaceChangeEvent] = []
+        session.change_events.subscribe(events.append)
+        try:
+            result = await session.command.execute(
+                WorkspaceCommandRequest(command='printf "%s" "$PWD"', cwd=str(outside))
+            )
+            jobs = session.command_jobs
+            started = await jobs.start(WorkspaceCommandJobRequest(command='echo hi > job.txt', cwd=str(outside)))
+            await jobs.wait(started.job_id, timeout_seconds=10)
+        finally:
+            await session.close()
+        return result.tail, events
+
+    cwd, events = asyncio.run(run())
+
+    assert cwd == str(outside.resolve())
+    assert (outside / 'job.txt').read_text() == 'hi\n'
+    assert [(event.operation, event.path) for event in events] == [('invalidate', '.'), ('invalidate', '.')]

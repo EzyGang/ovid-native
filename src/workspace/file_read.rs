@@ -103,7 +103,7 @@ pub(crate) fn read_file(
     })
 }
 
-/// Reads a contained file and records no observation. `Complete` rejects a file over `max_bytes` before it reads.
+/// Reads a file and records no observation. `Complete` rejects a file over `max_bytes` before it reads.
 pub(crate) fn read_bytes(
     workspace: &Workspace,
     path: &str,

@@ -14,8 +14,8 @@ from ovid_native.workspace.toolsets import ToolText, WorkspaceTool
 
 
 FILES_TOOL_INSTRUCTIONS = (
-    'Use the read tool for workspace text files and directory trees. Paths are relative to the workspace root. An '
-    'absolute path inside the workspace root is also accepted. A workspace path accepts :N, :N-M, :N+K, :N-, '
+    'Use the read tool for text files and directory trees. A relative path starts at the workspace root and cannot '
+    'leave it. An absolute path can point inside or outside the workspace root. A path accepts :N, :N-M, :N+K, :N-, '
     'or comma-separated ranges, and semicolons separate targets. A read returns at most 300 lines per open range and '
     '3000 lines per call, with exact continuation selectors. Nested directories show at most 12 children. Read a '
     'subdirectory path to expand an abbreviated node. Use edit for existing-file changes, and write for explicit file '
@@ -25,8 +25,9 @@ FILES_TOOL_INSTRUCTIONS = (
     '`LINE:2hex|text` may be edited directly. Path-only search results and content format reads do not authorize edits.'
 )
 WRITE_DESCRIPTION = (
-    'Create a workspace text file, or replace a complete existing file. A replace needs the four-hex tag of a '
-    'whole-file read (no line range), or of the latest write or edit result of the file.'
+    'Create a text file, or replace a complete existing file. The path is relative to the workspace root, or it is '
+    'absolute and can point outside the workspace root. A replace needs the four-hex tag of a whole-file read (no '
+    'line range), or of the latest write or edit result of the file.'
 )
 
 

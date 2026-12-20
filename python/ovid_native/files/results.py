@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal, cast
 
 from ovid_native import _native
@@ -78,10 +79,17 @@ class WorkspaceEditResultMapper:
 
     def _publish_changes(self, changes: tuple[WorkspaceFileChange, ...]) -> None:
         for change in changes:
+            path, operation, destination = change.path, change.operation, change.destination
+            if destination is not None and Path(destination).is_absolute():
+                operation, destination = 'delete', None
+            if Path(path).is_absolute():
+                if destination is None:
+                    continue
+                path, operation, destination = destination, 'create', None
             self._change_events.publish(
-                path=change.path,
-                operation=change.operation,
-                destination=change.destination,
+                path=path,
+                operation=operation,
+                destination=destination,
                 generation=change.file_generation,
                 revision=change.revision,
             )

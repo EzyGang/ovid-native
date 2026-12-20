@@ -137,11 +137,6 @@ fn resolve_cwd(root: &Path, requested: Option<&str>) -> Result<PathBuf, CommandE
     let resolved = candidate
         .canonicalize()
         .map_err(|error| CommandError::Path(format!("cannot resolve command cwd: {error}")))?;
-    if !resolved.starts_with(root) {
-        return Err(CommandError::Path(
-            "command cwd resolves outside the workspace".to_owned(),
-        ));
-    }
     if !resolved.is_dir() {
         return Err(CommandError::Path(
             "command cwd is not a directory".to_owned(),
