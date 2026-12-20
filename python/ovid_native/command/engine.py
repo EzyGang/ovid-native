@@ -81,6 +81,7 @@ class CommandEngine:
             artifact_bytes,
             dropped_bytes,
             artifact_error,
+            output_open,
         ) = result
         return WorkspaceCommandResult(
             head=head,
@@ -93,6 +94,7 @@ class CommandEngine:
             artifact_bytes=artifact_bytes,
             artifact_dropped_bytes=dropped_bytes,
             artifact_error=artifact_error,
+            output_open=output_open,
         )
 
     async def start(self, request: WorkspaceCommandJobRequest) -> WorkspaceCommandJobSnapshot:

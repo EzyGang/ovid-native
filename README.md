@@ -148,6 +148,8 @@ The file has mode `0o600` on Unix and keeps at most `max_artifact_bytes` bytes: 
 The file does not change `head`, `tail`, or `omitted_bytes`.
 When the runner cannot create or write the file, for example because a file already exists at `artifact_path`, it stops the file and the command runs to its end.
 The result then keeps `head`, `tail`, and `exit_code`, and `artifact_error` gives the reason without the path or the output. `artifact_bytes` counts the bytes written before the error.
+After the shell ends or the timeout expires and the scope stops, the command waits at most 250 ms for the end of its output.
+A process outside the scope can still hold the output. `output_open` is then true, and the result does not contain the output that the process writes later.
 Each run increases the workspace revision, also when the command fails, times out, or is cancelled.
 The result reports the new revision as `workspace_revision`.
 The session also publishes an `invalidate` change event for the working directory of the command. For a working directory outside the workspace root, the event invalidates the complete workspace.

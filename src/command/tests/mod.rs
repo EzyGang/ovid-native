@@ -8,6 +8,8 @@ use tempfile::TempDir;
 use super::{CommandCancellation, CommandError, CommandRequest, execute};
 
 mod cwd;
+#[cfg(unix)]
+mod detached;
 mod scope;
 
 #[test]

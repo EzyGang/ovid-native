@@ -1,5 +1,7 @@
 import asyncio
+import os
 import shlex
+import signal
 import subprocess
 import sys
 import time
@@ -21,6 +23,17 @@ _PARENT = (
     'import subprocess, sys; '
     f"children = [subprocess.Popen([sys.executable, '-c', {_GRANDCHILD!r}, name]) for name in ('first', 'second')]; "
     '[child.wait() for child in children]'
+)
+_STUB_SERVER = (
+    'import os, socketserver\n'
+    'from pathlib import Path\n'
+    'ready, done = os.pipe()\n'
+    'if os.fork(): os.close(done); os.read(ready, 1); os._exit(0)\n'
+    'os.setsid()\n'
+    "server = socketserver.TCPServer(('127.0.0.1', 0), socketserver.BaseRequestHandler)\n"
+    "Path('stub.pid').write_text(str(os.getpid()))\n"
+    "os.write(done, b'x')\n"
+    'server.serve_forever()'
 )
 
 
@@ -103,6 +116,25 @@ def test_pipeline_of_external_commands_passes_output(tmp_path: Path) -> None:
 
     assert result.tail.strip() == 'ALPHA'
     assert result.exit_code == 0
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='setsid and nohup exist only on Unix')
+@pytest.mark.parametrize(
+    ('redirect', 'output_open'), (('> stub.out 2>&1', False), ('', True)), ids=('redirected', 'inherited')
+)
+def test_command_returns_while_a_detached_server_runs(tmp_path: Path, redirect: str, output_open: bool) -> None:
+    command = f'(nohup {_build_python_command(_STUB_SERVER)} {redirect} & wait)\n'
+    pid_file = tmp_path / 'stub.pid'
+    started = time.monotonic()
+    try:
+        result = _execute(tmp_path, f'{command}echo status')
+        elapsed = time.monotonic() - started
+    finally:
+        if pid_file.exists():
+            os.kill(int(pid_file.read_text()), signal.SIGKILL)
+
+    assert elapsed < 2
+    assert (result.exit_code, result.tail, result.output_open) == (0, 'status\n', output_open)
 
 
 def _create_session(root: Path) -> NativeWorkspaceSession:

@@ -1,12 +1,17 @@
+mod artifact;
 #[cfg(test)]
 mod tests;
 
 use std::collections::VecDeque;
-use std::fs::{File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, PipeReader, Read};
+use std::mem;
 use std::path::PathBuf;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
-use crate::command::CommandError;
+use crate::command::{CommandCancellation, CommandError, wait_for_cancellation};
+
+use self::artifact::ArtifactWriter;
 
 /// Merged command output split into a leading head and a trailing tail.
 ///
@@ -16,6 +21,7 @@ use crate::command::CommandError;
 /// `artifact_dropped_bytes` counts the printed bytes after the artifact limit.
 /// `artifact_error` holds the reason when the artifact file could not be created or written. The
 /// reason holds no path and no output.
+/// `open` is true when a writer still held the output at the end of the capture.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct CapturedOutput {
     pub head: String,
@@ -24,6 +30,7 @@ pub(crate) struct CapturedOutput {
     pub artifact_bytes: u64,
     pub artifact_dropped_bytes: u64,
     pub artifact_error: Option<String>,
+    pub open: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -32,154 +39,177 @@ pub(crate) struct OutputArtifact {
     pub max_bytes: u64,
 }
 
-/// Reads `reader` to its end and keeps at most `output_limit` bytes, the first `head_limit` of them
-/// in the head.
+/// Merged command output that one reader collects while other threads wait for it.
 ///
-/// With an `artifact`, the full output also goes to the artifact file when it exceeds
+/// The capture keeps at most `output_limit` bytes, the first `head_limit` of them in the head.
+/// With an artifact, the full output also goes to the artifact file when it exceeds
 /// `output_limit`. A failed write stops the file but not the read, so the command runs to its end
 /// and keeps its result.
-pub(crate) fn capture<R>(
-    reader: R,
+pub(crate) struct OutputCapture {
+    state: Mutex<CaptureState>,
+    ended: Condvar,
+}
+
+struct CaptureState {
+    head: Vec<u8>,
     head_limit: usize,
-    output_limit: usize,
-    artifact: Option<OutputArtifact>,
-) -> Result<CapturedOutput, CommandError>
-where
-    R: Read,
-{
-    let mut writer = artifact.map(ArtifactWriter::new);
-    let (mut head, mut tail, total) =
-        read_parts(reader, head_limit, output_limit, writer.as_mut())?;
-    let (artifact_bytes, artifact_dropped_bytes, artifact_error) = match writer {
-        Some(writer) => writer.finish(),
-        None => (0, 0, None),
-    };
-
-    let end = find_head_end(&head);
-    if total > output_limit.try_into().unwrap_or(u64::MAX) {
-        head.truncate(end);
-        let start = find_tail_start(tail.make_contiguous());
-        tail.drain(..start);
-    } else {
-        for byte in head.drain(end..).rev() {
-            tail.push_front(byte);
-        }
-    }
-    let kept: u64 = (head.len() + tail.len()).try_into().unwrap_or(u64::MAX);
-    Ok(CapturedOutput {
-        head: String::from_utf8_lossy(&head).into_owned(),
-        tail: String::from_utf8_lossy(tail.make_contiguous()).into_owned(),
-        omitted_bytes: total.saturating_sub(kept),
-        artifact_bytes,
-        artifact_dropped_bytes,
-        artifact_error,
-    })
+    tail: VecDeque<u8>,
+    tail_limit: usize,
+    total: u64,
+    spill_after: u64,
+    artifact: Option<ArtifactWriter>,
+    error: Option<io::Error>,
+    closed: bool,
+    taken: bool,
 }
 
-struct ArtifactWriter {
-    state: ArtifactState,
-    remaining: u64,
-    written: u64,
-    dropped: u64,
-}
-
-enum ArtifactState {
-    Pending(PathBuf),
-    Open(File),
-    Failed(io::Error),
-}
-
-fn read_parts<R>(
-    mut reader: R,
-    head_limit: usize,
-    output_limit: usize,
-    mut artifact: Option<&mut ArtifactWriter>,
-) -> Result<(Vec<u8>, VecDeque<u8>, u64), CommandError>
-where
-    R: Read,
-{
-    let tail_limit = output_limit.saturating_sub(head_limit);
-    let spill_after: u64 = output_limit.try_into().unwrap_or(u64::MAX);
-    let mut head = Vec::with_capacity(head_limit);
-    let mut tail = VecDeque::with_capacity(tail_limit);
-    let mut total = 0u64;
-    let mut chunk = [0u8; 65_536];
-    loop {
-        let read = reader
-            .read(&mut chunk)
+impl OutputCapture {
+    /// Starts a thread that reads `reader` to its end.
+    ///
+    /// A process that leaves the command scope can hold the output after the shell ends, so the
+    /// thread can outlive the command.
+    pub(crate) fn start(
+        reader: PipeReader,
+        head_limit: usize,
+        output_limit: usize,
+        artifact: Option<OutputArtifact>,
+    ) -> Result<Arc<Self>, CommandError> {
+        let output = Arc::new(Self::new(head_limit, output_limit, artifact));
+        let reading = Arc::clone(&output);
+        std::thread::Builder::new()
+            .name("ovid-command-output".to_owned())
+            .spawn(move || reading.read(reader))
             .map_err(|error| CommandError::Output(error.to_string()))?;
-        if read == 0 {
-            return Ok((head, tail, total));
+        Ok(output)
+    }
+
+    fn new(head_limit: usize, output_limit: usize, artifact: Option<OutputArtifact>) -> Self {
+        let tail_limit = output_limit.saturating_sub(head_limit);
+        Self {
+            state: Mutex::new(CaptureState {
+                head: Vec::with_capacity(head_limit),
+                head_limit,
+                tail: VecDeque::with_capacity(tail_limit),
+                tail_limit,
+                total: 0,
+                spill_after: output_limit.try_into().unwrap_or(u64::MAX),
+                artifact: artifact.map(ArtifactWriter::new),
+                error: None,
+                closed: false,
+                taken: false,
+            }),
+            ended: Condvar::new(),
         }
-        total = total.saturating_add(read.try_into().unwrap_or(u64::MAX));
-        if total > spill_after
-            && let Some(writer) = artifact.as_deref_mut()
-        {
-            writer.write(&head, &tail, &chunk[..read]);
+    }
+
+    /// Reads `reader` to its end or to its first error.
+    ///
+    /// After `take`, the read continues and drops the bytes, so a writer that still holds the
+    /// output never blocks.
+    fn read<R>(&self, mut reader: R)
+    where
+        R: Read,
+    {
+        let mut chunk = [0u8; 65_536];
+        let error = loop {
+            match reader.read(&mut chunk) {
+                Ok(0) => break None,
+                Ok(read) => self.lock().push(&chunk[..read]),
+                Err(error) => break Some(error),
+            }
+        };
+        let mut state = self.lock();
+        state.error = error;
+        state.closed = true;
+        drop(state);
+        self.ended.notify_all();
+    }
+
+    /// Waits at most 250 ms for the end of the output, then ends the capture and returns the
+    /// output that the read collected until then.
+    ///
+    /// A cancellation ends the wait with [`CommandError::Cancelled`].
+    pub(crate) async fn finish(
+        self: Arc<Self>,
+        cancellation: &CommandCancellation,
+    ) -> Result<CapturedOutput, CommandError> {
+        let waiting = Arc::clone(&self);
+        let ended = tokio::task::spawn_blocking(move || {
+            let state = waiting.lock();
+            let timeout = Duration::from_millis(250);
+            let _ = waiting
+                .ended
+                .wait_timeout_while(state, timeout, |state| !state.closed);
+        });
+        tokio::select! {
+            joined = ended => joined.map_err(|error| CommandError::Output(error.to_string()))?,
+            () = wait_for_cancellation(cancellation) => return Err(CommandError::Cancelled),
         }
-        let (head_bytes, tail_bytes) =
-            chunk[..read].split_at(read.min(head_limit.saturating_sub(head.len())));
-        head.extend_from_slice(head_bytes);
-        let kept = &tail_bytes[tail_bytes.len().saturating_sub(tail_limit)..];
-        tail.drain(..(tail.len() + kept.len()).saturating_sub(tail_limit));
-        tail.extend(kept);
+        self.take()
+    }
+
+    fn take(&self) -> Result<CapturedOutput, CommandError> {
+        let mut state = self.lock();
+        state.taken = true;
+        if let Some(error) = state.error.take() {
+            return Err(CommandError::Output(error.to_string()));
+        }
+        let mut head = mem::take(&mut state.head);
+        let mut tail = mem::take(&mut state.tail);
+        let (artifact_bytes, artifact_dropped_bytes, artifact_error) = match state.artifact.take() {
+            Some(writer) => writer.finish(),
+            None => (0, 0, None),
+        };
+        let (total, spill_after, open) = (state.total, state.spill_after, !state.closed);
+        drop(state);
+
+        let end = find_head_end(&head);
+        if total > spill_after {
+            head.truncate(end);
+            let start = find_tail_start(tail.make_contiguous());
+            tail.drain(..start);
+        } else {
+            for byte in head.drain(end..).rev() {
+                tail.push_front(byte);
+            }
+        }
+        let kept: u64 = (head.len() + tail.len()).try_into().unwrap_or(u64::MAX);
+        Ok(CapturedOutput {
+            head: String::from_utf8_lossy(&head).into_owned(),
+            tail: String::from_utf8_lossy(tail.make_contiguous()).into_owned(),
+            omitted_bytes: total.saturating_sub(kept),
+            artifact_bytes,
+            artifact_dropped_bytes,
+            artifact_error,
+            open,
+        })
+    }
+
+    fn lock(&self) -> MutexGuard<'_, CaptureState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
-impl ArtifactWriter {
-    fn new(artifact: OutputArtifact) -> Self {
-        Self {
-            state: ArtifactState::Pending(artifact.path),
-            remaining: artifact.max_bytes,
-            written: 0,
-            dropped: 0,
-        }
-    }
-
-    /// Appends `bytes`. The first call creates the file and writes the buffered `head` and `tail`
-    /// first, because they hold every earlier byte while the output fits the output limit.
-    fn write(&mut self, head: &[u8], tail: &VecDeque<u8>, bytes: &[u8]) {
-        if let ArtifactState::Pending(path) = &self.state {
-            let mut options = OpenOptions::new();
-            options.write(true).create_new(true);
-            #[cfg(unix)]
-            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-            self.state = match options.open(path) {
-                Ok(file) => ArtifactState::Open(file),
-                Err(error) => ArtifactState::Failed(error),
-            };
-            let (front, back) = tail.as_slices();
-            for part in [head, front, back] {
-                self.append(part);
-            }
-        }
-        self.append(bytes);
-    }
-
-    fn append(&mut self, bytes: &[u8]) {
-        let ArtifactState::Open(file) = &mut self.state else {
-            return;
-        };
-        let length: u64 = bytes.len().try_into().unwrap_or(u64::MAX);
-        let kept = length.min(self.remaining);
-        let end = usize::try_from(kept).unwrap_or(bytes.len());
-        if let Err(error) = file.write_all(&bytes[..end]) {
-            self.state = ArtifactState::Failed(error);
+impl CaptureState {
+    fn push(&mut self, bytes: &[u8]) {
+        if self.taken {
             return;
         }
-        self.remaining -= kept;
-        self.written += kept;
-        self.dropped += length - kept;
-    }
-
-    fn finish(self) -> (u64, u64, Option<String>) {
-        let error = match self.state {
-            ArtifactState::Pending(_) | ArtifactState::Open(_) => None,
-            ArtifactState::Failed(error) => {
-                Some(format!("cannot write the command output file: {error}"))
-            }
-        };
-        (self.written, self.dropped, error)
+        self.total = self
+            .total
+            .saturating_add(bytes.len().try_into().unwrap_or(u64::MAX));
+        if self.total > self.spill_after
+            && let Some(writer) = &mut self.artifact
+        {
+            writer.write(&self.head, &self.tail, bytes);
+        }
+        let room = self.head_limit.saturating_sub(self.head.len());
+        let (head_bytes, tail_bytes) = bytes.split_at(bytes.len().min(room));
+        self.head.extend_from_slice(head_bytes);
+        let kept = &tail_bytes[tail_bytes.len().saturating_sub(self.tail_limit)..];
+        let excess = (self.tail.len() + kept.len()).saturating_sub(self.tail_limit);
+        self.tail.drain(..excess);
+        self.tail.extend(kept);
     }
 }
 

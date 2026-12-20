@@ -25,7 +25,7 @@ use tokio::runtime::Runtime;
 use tokio::time;
 
 use crate::command::launcher::ScopedLauncher;
-use crate::command::output::{CapturedOutput, capture};
+use crate::command::output::{CapturedOutput, OutputCapture};
 use crate::command::records::ScopeKind;
 
 pub(crate) use python::register;
@@ -69,6 +69,7 @@ pub(crate) fn execute(
         artifact_bytes: output.artifact_bytes,
         artifact_dropped_bytes: output.artifact_dropped_bytes,
         artifact_error: output.artifact_error,
+        output_open: output.open,
         exit_code: outcome.result.as_ref().map(convert_exit_code),
         timed_out: outcome.timed_out,
         wall_time_ms: started.elapsed().as_millis().try_into().unwrap_or(u64::MAX),
@@ -107,11 +108,12 @@ async fn execute_async(
     stdout: PipeWriter,
     stderr: PipeWriter,
 ) -> Result<(CommandOutcome, CapturedOutput), CommandError> {
-    let head_limit = request.max_head_bytes;
-    let output_limit = request.max_output_bytes;
-    let artifact = request.artifact.clone();
-    let output_task =
-        tokio::task::spawn_blocking(move || capture(reader, head_limit, output_limit, artifact));
+    let output = OutputCapture::start(
+        reader,
+        request.max_head_bytes,
+        request.max_output_bytes,
+        request.artifact.clone(),
+    )?;
     let scope = Arc::new(ProcessScope::default());
     records::track(
         state_dir.as_deref(),
@@ -120,11 +122,8 @@ async fn execute_async(
         request.owner_tag.as_deref(),
         &request.command,
     );
-    let outcome = run(&request, &cwd, scope, stdout, stderr).await;
-    let output = output_task
-        .await
-        .map_err(|error| CommandError::Output(error.to_string()))??;
-    Ok((outcome?, output))
+    let outcome = run(&request, &cwd, scope, stdout, stderr).await?;
+    Ok((outcome, output.finish(&request.cancellation).await?))
 }
 
 fn resolve_cwd(root: &Path, requested: Option<&str>) -> Result<PathBuf, CommandError> {
