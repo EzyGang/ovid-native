@@ -61,6 +61,17 @@ pub(crate) fn reject_unknown_tag(
     show_current_rows(scope, error, &lines)
 }
 
+/// Rejects a section without statements and shows the first current rows with their tag.
+///
+/// The original error stays when the file has no rows or the ledger cannot record the rows.
+pub(crate) fn reject_empty_section(scope: &RowScope<'_>) -> WorkspaceError {
+    let error = WorkspaceError::Patch(format!(
+        "Hashline section of {} has no statements. A section needs at least one statement.",
+        scope.path
+    ));
+    show_current_rows(scope, error, &[1])
+}
+
 fn find_target_lines(scope: &RowScope<'_>, operation: &HashlineOperation) -> RangeInclusive<usize> {
     let anchor = match operation.kind.as_str() {
         "put_begin" => 1,

@@ -8,7 +8,7 @@ from ovid_native.workspace.errors import WorkspaceClosedError
 class EditPolicy(BaseModel):
     allow_fuzzy_replace: bool = False
     fuzzy_replace_threshold: float = Field(default=0.9, ge=0, le=1)
-    create_parent_directories: bool = False
+    create_parent_directories: bool = True
 
 
 class EditPolicyGeneration(BaseModel):

@@ -78,3 +78,51 @@ def test_changed_anchor_shows_current_text_and_rejects_the_old_tag(tmp_path: Pat
         await workspace.close()
 
     asyncio.run(run())
+
+
+def test_same_tag_sections_of_one_file_apply_as_one_section(tmp_path: Path) -> None:
+    path = 'python/sglang/srt/entrypoints/openai/serving_chat.py'
+    source = tmp_path / path
+    source.parent.mkdir(parents=True)
+    source.write_text('import json\n\n\ndef serve():\n    value = 1\n    return value\n')
+
+    async def run() -> None:
+        workspace = NativeWorkspaceSession(root=tmp_path, edit_mode='hashline')
+        observed = await workspace.files.read_file(WorkspaceFileReadRequest(path=path))
+        assert observed.observation is not None
+        tag = observed.observation.tag
+        hashes = [line.short_hash for line in observed.lines]
+        await workspace.files.apply_hashline(
+            HashlineEditRequest(
+                input=f'*** Begin Patch\n[{path}#{tag}]\nPUT 5:{hashes[4]}.=6:{hashes[5]}:\n'
+                '+    return time.time()\n'
+                f'[{path}#{tag}]\nPUT >1:{hashes[0]}:\n+import time\n*** End Patch\n'
+            )
+        )
+        await workspace.close()
+
+    asyncio.run(run())
+    assert source.read_text() == 'import json\nimport time\n\n\ndef serve():\n    return time.time()\n'
+
+
+def test_section_without_statements_returns_the_current_tag(tmp_path: Path) -> None:
+    async def run() -> None:
+        source = tmp_path / 'source.txt'
+        source.write_text('one\ntwo\nthree\nfour\n')
+        workspace = NativeWorkspaceSession(root=tmp_path, edit_mode='hashline')
+
+        with pytest.raises(WorkspaceHashlineRejectedError) as rejected:
+            await workspace.files.apply_hashline(
+                HashlineEditRequest(input='*** Begin Patch\n[source.txt#0000]\n*** End Patch\n')
+            )
+
+        error = rejected.value
+        assert str(error).splitlines()[0] == (
+            'Hashline section of source.txt has no statements. A section needs at least one statement.'
+        )
+        _, short_hash, _ = error.rows[0]
+        await workspace.files.apply_hashline(HashlineEditRequest(input=build_patch(error.tag, {1: short_hash})))
+        assert source.read_text() == 'changed 1\ntwo\nthree\nfour\n'
+        await workspace.close()
+
+    asyncio.run(run())
