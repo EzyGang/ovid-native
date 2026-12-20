@@ -1,4 +1,5 @@
 use std::collections::{BTreeSet, HashSet};
+use std::ops::RangeInclusive;
 
 use ovid_native_core::{
     Authorization, LineRange, NormalizedText, ObservationReceipt, RenderedLine, Workspace,
@@ -11,11 +12,16 @@ use crate::workspace::hashline_types::HashlineOperation;
 use crate::workspace::line_hash::compute_short_line_hash;
 use crate::workspace::read_ranges::{ReadBudget, render_bounded};
 
-pub(crate) struct AnchorScope<'a> {
+#[derive(Clone, Copy)]
+pub(crate) struct RowScope<'a> {
     pub workspace: &'a Workspace,
     pub policy: &'a WorkspacePolicy,
     pub path: &'a str,
     pub text: &'a NormalizedText,
+}
+
+pub(crate) struct AnchorScope<'a> {
+    pub rows: RowScope<'a>,
     pub authorization: &'a Authorization,
 }
 
@@ -29,45 +35,36 @@ pub(crate) fn reject_anchors(
     error: WorkspaceError,
     operations: &[&HashlineOperation],
 ) -> WorkspaceError {
-    let count = scope.text.count_lines();
-    let rows = operations
+    let lines = operations
         .iter()
-        .flat_map(|operation| find_failed_lines(scope, operation))
-        .flat_map(|line| line.saturating_sub(2).max(1)..=line.saturating_add(2).min(count))
-        .collect::<BTreeSet<_>>();
-    let ranges = rows
-        .into_iter()
-        .take(80)
-        .map(|line| LineRange {
-            start: line,
-            end: line,
+        .flat_map(|operation| {
+            find_target_lines(&scope.rows, operation)
+                .filter(move |line| is_failed_line(scope, operation, *line))
         })
         .collect::<Vec<_>>();
-    let budget = ReadBudget {
-        bytes: scope.policy.max_read_bytes,
-        rendered: u64::MAX,
-    };
-    let lines = render_bounded(scope.text, &ranges, budget);
-    if lines.is_empty() {
-        return error;
-    }
-    let Ok(receipt) = record_rows(scope, &lines) else {
-        return error;
-    };
-
-    WorkspaceError::HashlineRejected {
-        message: error.into_message(),
-        path: scope.path.to_owned(),
-        tag: receipt.tag,
-        rows: lines,
-    }
+    show_current_rows(&scope.rows, error, &lines)
 }
 
-fn find_failed_lines(scope: &AnchorScope<'_>, operation: &HashlineOperation) -> Vec<usize> {
-    let count = scope.text.count_lines();
+/// Turns a section tag that the ledger cannot resolve into a rejection that shows the current rows.
+///
+/// Each line that an operation targets counts as failed. The rows follow the rules of
+/// [`reject_anchors`].
+pub(crate) fn reject_unknown_tag(
+    scope: &RowScope<'_>,
+    error: WorkspaceError,
+    operations: &[HashlineOperation],
+) -> WorkspaceError {
+    let lines = operations
+        .iter()
+        .flat_map(|operation| find_target_lines(scope, operation))
+        .collect::<Vec<_>>();
+    show_current_rows(scope, error, &lines)
+}
+
+fn find_target_lines(scope: &RowScope<'_>, operation: &HashlineOperation) -> RangeInclusive<usize> {
     let anchor = match operation.kind.as_str() {
         "put_begin" => 1,
-        "put_end" => count,
+        "put_end" => scope.text.count_lines(),
         _ => operation.start.unwrap_or(1),
     };
     let (start, end) = match operation.kind.as_str() {
@@ -78,13 +75,11 @@ fn find_failed_lines(scope: &AnchorScope<'_>, operation: &HashlineOperation) -> 
         _ => (anchor, operation.end.unwrap_or(anchor)),
     };
 
-    (start..=end)
-        .filter(|line| is_failed_line(scope, operation, *line))
-        .collect()
+    start..=end
 }
 
 fn is_failed_line(scope: &AnchorScope<'_>, operation: &HashlineOperation, line: usize) -> bool {
-    let Some(source) = scope.text.get_line(line) else {
+    let Some(source) = scope.rows.text.get_line(line) else {
         return true;
     };
     let actual = format!("{:02X}", compute_short_line_hash(source.as_bytes()));
@@ -100,12 +95,49 @@ fn is_failed_line(scope: &AnchorScope<'_>, operation: &HashlineOperation, line: 
     hash_changed
         || scope
             .authorization
-            .require_lines(scope.path, scope.text, &HashSet::from([line]))
+            .require_lines(scope.rows.path, scope.rows.text, &HashSet::from([line]))
             .is_err()
 }
 
+fn show_current_rows(
+    scope: &RowScope<'_>,
+    error: WorkspaceError,
+    lines: &[usize],
+) -> WorkspaceError {
+    let count = scope.text.count_lines();
+    let ranges = lines
+        .iter()
+        .flat_map(|line| line.saturating_sub(2).max(1)..=line.saturating_add(2).min(count))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .take(80)
+        .map(|line| LineRange {
+            start: line,
+            end: line,
+        })
+        .collect::<Vec<_>>();
+    let budget = ReadBudget {
+        bytes: scope.policy.max_read_bytes,
+        rendered: u64::MAX,
+    };
+    let rows = render_bounded(scope.text, &ranges, budget);
+    if rows.is_empty() {
+        return error;
+    }
+    let Ok(receipt) = record_rows(scope, &rows) else {
+        return error;
+    };
+
+    WorkspaceError::HashlineRejected {
+        message: error.into_message(),
+        path: scope.path.to_owned(),
+        tag: receipt.tag,
+        rows,
+    }
+}
+
 fn record_rows(
-    scope: &AnchorScope<'_>,
+    scope: &RowScope<'_>,
     lines: &[RenderedLine],
 ) -> Result<ObservationReceipt, WorkspaceError> {
     let generation = scope.workspace.get_file_generation(scope.path)?;

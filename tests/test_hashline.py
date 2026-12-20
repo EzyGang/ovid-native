@@ -8,7 +8,7 @@ from ovid_core.tools.base import ToolExecutionContext
 
 from ovid_native.ast.models import AstSearchRequest
 from ovid_native.ast.tools import AstGrepTool
-from ovid_native.fff.models import FffGrepRequest, FffMultiGrepRequest
+from ovid_native.fff.models import FffGrepToolRequest, FffMultiGrepToolRequest
 from ovid_native.fff.tools import FffGrepTool, FffMultiGrepTool
 from ovid_native.files.hashline import parse_hashline
 from ovid_native.files.models import HashlineEditRequest, WorkspaceFileReadRequest
@@ -151,7 +151,7 @@ def test_fff_exact_lines_authorize_hashline_and_stale_lines_fail(tmp_path: Path)
         await workspace.fff.wait_ready(timeout_seconds=10.0)
         first = await FffGrepTool[None](provider=workspace.fff, presenter=presenter).execute(
             create_tool_context(),
-            FffGrepRequest(query='alpha', mode='plain'),
+            FffGrepToolRequest(query='alpha', mode='plain'),
         )
 
         await workspace.files.apply_hashline(
@@ -160,7 +160,7 @@ def test_fff_exact_lines_authorize_hashline_and_stale_lines_fail(tmp_path: Path)
         assert source.read_text() == 'beta\n'
         second = await FffMultiGrepTool[None](provider=workspace.fff, presenter=presenter).execute(
             create_tool_context(),
-            FffMultiGrepRequest(patterns=('beta',)),
+            FffMultiGrepToolRequest(patterns=('beta',)),
         )
         await workspace.files.apply_hashline(
             HashlineEditRequest(input=build_patch_from_source(cast(str, second.content), 'gamma'))
@@ -168,7 +168,7 @@ def test_fff_exact_lines_authorize_hashline_and_stale_lines_fail(tmp_path: Path)
         assert source.read_text() == 'gamma\n'
         third = await FffGrepTool[None](provider=workspace.fff, presenter=presenter).execute(
             create_tool_context(),
-            FffGrepRequest(query='gamma', mode='plain'),
+            FffGrepToolRequest(query='gamma', mode='plain'),
         )
         source.write_text('external\n')
 

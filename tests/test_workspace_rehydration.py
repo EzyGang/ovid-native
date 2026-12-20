@@ -40,10 +40,8 @@ def test_rehydrated_read_authorizes_the_old_anchor_after_restart(tmp_path: Path)
         header, _, second, _ = content.splitlines()
         workspace = NativeWorkspaceSession(root=tmp_path, edit_mode='hashline')
 
-        with pytest.raises(WorkspaceObservationNotFoundError, match='not retained'):
-            await workspace.files.apply_hashline(
-                HashlineEditRequest(input=build_line_replacement(header, second, 'changed'))
-            )
+        with pytest.raises(WorkspaceObservationNotFoundError, match='did not issue'):
+            await workspace.observations.resolve_observation('source.txt', header[-5:-1])
         report = await workspace.observations.rehydrate(collect_receipts_from_tool_results([metadata]))
         await workspace.files.apply_hashline(
             HashlineEditRequest(input=build_line_replacement(header, second, 'changed'))
@@ -68,7 +66,7 @@ def test_changed_file_reports_stale_and_the_edit_fails_closed(tmp_path: Path) ->
         report = await workspace.observations.rehydrate(collect_receipts_from_tool_results([metadata]))
 
         assert report == WorkspaceRehydrationReport(restored=0, stale=1, skipped=0)
-        with pytest.raises(WorkspaceObservationNotFoundError):
+        with pytest.raises(WorkspaceHashlineRejectedError, match='this session did not issue source.txt#'):
             await workspace.files.apply_hashline(
                 HashlineEditRequest(input=build_line_replacement(header, first, 'rejected'))
             )

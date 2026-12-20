@@ -13,7 +13,7 @@ from read_support import create_core_read
 
 from ovid_native.ast.models import AstSearchRequest
 from ovid_native.ast.tools import AstGrepTool
-from ovid_native.fff.models import FffGrepRequest, FffMultiGrepRequest
+from ovid_native.fff.models import FffGrepToolRequest, FffMultiGrepToolRequest
 from ovid_native.fff.tools import FffGrepTool, FffMultiGrepTool
 from ovid_native.files.edit_tools import build_tool_edit_result
 from ovid_native.files.models import HashlineEditRequest
@@ -59,10 +59,10 @@ def test_read_and_source_tools_persist_full_receipts(tmp_path: Path, mode: str) 
                 create_tool_context(), GrepToolRequest(pattern='alpha')
             ),
             await FffGrepTool[None](provider=workspace.fff, presenter=presenter).execute(
-                create_tool_context(), FffGrepRequest(query='alpha', mode='plain')
+                create_tool_context(), FffGrepToolRequest(query='alpha', mode='plain')
             ),
             await FffMultiGrepTool[None](provider=workspace.fff, presenter=presenter).execute(
-                create_tool_context(), FffMultiGrepRequest(patterns=('alpha',))
+                create_tool_context(), FffMultiGrepToolRequest(patterns=('alpha',))
             ),
             await AstGrepTool[None](provider=workspace.ast, presenter=presenter).execute(
                 create_tool_context(), AstSearchRequest(pattern='print($A)')

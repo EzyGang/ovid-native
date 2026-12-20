@@ -1,7 +1,7 @@
 # Manually excluded Aposlop findings.
 # Remove an ID to report that finding again.
 # FFF file-find and basic grep results have distinct paging and coverage contracts.
-fIiQ9
+UvzeA
 # AST search and FFF find decode distinct native tuple contracts.
 QU6AB
 # Indexed and basic grep requests differ in query language, constraints, case handling, and limits.
@@ -19,9 +19,9 @@ zleyx
 # FFF and basic search limits describe different engine ceilings and defaults.
 nXyje
 # AST preview/apply, FFF find and basic glob declare different tool operations, schemas, and effects; WorkspaceResultTool owns common execution.
-oe2di
+Uvb9a
 # Replace/patch are distinct typed mutation dispatchers; _WorkspaceEditTool owns common execution.
-V6V3H
+B63cx
 # Glob/grep retain separate typed PyO3 exports over the shared request_operation.
 YrSBx
 # FFF/basic search register different export catalogues through the shared registration macro.

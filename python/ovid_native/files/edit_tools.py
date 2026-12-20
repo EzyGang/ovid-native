@@ -44,8 +44,9 @@ APPLY_PATCH_DESCRIPTION = (
 HASHLINE_DESCRIPTION = (
     'Edit workspace files with a Hashline patch:\n'
     '*** Begin Patch\n[path#TAG]\nstatements\n*** End Patch\n'
-    'Write one [path#TAG] header per file. TAG is the 4-hex tag from the latest render of that file. In the path, '
-    'write ] as \\] and \\ as \\\\. Anchors A and B are LINE:hh, copied from rendered LINE:hh|text rows. All line '
+    'Write one [path#TAG] header per file. One envelope can hold the sections of several files. TAG is the 4-hex '
+    'tag from the latest render of that file. Brackets in a path need no escape, and \\[ and \\] also work. Write '
+    'a backslash in a path as \\\\. Anchors A and B are LINE:hh, copied from rendered LINE:hh|text rows. All line '
     'numbers refer to the file before this request.\n'
     'Statements:\n'
     'PUT A: or PUT A.=B: replace line A, or lines A to B inclusive.\n'

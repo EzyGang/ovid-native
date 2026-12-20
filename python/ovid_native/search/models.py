@@ -74,8 +74,16 @@ class GrepRequest(BaseModel):
     timeout_seconds: float = Field(default=30.0, gt=0)
 
 
+_LIMITS = SearchLimits()
+
+
 class GrepToolRequest(GrepRequest):
     mode: GrepPatternMode = 'auto'
+    file_limit: int = Field(default=20, ge=1, le=_LIMITS.max_grep_files)
+    matches_per_file: int = Field(default=20, ge=1, le=_LIMITS.max_matches_per_file)
+    context_before: int = Field(default=0, ge=0, le=_LIMITS.max_context_lines)
+    context_after: int = Field(default=0, ge=0, le=_LIMITS.max_context_lines)
+    timeout_seconds: float = Field(default=30.0, gt=0, le=_LIMITS.max_timeout_seconds)
 
 
 class GrepPosition(BaseModel):

@@ -9,8 +9,9 @@ from ovid_native.workspace.errors import WorkspacePatchError
 
 
 HASHLINE_GRAMMAR = r"""
-start: "*** Begin Patch" _NL section+ "*** End Patch" _NL?
-section: header _NL statement+
+start: _NL* (_envelope+ | section+)
+_envelope: "*** Begin Patch" _NL section+ "*** End Patch" _NL*
+section: header _NL statement+ _NL*
 header: HEADER
 ?statement: put_body | put_register | cut | remove | move
 put_body: "PUT" _WS locator ":" _NL body+
@@ -30,7 +31,7 @@ beginning: "<^"                       -> beginning
 ending: ">$"                          -> ending
 body: BODY _NL
 destination: JSON_STRING | DEST
-HEADER: /\[(?:\\.|[^\]\r\n])+\#[0-9A-Fa-f]{4}\]/
+HEADER: /\[[^\r\n]+\#[0-9A-Fa-f]{4}\]/
 LINE_HASH: /[1-9][0-9]*:[0-9A-Fa-f]{2}/
 REGISTER: /@[A-Za-z0-9_][A-Za-z0-9_-]{0,63}/
 BODY: /\+[^\r\n]*/
@@ -75,24 +76,7 @@ def parse_hashline(value: str) -> list[_native.NativeHashlineSection]:
     try:
         document = _PARSER.parse(value)
     except (UnexpectedToken, UnexpectedCharacters) as error:
-        names = error.expected if isinstance(error, UnexpectedToken) else error.allowed
-        labels = {
-            'HEADER': '[path#TAG]',
-            'LINE_HASH': 'LINE:hh',
-            'REGISTER': '@name',
-            'BODY': '+body',
-            'DEST': 'destination',
-            'JSON_STRING': 'destination',
-            '_WS': 'space',
-            '_NL': 'newline',
-            '$END': 'end of input',
-        }
-        expected = ', '.join(sorted({labels.get(name) or _PARSER.get_terminal(name).pattern.value for name in names}))
-        excerpt = value.split('\n')[error.line - 1].rstrip('\r')[:120]
-        raise WorkspacePatchError(
-            f'Malformed Hashline input at line {error.line}, column {error.column}: expected one of {expected}. '
-            f'Line {error.line}: {excerpt}'
-        ) from error
+        raise _build_parse_error(value, error) from error
 
     sections = [_parse_section(cast(Tree[Any], child)) for child in document.children]
     operation_count = sum(len(section[2]) for section in sections)
@@ -102,6 +86,37 @@ def parse_hashline(value: str) -> list[_native.NativeHashlineSection]:
     if len(paths) != len(set(paths)):
         raise WorkspacePatchError('Hashline input contains duplicate path sections')
     return sections
+
+
+def _build_parse_error(value: str, error: UnexpectedToken | UnexpectedCharacters) -> WorkspacePatchError:
+    names = set(error.expected if isinstance(error, UnexpectedToken) else error.allowed)
+    lines = [line.rstrip('\r')[:120] for line in value.split('\n')]
+    if names == {'BODY'}:
+        # lark reports the token after the statement, except at the end of input, where it reports the statement.
+        line = error.line - 1 if error.column == 1 else error.line
+        return WorkspacePatchError(
+            f'Malformed Hashline input at line {line}: a PUT that ends with a colon needs + body rows. Write each new '
+            'line as a row that starts with +. To delete lines, use CUT. To paste a register, write the PUT with no '
+            f'colon. Line {line}: {lines[line - 1]}'
+        )
+
+    labels = {terminal.name: terminal.pattern.value for terminal in _PARSER.terminals} | {
+        'HEADER': '[path#TAG]',
+        'LINE_HASH': 'LINE:hh',
+        'REGISTER': '@name',
+        'BODY': '+body',
+        'DEST': 'destination',
+        'JSON_STRING': 'destination',
+        '_WS': 'space',
+        '_NL': 'newline',
+        '$END': 'end of input',
+        '<END-OF-FILE>': 'end of input',
+    }
+    expected = ', '.join(sorted({labels.get(name, name) for name in names}))
+    return WorkspacePatchError(
+        f'Malformed Hashline input at line {error.line}, column {error.column}: expected one of {expected}. '
+        f'Line {error.line}: {lines[error.line - 1]}'
+    )
 
 
 def _parse_section(tree: Tree[Any]) -> _native.NativeHashlineSection:
@@ -206,7 +221,7 @@ def _unescape(value: str, *, kind: str) -> str:
             result.append(value[index])
             index += 1
             continue
-        if index + 1 == len(value) or value[index + 1] not in ('\\', ']'):
+        if index + 1 == len(value) or value[index + 1] not in ('\\', ']', '['):
             raise WorkspacePatchError(f'Hashline {kind} contains an invalid escape')
         result.append(value[index + 1])
         index += 2

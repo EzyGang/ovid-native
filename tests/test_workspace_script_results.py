@@ -21,7 +21,8 @@ from ovid_native.ast import (
     AstSearchRequest,
 )
 from ovid_native.ast.tools import AstGrepTool, AstSourceToolset
-from ovid_native.fff import FffCapability, FffConstraints, FffFindRequest, FffGrepRequest, FffMultiGrepRequest
+from ovid_native.fff import FffCapability, FffConstraints, FffFindRequest
+from ovid_native.fff.models import FffGrepToolRequest, FffMultiGrepToolRequest
 from ovid_native.files import WorkspaceFileSchemeHandler
 from ovid_native.files.edit_modes import EditMode
 from ovid_native.search import GlobRequest, GrepToolRequest, SearchCapability, SearchScanOptions
@@ -88,10 +89,12 @@ def test_fff_script_calls_return_structured_matches_for_workspace_and_artifacts(
 
         listed = await call_script(glob, GlobRequest(patterns=('*.py',)))
         found = await call_script(find, FffFindRequest(query='sample'))
-        searched = await call_script(grep, FffGrepRequest(query='print(value)', mode='plain'))
-        variants = await call_script(multi, FffMultiGrepRequest(patterns=('value = 1',)))
+        searched = await call_script(grep, FffGrepToolRequest(query='print(value)', mode='plain'))
+        variants = await call_script(multi, FffMultiGrepToolRequest(patterns=('value = 1',)))
         saved = (
-            await grep.execute(context, FffGrepRequest(query='needle', constraints=FffConstraints(include=(address,))))
+            await grep.execute(
+                context, FffGrepToolRequest(query='needle', constraints=FffConstraints(include=(address,)))
+            )
         ).content
         await session.close()
 
