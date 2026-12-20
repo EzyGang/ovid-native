@@ -13,7 +13,8 @@ from ovid_core.services import AgentServices
 from ovid_core.tools.base import BaseTool, ToolExecutionContext
 
 from ovid_native.command.models import WorkspaceCommandRequest
-from ovid_native.fff import FffCapability, FffConstraints, FffGrepRequest, FffMultiGrepRequest
+from ovid_native.fff import FffCapability, FffConstraints
+from ovid_native.fff.models import FffGrepToolRequest, FffMultiGrepToolRequest
 from ovid_native.files.edit_modes import EditMode
 from ovid_native.search import GrepToolRequest, SearchCapability, SearchScanOptions
 from ovid_native.search.errors import SearchPathError
@@ -46,7 +47,7 @@ def test_grep_tools_find_the_middle_line_of_a_command_artifact(tmp_path: Path) -
         fff_searched = await fff_grep.execute(context, _build_fff_arguments('line 0201650', artifact.address))
         fff_multi_searched = await fff_multi.execute(
             context,
-            FffMultiGrepRequest(
+            FffMultiGrepToolRequest(
                 patterns=('absent+text', 'line 0201651'), constraints=FffConstraints(include=(artifact.address,))
             ),
         )
@@ -84,7 +85,7 @@ def test_grep_tools_reject_unknown_foreign_and_mixed_artifact_entries(tmp_path: 
         with pytest.raises(SearchPathError, match=f'^Search {own.address} without the workspace paths or globs src'):
             await fff_multi.execute(
                 context,
-                FffMultiGrepRequest(patterns=('needle',), constraints=FffConstraints(include=('src', own.address))),
+                FffMultiGrepToolRequest(patterns=('needle',), constraints=FffConstraints(include=('src', own.address))),
             )
         await session.close()
 
@@ -163,5 +164,5 @@ def _build_grep_arguments(pattern: str, path: str) -> GrepToolRequest:
     return GrepToolRequest(pattern=pattern, scan=SearchScanOptions(paths=(path,)))
 
 
-def _build_fff_arguments(query: str, include: str) -> FffGrepRequest:
-    return FffGrepRequest(query=query, mode='plain', constraints=FffConstraints(include=(include,)))
+def _build_fff_arguments(query: str, include: str) -> FffGrepToolRequest:
+    return FffGrepToolRequest(query=query, mode='plain', constraints=FffConstraints(include=(include,)))

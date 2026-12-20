@@ -77,3 +77,4 @@ def test_grep_tool_schemas_show_each_engine_limit() -> None:
         assert {name: properties[name]['maximum'] for name in maximums} == maximums
     with pytest.raises(ValidationError):
         GrepToolRequest(pattern='x', context_after=search.max_context_lines + 1)
+    assert GrepRequest(pattern='x', file_limit=search.max_grep_files + 1).file_limit == search.max_grep_files + 1

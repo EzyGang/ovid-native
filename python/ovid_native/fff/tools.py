@@ -15,9 +15,11 @@ from ovid_native.fff.models import (
     FffGrepRequest,
     FffGrepResult,
     FffGrepToolContent,
+    FffGrepToolRequest,
     FffGrepToolResult,
     FffMultiGrepRequest,
     FffMultiGrepToolContent,
+    FffMultiGrepToolRequest,
     FffMultiGrepToolResult,
 )
 from ovid_native.search.artifacts import find_artifact_files
@@ -75,17 +77,17 @@ class FffFindTool[Deps](WorkspaceResultTool[Deps, WorkspaceFffProvider, FffFindR
         return FffFindToolContent(result=await self._provider.find(arguments))
 
 
-class FffGrepTool[Deps](WorkspaceSourceTool[Deps, WorkspaceFffProvider, FffGrepRequest, FffGrepToolResult]):
+class FffGrepTool[Deps](WorkspaceSourceTool[Deps, WorkspaceFffProvider, FffGrepToolRequest, FffGrepToolResult]):
     id = 'ovid_native.fff.grep'
     presentation = ToolPresentation(wire_name='grep')
     description = GREP_DESCRIPTION
-    args_type = FffGrepRequest
+    args_type = FffGrepToolRequest
     result_type = FffGrepToolResult
     script_result_type = FffGrepToolContent
     timeout_seconds = 10.0
     artifact_hint = f'{_ARTIFACT_HINT} Fuzzy mode searches an artifact as plain text.'
 
-    async def execute(self, context: ToolExecutionContext[Deps], arguments: FffGrepRequest) -> FffGrepToolResult:
+    async def execute(self, context: ToolExecutionContext[Deps], arguments: FffGrepToolRequest) -> FffGrepToolResult:
         artifacts = await find_artifact_files(self._artifacts, context, arguments.constraints.include)
         if artifacts:
             modes: dict[FffGrepMode, GrepPatternMode] = {
@@ -106,12 +108,12 @@ class FffGrepTool[Deps](WorkspaceSourceTool[Deps, WorkspaceFffProvider, FffGrepR
 
 
 class FffMultiGrepTool[Deps](
-    WorkspaceSourceTool[Deps, WorkspaceFffProvider, FffMultiGrepRequest, FffMultiGrepToolResult]
+    WorkspaceSourceTool[Deps, WorkspaceFffProvider, FffMultiGrepToolRequest, FffMultiGrepToolResult]
 ):
     id = 'ovid_native.fff.multi_grep'
     presentation = ToolPresentation(wire_name='multi_grep')
     description = MULTI_GREP_DESCRIPTION
-    args_type = FffMultiGrepRequest
+    args_type = FffMultiGrepToolRequest
     result_type = FffMultiGrepToolResult
     script_result_type = FffMultiGrepToolContent
     timeout_seconds = 10.0
@@ -120,7 +122,7 @@ class FffMultiGrepTool[Deps](
     async def execute(
         self,
         context: ToolExecutionContext[Deps],
-        arguments: FffMultiGrepRequest,
+        arguments: FffMultiGrepToolRequest,
     ) -> FffMultiGrepToolResult:
         artifacts = await find_artifact_files(self._artifacts, context, arguments.constraints.include)
         if artifacts:

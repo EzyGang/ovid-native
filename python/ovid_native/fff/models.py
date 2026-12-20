@@ -41,9 +41,6 @@ class FffLimits(BaseModel):
     max_search_timeout_seconds: float = Field(default=30.0, gt=0)
 
 
-_LIMITS = FffLimits()
-
-
 class FffIndexStatus(BaseModel):
     state: FffIndexState
     indexed_files: int
@@ -88,12 +85,12 @@ class FffGrepRequest(BaseModel):
     mode: FffGrepMode = 'auto'
     smart_case: bool = True
     file_offset: int = Field(default=0, ge=0)
-    limit: int = Field(default=20, ge=1, le=_LIMITS.max_results)
-    matches_per_file: int = Field(default=10, ge=1, le=_LIMITS.max_matches_per_file)
-    context_before: int = Field(default=0, ge=0, le=_LIMITS.max_context_lines)
-    context_after: int = Field(default=0, ge=0, le=_LIMITS.max_context_lines)
+    limit: int = Field(default=20, ge=1)
+    matches_per_file: int = Field(default=10, ge=1)
+    context_before: int = Field(default=0, ge=0)
+    context_after: int = Field(default=0, ge=0)
     max_file_bytes: int = Field(default=10 * 1024 * 1024, ge=1)
-    timeout_seconds: float = Field(default=5.0, gt=0, le=_LIMITS.max_search_timeout_seconds)
+    timeout_seconds: float = Field(default=5.0, gt=0)
     classify_definitions: bool = True
 
 
@@ -102,13 +99,32 @@ class FffMultiGrepRequest(BaseModel):
     constraints: FffConstraints = Field(default_factory=FffConstraints)
     smart_case: bool = True
     file_offset: int = Field(default=0, ge=0)
+    limit: int = Field(default=20, ge=1)
+    matches_per_file: int = Field(default=10, ge=1)
+    context_before: int = Field(default=0, ge=0)
+    context_after: int = Field(default=0, ge=0)
+    max_file_bytes: int = Field(default=10 * 1024 * 1024, ge=1)
+    timeout_seconds: float = Field(default=5.0, gt=0)
+    classify_definitions: bool = True
+
+
+_LIMITS = FffLimits()
+
+
+class _FffToolBounds(BaseModel):
     limit: int = Field(default=20, ge=1, le=_LIMITS.max_results)
     matches_per_file: int = Field(default=10, ge=1, le=_LIMITS.max_matches_per_file)
     context_before: int = Field(default=0, ge=0, le=_LIMITS.max_context_lines)
     context_after: int = Field(default=0, ge=0, le=_LIMITS.max_context_lines)
-    max_file_bytes: int = Field(default=10 * 1024 * 1024, ge=1)
     timeout_seconds: float = Field(default=5.0, gt=0, le=_LIMITS.max_search_timeout_seconds)
-    classify_definitions: bool = True
+
+
+class FffGrepToolRequest(_FffToolBounds, FffGrepRequest):
+    pass
+
+
+class FffMultiGrepToolRequest(_FffToolBounds, FffMultiGrepRequest):
+    pass
 
 
 class FffByteRange(BaseModel):
