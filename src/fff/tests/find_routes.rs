@@ -1,6 +1,6 @@
 use crate::fff::engine::NativeFffEngine;
 use crate::fff::find::find;
-use crate::fff::tests::{build_constraints, create_outside, create_workspace};
+use crate::fff::tests::{build_constraints, create_outside, create_workspace, format_path};
 use crate::fff::types::{FffFindRequest, NativeFffFindResult};
 
 #[test]
@@ -13,7 +13,7 @@ fn find_files_pages_absolute_workspace_paths_before_outside_folders() {
         ("musicxml/xmlToM21.py", "x\n"),
         ("musicxml/notes.txt", "x\n"),
     ]);
-    let (root, other) = (workspace.path().display(), outside.path().display());
+    let (root, other) = (format_path(&workspace), format_path(&outside));
     let mixed = [format!("{other}/musicxml"), format!("{root}/nested")];
 
     let first = find_page(&engine, "resolver", &mixed, 0);
@@ -27,10 +27,7 @@ fn find_files_pages_absolute_workspace_paths_before_outside_folders() {
     );
     assert_eq!(second.0[0].0, format!("{other}/musicxml/xmlToM21.py"));
     assert_eq!(glob.0[0].0, format!("{other}/musicxml/notes.txt"));
-    assert_eq!(
-        (next.0[0].0.starts_with(&other.to_string()), next.1),
-        (true, 3)
-    );
+    assert_eq!((next.0[0].0.starts_with(&other), next.1), (true, 3));
 }
 
 fn find_page(

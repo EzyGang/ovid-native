@@ -2,7 +2,7 @@ use crate::fff::FffError;
 use crate::fff::engine::NativeFffEngine;
 use crate::fff::grep::grep;
 use crate::fff::multi_grep::grep_multiple;
-use crate::fff::tests::{build_constraints, create_outside, create_workspace};
+use crate::fff::tests::{build_constraints, create_outside, create_workspace, format_path};
 use crate::fff::types::{FffGrepRequest, FffMultiGrepRequest, NativeFffGrepResult};
 
 #[test]
@@ -12,7 +12,7 @@ fn absolute_workspace_include_paths_search_the_index() {
         ("other.py", "SCRIPT_MARKUP = 2\n"),
         ("nested/inner.py", "SCRIPT_MARKUP = 3\n"),
     ]);
-    let root = workspace.path().display();
+    let root = format_path(&workspace);
 
     let file = search(
         &engine,
@@ -39,7 +39,7 @@ fn outside_include_paths_return_absolute_matches() {
         ("musicxml/xmlToM21.py", "def function():\n    return 1\n"),
         ("musicxml/notes.txt", "function\n"),
     ]);
-    let root = outside.path().display();
+    let root = format_path(&outside);
 
     let file = search(
         &engine,
@@ -67,15 +67,15 @@ fn mixed_include_paths_page_the_index_before_outside_files() {
     let (workspace, engine) = create_workspace(&[("cracker.py", "UNIGRAM_GAP = 1\n")]);
     let outside = create_outside(&[("cracker_template.py", "UNIGRAM_GAP = 2\n")]);
     let include = [
-        format!("{}/cracker_template.py", outside.path().display()),
-        format!("{}/cracker.py", workspace.path().display()),
+        format!("{}/cracker_template.py", format_path(&outside)),
+        format!("{}/cracker.py", format_path(&workspace)),
     ];
 
     let all = search(&engine, "UNIGRAM_GAP", "auto", &include).unwrap();
     let first = search_page(&engine, &include, 0).unwrap();
     let second = search_page(&engine, &include, first.9.unwrap()).unwrap();
 
-    let template = format!("{}/cracker_template.py", outside.path().display());
+    let template = format!("{}/cracker_template.py", format_path(&outside));
     assert_eq!(collect_paths(&all), ["cracker.py", template.as_str()]);
     assert_eq!(collect_paths(&first), ["cracker.py"]);
     assert_eq!(collect_paths(&second), [template.as_str()]);
@@ -116,11 +116,11 @@ fn invalid_regular_expressions_tell_how_to_search_literal_text() {
 fn multi_grep_matches_outside_files_as_literal_text() {
     let (workspace, engine) = create_workspace(&[("cracker.py", "UNIGRAM_GAP = a+b\n")]);
     let outside = create_outside(&[("template.py", "aab\nUNIGRAM_GAP\nx = a+b\n")]);
-    let template = format!("{}/template.py", outside.path().display());
+    let template = format!("{}/template.py", format_path(&outside));
     let mut constraints = build_constraints();
     constraints.include = vec![
         template.clone(),
-        format!("{}/cracker.py", workspace.path().display()),
+        format!("{}/cracker.py", format_path(&workspace)),
     ];
 
     let result = grep_multiple(

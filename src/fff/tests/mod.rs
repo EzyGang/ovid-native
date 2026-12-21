@@ -64,6 +64,10 @@ pub(super) fn create_outside(files: &[(&str, &str)]) -> TempDir {
     directory
 }
 
+pub(super) fn format_path(directory: &TempDir) -> String {
+    directory.path().display().to_string().replace('\\', "/")
+}
+
 #[test]
 fn close_prevents_starting_an_index() {
     let directory = TempDir::new().unwrap();
