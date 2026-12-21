@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use ovid_native_core::Cancellation;
 use pyo3::prelude::*;
 
 pub(crate) type NativeFffIndexStatus = (String, usize, bool, bool, bool);
@@ -103,28 +104,34 @@ pub(crate) struct FffMultiGrepRequest {
     pub classify_definitions: bool,
 }
 
+/// FFF reads an `AtomicBool` and the direct search of paths outside the workspace reads a
+/// [`Cancellation`], so a cancellation sets both flags.
 #[pyclass(frozen)]
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct NativeFffCancellation {
     inner: Arc<AtomicBool>,
+    token: Cancellation,
 }
 
 #[pymethods]
 impl NativeFffCancellation {
     #[new]
     fn new() -> Self {
-        Self {
-            inner: Arc::new(AtomicBool::new(false)),
-        }
+        Self::default()
     }
 
     fn cancel(&self) {
         self.inner.store(true, Ordering::Release);
+        self.token.cancel();
     }
 }
 
 impl NativeFffCancellation {
     pub(crate) fn signal(&self) -> Arc<AtomicBool> {
         self.inner.clone()
+    }
+
+    pub(crate) fn token(&self) -> Cancellation {
+        self.token.clone()
     }
 }

@@ -6,20 +6,23 @@ use std::{
     time::Instant,
 };
 
-use fff_search::{FFFQuery, GrepMode, GrepSearchOptions, has_regex_metacharacters};
+use fff_search::{FFFQuery, GrepMode, GrepSearchOptions};
 
 use crate::fff::{
     FffError,
     engine::FffEngineState,
-    grep_result::{is_time_budget_reached, map_grep_result},
-    query::{build_query, validate_request_limits},
-    types::{FffGrepRequest, FffMultiGrepRequest, NativeFffGrepResult},
+    grep_outside::append_outside_matches,
+    grep_result::{build_empty_page, is_time_budget_reached, map_grep_result},
+    query::{build_pattern_error, build_query, resolve_mode, validate_request_limits},
+    route::route_constraints,
+    types::{FffGrepRequest, NativeFffCancellation, NativeFffGrepResult},
 };
 
+/// Searches the index for paths inside the workspace and reads include paths outside it directly.
 pub(crate) fn grep(
     engine: &FffEngineState,
     request: FffGrepRequest,
-    cancellation: Arc<AtomicBool>,
+    cancellation: NativeFffCancellation,
 ) -> Result<NativeFffGrepResult, FffError> {
     engine.ensure_started()?;
     validate_request_limits(
@@ -35,116 +38,53 @@ pub(crate) fn grep(
         return Err(FffError::Query("grep query must not be empty".to_owned()));
     }
 
-    let query = build_query(&request.constraints, &request.query)?;
-    let initial_mode = resolve_mode(&request.mode, &request.query)?;
-    let result = execute_grep(
-        engine,
-        &query,
-        &request,
-        initial_mode,
-        cancellation.clone(),
-        get_mode_name(initial_mode),
-        None,
-        initial_mode == GrepMode::Fuzzy,
-    )?;
-    if request.mode == "auto"
+    search_routes(engine, &request, &cancellation)
+}
+
+fn search_routes(
+    engine: &FffEngineState,
+    request: &FffGrepRequest,
+    cancellation: &NativeFffCancellation,
+) -> Result<NativeFffGrepResult, FffError> {
+    let routes = route_constraints(&engine.workspace, &request.constraints)?;
+    let query = build_query(&routes.index, &request.query)?;
+    let mode = resolve_mode(&request.mode, &request.query)?;
+    let started = Instant::now();
+    let signal = cancellation.signal();
+    let regex = mode == GrepMode::Regex;
+    let page = match routes.searches_index {
+        true => execute_grep(engine, &query, request, mode, signal.clone(), None)?,
+        false => build_empty_page(if regex { "regex" } else { "plain" }),
+    };
+    let token = cancellation.token();
+    let result = append_outside_matches(page, &routes.outside, request, regex, token, started)?;
+    if routes.searches_index
+        && request.mode == "auto"
         && result.0.is_empty()
         && result.9.is_none()
-        && initial_mode != GrepMode::Fuzzy
+        && mode != GrepMode::Fuzzy
     {
+        let fallback_from = Some(get_mode_name(mode));
         return execute_grep(
             engine,
             &query,
-            &request,
+            request,
             GrepMode::Fuzzy,
-            cancellation,
-            "fuzzy",
-            Some(get_mode_name(initial_mode)),
-            true,
+            signal,
+            fallback_from,
         );
     }
 
     Ok(result)
 }
 
-pub(crate) fn grep_multiple(
-    engine: &FffEngineState,
-    request: FffMultiGrepRequest,
-    cancellation: Arc<AtomicBool>,
-) -> Result<NativeFffGrepResult, FffError> {
-    engine.ensure_started()?;
-    let total_characters = request.patterns.iter().map(String::len).sum();
-    validate_request_limits(
-        engine,
-        total_characters,
-        request.limit,
-        request.matches_per_file,
-        request.context_before,
-        request.context_after,
-        request.timeout_seconds,
-    )?;
-    if request.patterns.is_empty() || request.patterns.iter().any(String::is_empty) {
-        return Err(FffError::Query(
-            "multi_grep patterns must be non-empty".to_owned(),
-        ));
-    }
-    if request.patterns.len() > engine.limits.max_patterns {
-        return Err(FffError::Limit(
-            "multi_grep exceeds the pattern count limit".to_owned(),
-        ));
-    }
-    if request
-        .patterns
-        .iter()
-        .any(|pattern| pattern.len() > engine.limits.max_pattern_characters)
-    {
-        return Err(FffError::Limit(
-            "multi_grep pattern exceeds the character limit".to_owned(),
-        ));
-    }
-
-    let parsed = build_query(&request.constraints, "")?;
-    let options = build_grep_options(
-        engine,
-        request.smart_case,
-        request.file_offset,
-        request.limit,
-        request.matches_per_file,
-        request.context_before,
-        request.context_after,
-        request.max_file_bytes,
-        request.timeout_seconds,
-        request.classify_definitions,
-        GrepMode::PlainText,
-        cancellation,
-    )?;
-    let patterns: Vec<&str> = request.patterns.iter().map(String::as_str).collect();
-    engine.run_with_current_picker(|picker| {
-        let started = Instant::now();
-        let result = picker.multi_grep(&patterns, &parsed.constraints, &options);
-
-        map_grep_result(
-            picker,
-            result,
-            "plain",
-            None,
-            false,
-            true,
-            is_time_budget_reached(started, request.timeout_seconds),
-        )
-    })
-}
-
-#[allow(clippy::too_many_arguments)]
 fn execute_grep(
     engine: &FffEngineState,
     query: &FFFQuery<'_>,
     request: &FffGrepRequest,
     mode: GrepMode,
     cancellation: Arc<AtomicBool>,
-    actual_mode: &str,
     fallback_from: Option<&str>,
-    approximate: bool,
 ) -> Result<NativeFffGrepResult, FffError> {
     let options = build_grep_options(
         engine,
@@ -164,15 +104,15 @@ fn execute_grep(
         let started = Instant::now();
         let result = picker.grep(query, &options);
         if let Some(error) = result.regex_fallback_error.as_ref() {
-            return Err(FffError::Pattern(error.clone()));
+            return Err(build_pattern_error(error));
         }
 
         map_grep_result(
             picker,
             result,
-            actual_mode,
+            get_mode_name(mode),
             fallback_from,
-            approximate,
+            mode == GrepMode::Fuzzy,
             true,
             is_time_budget_reached(started, request.timeout_seconds),
         )
@@ -180,7 +120,7 @@ fn execute_grep(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn build_grep_options(
+pub(crate) fn build_grep_options(
     engine: &FffEngineState,
     smart_case: bool,
     file_offset: usize,
@@ -216,21 +156,6 @@ fn build_grep_options(
         trim_whitespace: false,
         abort_signal: Some(cancellation),
     })
-}
-
-fn resolve_mode(mode: &str, query: &str) -> Result<GrepMode, FffError> {
-    let mode = match mode {
-        "plain" => GrepMode::PlainText,
-        "fuzzy" => GrepMode::Fuzzy,
-        "regex" => GrepMode::Regex,
-        "auto" if has_regex_metacharacters(query) => GrepMode::Regex,
-        "auto" => GrepMode::PlainText,
-        _ => return Err(FffError::Configuration("unknown FFF grep mode".to_owned())),
-    };
-    if mode == GrepMode::Regex {
-        regex::Regex::new(query).map_err(|error| FffError::Pattern(error.to_string()))?;
-    }
-    Ok(mode)
 }
 
 fn get_mode_name(mode: GrepMode) -> &'static str {

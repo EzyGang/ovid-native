@@ -1,11 +1,14 @@
 mod engine;
 mod find;
 mod grep;
+mod grep_outside;
 mod grep_result;
+mod multi_grep;
 mod python;
 mod python_errors;
 mod python_types;
 mod query;
+mod route;
 #[cfg(test)]
 mod tests;
 mod types;
@@ -46,6 +49,21 @@ impl From<crate::workspace::WorkspaceError> for FffError {
 impl From<ovid_native_core::WorkspaceError> for FffError {
     fn from(error: ovid_native_core::WorkspaceError) -> Self {
         crate::workspace::WorkspaceError::from(error).into()
+    }
+}
+
+impl From<crate::search::SearchError> for FffError {
+    fn from(error: crate::search::SearchError) -> Self {
+        use crate::search::SearchError as E;
+
+        match error {
+            E::Configuration(message) => Self::Configuration(message),
+            E::Path(message) => Self::Path(message),
+            E::Pattern(message) => query::build_pattern_error(&message),
+            E::Limit(message) => Self::Limit(message),
+            E::Cancelled => Self::Cancelled,
+            E::Read(message) => Self::Runtime(message),
+        }
     }
 }
 

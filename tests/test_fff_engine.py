@@ -7,6 +7,7 @@ from pytest_mock import MockerFixture
 from ovid_native.fff import (
     FffClosedError,
     FffConfig,
+    FffConstraints,
     FffEngine,
     FffFindRequest,
     FffGrepRequest,
@@ -53,6 +54,26 @@ def test_invalid_regex_is_not_literal_fallback(tmp_path: Path) -> None:
         async with FffEngine(root=tmp_path, config=FffConfig(watch=False)) as engine:
             with pytest.raises(FffPatternError):
                 await engine.grep(FffGrepRequest(query='[', mode='regex'))
+
+    asyncio.run(run())
+
+
+def test_grep_searches_absolute_include_paths_inside_and_outside_the_workspace(tmp_path: Path) -> None:
+    async def run() -> None:
+        workspace, outside = tmp_path / 'workspace', tmp_path / 'outside'
+        workspace.mkdir()
+        outside.mkdir()
+        _write_fixture(workspace)
+        (outside / 'template.py').write_text('class CredentialResolver:\n')
+        include = (str(outside / 'template.py'), str(workspace / 'credential_resolver.py'))
+        async with FffEngine(root=workspace, config=FffConfig(watch=False)) as engine:
+            await engine.wait_ready()
+            result = await engine.grep(
+                FffGrepRequest(query='CredentialResolver', constraints=FffConstraints(include=include))
+            )
+
+        paths = [match.path for match in result.matches]
+        assert paths == ['credential_resolver.py', (outside / 'template.py').as_posix()]
 
     asyncio.run(run())
 

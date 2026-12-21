@@ -1,9 +1,8 @@
-use std::sync::{Arc, atomic::AtomicBool};
-
 use pyo3::prelude::*;
 
 use crate::fff::find::find;
-use crate::fff::grep::{check_cancelled, grep, grep_multiple};
+use crate::fff::grep::{check_cancelled, grep};
+use crate::fff::multi_grep::grep_multiple;
 use crate::fff::python_errors::{add_exceptions, to_python_error};
 use crate::fff::python_types::{
     NativeFffConfig, NativeFffFindRequest, NativeFffGrepRequest, NativeFffLimits,
@@ -135,19 +134,24 @@ fn run_grep_operation<T>(
     engine: &NativeFffEngine,
     request: &T,
     cancellation: &NativeFffCancellation,
-    operation: fn(&FffEngineState, T, Arc<AtomicBool>) -> Result<NativeFffGrepResult, FffError>,
+    operation: fn(
+        &FffEngineState,
+        T,
+        NativeFffCancellation,
+    ) -> Result<NativeFffGrepResult, FffError>,
 ) -> PyResult<NativeFffGrepResult>
 where
     T: Clone + Send,
 {
-    let signal = cancellation.signal();
+    let cancellation = cancellation.clone();
     run_request_operation(
         py,
         &engine.inner,
         request,
         move |engine, request| {
+            let signal = cancellation.signal();
             check_cancelled(&signal)?;
-            let result = operation(engine, request, signal.clone())?;
+            let result = operation(engine, request, cancellation)?;
             check_cancelled(&signal)?;
             Ok(result)
         },

@@ -1,10 +1,18 @@
-use fff_search::{FuzzySearchOptions, MixedItemRef, PaginationArgs, Score};
+use fff_search::{
+    FFFMode, FFFQuery, FilePicker, FilePickerOptions, FuzzySearchOptions, GitRecencyConfig,
+    MixedItemRef, PaginationArgs, Score,
+};
 
 use crate::fff::FffError;
 use crate::fff::engine::FffEngineState;
 use crate::fff::query::{build_query, validate_request_limits};
-use crate::fff::types::{FffFindRequest, NativeFffFindResult, NativeFffPathMatch};
+use crate::fff::route::{OutsideTarget, route_constraints};
+use crate::fff::types::{FffConstraints, FffFindRequest, NativeFffFindResult, NativeFffPathMatch};
 
+/// Finds paths in the index and in the include folders outside the workspace.
+///
+/// The index matches come first. Each outside target follows in include order with absolute
+/// paths. One `offset` pages the joined list.
 pub(crate) fn find(
     engine: &FffEngineState,
     request: FffFindRequest,
@@ -21,44 +29,135 @@ pub(crate) fn find(
         ));
     }
 
-    let query = build_query(&request.constraints, &request.query)?;
-    let options = FuzzySearchOptions {
-        pagination: PaginationArgs {
-            offset: request.offset,
-            limit: request.limit,
-        },
-        ..Default::default()
+    let routes = route_constraints(&engine.workspace, &request.constraints)?;
+    let mut page = FindPage {
+        offset: request.offset,
+        limit: request.limit,
+        matches: Vec::new(),
+        total: 0,
     };
-    let (matches, total_matches) =
-        engine.run_with_current_picker(|picker| match request.kind.as_str() {
-            "file" => {
-                let result = picker.fuzzy_search(&query, None, options);
-                let values =
-                    collect_path_matches(picker, result.items, result.scores, build_file_match);
-                Ok((values, result.total_matched))
-            }
-            "directory" => {
-                let result = picker.fuzzy_search_directories(&query, options);
-                let values = collect_path_matches(
-                    picker,
-                    result.items,
-                    result.scores,
-                    build_directory_match,
-                );
-                Ok((values, result.total_matched))
-            }
-            "any" => {
-                let result = picker.fuzzy_search_mixed(&query, None, options);
-                let values =
-                    collect_path_matches(picker, result.items, result.scores, build_mixed_match);
-                Ok((values, result.total_matched))
-            }
-            _ => Err(FffError::Configuration("unknown FFF find kind".to_owned())),
-        })?;
-    let next_offset =
-        (request.offset + matches.len() < total_matches).then_some(request.offset + matches.len());
+    if routes.searches_index {
+        let query = build_query(&routes.index, &request.query)?;
+        engine.run_with_current_picker(|picker| page.add(picker, &query, &request.kind, None))?;
+    }
+    for target in &routes.outside {
+        find_outside(target, &request, &mut page)?;
+    }
+    let shown = request.offset + page.matches.len();
 
-    Ok((matches, total_matches, next_offset, true))
+    Ok((
+        page.matches,
+        page.total,
+        (shown < page.total).then_some(shown),
+        true,
+    ))
+}
+
+struct FindPage {
+    offset: usize,
+    limit: usize,
+    matches: Vec<NativeFffPathMatch>,
+    total: usize,
+}
+
+impl FindPage {
+    fn add(
+        &mut self,
+        picker: &FilePicker,
+        query: &FFFQuery<'_>,
+        kind: &str,
+        label: Option<&str>,
+    ) -> Result<(), FffError> {
+        let options = FuzzySearchOptions {
+            pagination: PaginationArgs {
+                offset: if self.limit == 0 {
+                    usize::MAX
+                } else {
+                    self.offset
+                },
+                limit: self.limit.max(1),
+            },
+            ..Default::default()
+        };
+        let (mut matches, total) = search_picker(picker, query, kind, options)?;
+        if let Some(label) = label {
+            for matched in &mut matches {
+                matched.0 = format!("{label}/{}", matched.0.trim_start_matches('/'));
+            }
+        }
+        self.total += total;
+        self.offset = self.offset.saturating_sub(total);
+        self.limit = self.limit.saturating_sub(matches.len());
+        self.matches.extend(matches);
+        Ok(())
+    }
+}
+
+fn search_picker(
+    picker: &FilePicker,
+    query: &FFFQuery<'_>,
+    kind: &str,
+    options: FuzzySearchOptions<'_>,
+) -> Result<(Vec<NativeFffPathMatch>, usize), FffError> {
+    match kind {
+        "file" => {
+            let result = picker.fuzzy_search(query, None, options);
+            let values =
+                collect_path_matches(picker, result.items, result.scores, build_file_match);
+            Ok((values, result.total_matched))
+        }
+        "directory" => {
+            let result = picker.fuzzy_search_directories(query, options);
+            let values =
+                collect_path_matches(picker, result.items, result.scores, build_directory_match);
+            Ok((values, result.total_matched))
+        }
+        "any" => {
+            let result = picker.fuzzy_search_mixed(query, None, options);
+            let values =
+                collect_path_matches(picker, result.items, result.scores, build_mixed_match);
+            Ok((values, result.total_matched))
+        }
+        _ => Err(FffError::Configuration("unknown FFF find kind".to_owned())),
+    }
+}
+
+fn find_outside(
+    target: &OutsideTarget,
+    request: &FffFindRequest,
+    page: &mut FindPage,
+) -> Result<(), FffError> {
+    let options = FilePickerOptions {
+        base_path: target.root.root().to_string_lossy().into_owned(),
+        mode: FFFMode::Ai,
+        watch: false,
+        git_recency: GitRecencyConfig {
+            enabled: false,
+            ..GitRecencyConfig::default()
+        },
+        ..FilePickerOptions::default()
+    };
+    let mut picker = FilePicker::new(options).map_err(|error| match error {
+        fff_search::Error::FilesystemRoot(_) => FffError::Path(format!(
+            "find_files does not search the file system root or the home folder ({}). Give a \
+             folder below it.",
+            target.label
+        )),
+        other => FffError::Runtime(other.to_string()),
+    })?;
+    picker
+        .collect_files()
+        .map_err(|error| FffError::Runtime(error.to_string()))?;
+    let constraints = FffConstraints {
+        include: (target.selection != ".")
+            .then(|| target.selection.clone())
+            .into_iter()
+            .collect(),
+        exclude: Vec::new(),
+        git_status: None,
+    };
+    let query = build_query(&constraints, &request.query)?;
+    page.add(&picker, &query, &request.kind, Some(&target.label))
 }
 
 fn collect_path_matches<I, F>(

@@ -41,17 +41,23 @@ from ovid_native.workspace.toolsets import (
 )
 
 
+_PATH_HINT = (
+    'A relative constraints.include path starts at the workspace root. An absolute path can point inside or outside '
+    'the workspace root. Results outside the workspace follow the workspace results and use absolute paths. Exclude '
+    'paths and git_status apply only to workspace files.'
+)
 FIND_DESCRIPTION = (
-    'Find indexed files or directories by approximate path. FFF tolerates typos and ranks likely paths. Use short '
-    'one- or two-term queries. FFF searches its indexed universe, so an empty result does not prove absence.'
+    'Find files or directories by approximate path. FFF tolerates typos and ranks likely paths. Use short one- or '
+    f'two-term queries. {_PATH_HINT} Each call scans an outside folder again. An empty result does not prove absence.'
 )
 GREP_DESCRIPTION = (
-    'Search indexed file content using plain, regex, fuzzy, or auto matching. Use fuzzy or auto when spelling or '
-    'naming may vary. This grep backend searches the FFF indexed universe and paginates by file offset.'
+    'Search file content using plain, regex, fuzzy, or auto matching. Use fuzzy or auto when spelling or naming may '
+    f'vary. Auto searches a query that is not a valid regex as plain text. {_PATH_HINT} Outside files use plain or '
+    'regex matching. Results paginate by file offset.'
 )
 MULTI_GREP_DESCRIPTION = (
-    'Search indexed content for lines matching any of several literal patterns. Use for snake_case, PascalCase, '
-    'camelCase, aliases, or related identifiers in one call. Patterns use OR semantics and are never regexes.'
+    'Search content for lines matching any of several literal patterns. Use for snake_case, PascalCase, camelCase, '
+    f'aliases, or related identifiers in one call. Patterns use OR semantics and are never regexes. {_PATH_HINT}'
 )
 _ARTIFACT_HINT = (
     'To search the full text of saved tool output, put its `artifact://<id>` addresses in constraints.include, '
@@ -232,16 +238,13 @@ def _collect_fff_lines(match: FffGrepMatch) -> tuple[tuple[int, str], ...]:
 
 
 def _build_fff_spans(matches: list[FffGrepMatch]) -> tuple[WorkspaceSourceSpanClaim, ...]:
-    spans: list[WorkspaceSourceSpanClaim] = []
-    for match in matches:
-        line_start = match.byte_offset - match.match_ranges[0].start
-        spans.extend(
-            WorkspaceSourceSpanClaim(
-                start_line=match.line_number,
-                start_byte=line_start + byte_range.start,
-                end_line=match.line_number,
-                end_byte=line_start + byte_range.end,
-            )
-            for byte_range in match.match_ranges
+    return tuple(
+        WorkspaceSourceSpanClaim(
+            start_line=match.line_number,
+            start_byte=match.byte_offset + byte_range.start,
+            end_line=match.line_number,
+            end_byte=match.byte_offset + byte_range.end,
         )
-    return tuple(spans)
+        for match in matches
+        for byte_range in match.match_ranges
+    )
