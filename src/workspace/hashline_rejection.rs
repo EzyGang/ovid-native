@@ -3,7 +3,7 @@ use std::ops::RangeInclusive;
 
 use ovid_native_core::{
     Authorization, LineRange, NormalizedText, ObservationReceipt, RenderedLine, Workspace,
-    WorkspacePolicy,
+    WorkspacePolicy, compute_sha256,
 };
 
 use crate::workspace::WorkspaceError;
@@ -70,6 +70,34 @@ pub(crate) fn reject_empty_section(scope: &RowScope<'_>) -> WorkspaceError {
         scope.path
     ));
     show_current_rows(scope, error, &[1])
+}
+
+/// Rejects anchors without a line hash when the section tag does not name the current content.
+///
+/// The tag of the current content proves that each observed line is unchanged, so its anchors
+/// need no hash. For another tag, the message gives each hashless statement with the current
+/// hashes, and the rows follow the rules of [`reject_anchors`]. Returns `None` otherwise.
+pub(crate) fn reject_hashless_anchors(
+    scope: &AnchorScope<'_>,
+    operations: &[HashlineOperation],
+) -> Option<WorkspaceError> {
+    let (path, text) = (scope.rows.path, scope.rows.text);
+    let (lines, corrections): (Vec<_>, Vec<_>) = operations
+        .iter()
+        .filter_map(|operation| format_hash_correction(text, operation))
+        .unzip();
+    let receipt = &scope.authorization.receipt;
+    if corrections.is_empty() || receipt.content_sha256 == compute_sha256(text.source.as_bytes()) {
+        return None;
+    }
+
+    let error = WorkspaceError::Patch(format!(
+        "Each anchor needs its line hash, because {path}#{} does not name the current content of \
+         {path}.\n{}",
+        receipt.tag,
+        corrections.join("\n")
+    ));
+    Some(show_current_rows(&scope.rows, error, &lines.concat()))
 }
 
 fn find_target_lines(scope: &RowScope<'_>, operation: &HashlineOperation) -> RangeInclusive<usize> {
@@ -163,4 +191,48 @@ fn record_rows(
             scope.policy.max_observation_store_bytes,
         ),
     )?)
+}
+
+fn format_hash_correction(
+    text: &NormalizedText,
+    operation: &HashlineOperation,
+) -> Option<(Vec<usize>, String)> {
+    let mut missing = [
+        (operation.start, &operation.start_hash),
+        (operation.end, &operation.end_hash),
+    ]
+    .into_iter()
+    .filter_map(|(line, hash)| line.filter(|_| hash.is_none()))
+    .collect::<Vec<_>>();
+    missing.dedup();
+    let subject = match missing.as_slice() {
+        [] => return None,
+        [line] => format!("Line {line} needs its hash"),
+        [start, .., end] => format!("Lines {start} and {end} need their hashes"),
+    };
+    let anchor = |line: usize| {
+        let hash = compute_short_line_hash(text.get_line(line)?.as_bytes());
+        Some(format!("{line}:{hash:02X}"))
+    };
+    let start = anchor(operation.start?)?;
+    let locator = match operation.kind.as_str() {
+        "put_range" | "cut_range" if operation.end != operation.start => {
+            format!("{start}.={}", anchor(operation.end?)?)
+        }
+        "put_block" | "cut_block" => format!("{start}*"),
+        "put_before" => format!("<{start}"),
+        "put_after" => format!(">{start}"),
+        "put_after_block" => format!(">{start}*"),
+        _ => start,
+    };
+    let suffix = match &operation.register {
+        Some(register) => format!(" @{register}"),
+        None if operation.body.is_empty() => String::new(),
+        None => ":".to_owned(),
+    };
+    let statement = format!(
+        "{} {locator}{suffix}",
+        operation.kind.get(..3)?.to_ascii_uppercase()
+    );
+    Some((missing, format!("{subject}: write {statement}.")))
 }

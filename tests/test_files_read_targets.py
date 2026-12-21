@@ -36,10 +36,14 @@ def test_read_target_parser_rejects_ambiguous_or_excessive_inputs() -> None:
         parse_read_target('name:1+x')
     with pytest.raises(WorkspaceReadError, match='cannot precede'):
         parse_read_target('name:5-3')
-    with pytest.raises(WorkspaceReadError, match='cannot overlap'):
-        parse_read_target('name:1-3,3-5')
-    with pytest.raises(WorkspaceReadError, match='cannot overlap'):
-        parse_read_target('name:1-,5-6')
+    assert parse_read_target('name:10-20,15-30,1-3').ranges == (
+        ReadLineRange(start=1, end=3),
+        ReadLineRange(start=10, end=30),
+    )
+    assert parse_read_target('name:1,500,80').ranges == (
+        ReadLineRange(start=1, end=379),
+        ReadLineRange(start=500),
+    )
     selector = ','.join(str(index * 2 + 1) for index in range(MAX_READ_RANGES + 1))
     with pytest.raises(WorkspaceReadError, match='at most'):
         parse_read_target(f'name:{selector}')

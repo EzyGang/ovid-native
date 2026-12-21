@@ -170,3 +170,78 @@ fn rejection_rows_stop_at_eighty() {
     assert_eq!(rows[0].number, 8);
     assert_eq!(rows[79].number, 162);
 }
+
+#[test]
+fn hashless_anchors_of_an_old_tag_show_each_statement_with_current_hashes() {
+    let root = tempfile::tempdir().expect("workspace");
+    let path = root.path().join("source.txt");
+    fs::write(&path, build_source(10)).expect("source");
+    let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
+    let observed = read_file(&workspace, "source.txt", &[], None).expect("observation");
+    let receipt = observed.observation.expect("receipt");
+    let changed = build_source(10).replacen("line 1\n", "first\n", 1);
+    fs::write(&path, &changed).expect("external change");
+    let base = HashlineOperation {
+        kind: "put_before".to_owned(),
+        start: Some(8),
+        start_hash: None,
+        end: None,
+        end_hash: None,
+        body: Vec::new(),
+        register: None,
+        destination: None,
+    };
+    let operations = vec![
+        HashlineOperation {
+            kind: "cut_range".to_owned(),
+            start: Some(2),
+            end: Some(3),
+            register: Some("kept".to_owned()),
+            ..base.clone()
+        },
+        HashlineOperation {
+            end_hash: None,
+            ..build_put_range(4, &compute_hash("line 4"), 5, "", &["added"])
+        },
+        HashlineOperation {
+            kind: "put_after_block".to_owned(),
+            start: Some(6),
+            body: vec!["added".to_owned()],
+            ..base.clone()
+        },
+        base,
+    ];
+
+    let (message, tag, rows) = reject(
+        &workspace,
+        HashlineSection {
+            path: "source.txt".to_owned(),
+            tag: receipt.tag.clone(),
+            operations,
+        },
+    );
+
+    let hash = |line: usize| compute_hash(&format!("line {line}"));
+    assert_eq!(
+        message,
+        format!(
+            "Each anchor needs its line hash, because source.txt#{} does not name the current content \
+             of source.txt.\nLines 2 and 3 need their hashes: write CUT 2:{}.=3:{} @kept.\nLine 5 needs \
+             its hash: write PUT 4:{}.=5:{}:.\nLine 6 needs its hash: write PUT >6:{}*:.\nLine 8 needs \
+             its hash: write PUT <8:{}.",
+            receipt.tag,
+            hash(2),
+            hash(3),
+            hash(4),
+            hash(5),
+            hash(6),
+            hash(8)
+        )
+    );
+    assert_ne!(tag, receipt.tag);
+    assert_eq!(
+        rows.iter().map(|row| row.number).collect::<Vec<_>>(),
+        (1..=10).collect::<Vec<_>>()
+    );
+    assert_eq!(fs::read_to_string(&path).expect("source"), changed);
+}

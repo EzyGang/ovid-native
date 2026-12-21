@@ -5,7 +5,7 @@ use ovid_native_core::{Authorization, NormalizedText};
 use crate::workspace::WorkspaceError;
 use crate::workspace::hashline_block::resolve_syntax_block;
 use crate::workspace::hashline_overlap::DestructiveRanges;
-use crate::workspace::hashline_rejection::{AnchorScope, reject_anchors};
+use crate::workspace::hashline_rejection::{AnchorScope, reject_anchors, reject_hashless_anchors};
 use crate::workspace::hashline_types::{
     HashlineContent, HashlineOperation, ResolvedHashlineOperation,
 };
@@ -15,6 +15,9 @@ pub(crate) fn resolve_operations(
     scope: &AnchorScope<'_>,
     operations: &[HashlineOperation],
 ) -> Result<Vec<ResolvedHashlineOperation>, WorkspaceError> {
+    if let Some(error) = reject_hashless_anchors(scope, operations) {
+        return Err(error);
+    }
     let (path, text, authorization) = (scope.rows.path, scope.rows.text, scope.authorization);
     let mut resolved = Vec::new();
     let mut destructive = DestructiveRanges::default();

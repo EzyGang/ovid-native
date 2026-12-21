@@ -22,7 +22,7 @@ from ovid_native.files.read_targets import (
     split_read_targets,
 )
 from ovid_native.files.tool_metadata import WorkspaceFilesToolMetadata
-from ovid_native.workspace.errors import WorkspaceError, WorkspaceLimitError, WorkspacePathError
+from ovid_native.workspace.errors import WorkspaceError, WorkspaceLimitError, WorkspacePathError, WorkspaceReadError
 from ovid_native.workspace.evidence import WorkspaceSourcePresentation, capture_source_presentation
 from ovid_native.workspace.models import WorkspaceFilesProvider
 
@@ -118,13 +118,16 @@ class WorkspaceFileSchemeHandler:
         try:
             raw_targets = (argument,)
             if ';' in argument:
+                # A file name can contain `;`, so the complete argument is one target when it parses and names a path.
                 try:
                     literal = plan_read_target(parse_read_target(argument, ranges), MAX_READ_LINES)
-                    rendered = await self._read_target(literal, presentation, chars)
-                except WorkspacePathError:
+                except WorkspaceReadError:
                     raw_targets = split_read_targets(argument)
                 else:
-                    return _combine_targets((rendered,))
+                    try:
+                        return _combine_targets((await self._read_target(literal, presentation, chars),))
+                    except WorkspacePathError:
+                        raw_targets = split_read_targets(argument)
         except WorkspaceError as error:
             return _combine_targets((render_read_error(argument, error),))
 

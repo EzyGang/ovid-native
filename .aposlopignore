@@ -21,7 +21,7 @@ nXyje
 # AST preview/apply, FFF find and basic glob declare different tool operations, schemas, and effects; WorkspaceResultTool owns common execution.
 f0709
 # Replace/patch are distinct typed mutation dispatchers; _WorkspaceEditTool owns common execution.
-B63cx
+hjKQ7
 # Glob/grep retain separate typed PyO3 exports over the shared request_operation.
 YrSBx
 # FFF/basic search register different export catalogues through the shared registration macro.
