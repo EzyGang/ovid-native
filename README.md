@@ -325,7 +325,7 @@ The application owns:
 - workspace and index lifetime
 - user-facing errors and fallbacks
 
-Workspace search and AST operations reject paths outside the workspace. File operations accept an absolute path outside the workspace. Long operations support cooperative cancellation. File changes check policy and current observations.
+Workspace search and AST operations reject paths outside the workspace. The FFF find, grep, and multi_grep operations accept an absolute include path outside the workspace. File operations accept an absolute path outside the workspace. Long operations support cooperative cancellation. File changes check policy and current observations.
 
 ## Platforms
 

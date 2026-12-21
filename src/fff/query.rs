@@ -1,4 +1,4 @@
-use fff_search::{Constraint, FFFQuery, FuzzyQuery, GitStatusFilter};
+use fff_search::{Constraint, FFFQuery, FuzzyQuery, GitStatusFilter, GrepMode};
 
 use crate::fff::{FffError, engine::FffEngineState, types::FffConstraints};
 
@@ -40,6 +40,36 @@ pub(crate) fn build_query<'a>(
     })
 }
 
+/// The `auto` mode searches a valid regular expression as a regex and other text as plain text.
+pub(crate) fn resolve_mode(mode: &str, query: &str) -> Result<GrepMode, FffError> {
+    match mode {
+        "plain" => Ok(GrepMode::PlainText),
+        "fuzzy" => Ok(GrepMode::Fuzzy),
+        "regex" => regex::Regex::new(query)
+            .map(|_| GrepMode::Regex)
+            .map_err(|error| build_pattern_error(&error.to_string())),
+        "auto"
+            if fff_search::has_regex_metacharacters(query) && regex::Regex::new(query).is_ok() =>
+        {
+            Ok(GrepMode::Regex)
+        }
+        "auto" => Ok(GrepMode::PlainText),
+        _ => Err(FffError::Configuration("unknown FFF grep mode".to_owned())),
+    }
+}
+
+/// Builds the error for an invalid regular expression from the `message` of the regex engine.
+///
+/// The error keeps only the last line of `message`, so it does not repeat the query.
+pub(crate) fn build_pattern_error(message: &str) -> FffError {
+    let reason = message.lines().last().unwrap_or_default();
+    FffError::Pattern(format!(
+        "The query is not a valid regular expression ({}). Send mode \"plain\" to search for the \
+         literal text, or escape the special characters with a backslash.",
+        reason.trim_start_matches("error: ")
+    ))
+}
+
 fn parse_path_constraint(value: &str) -> Result<Constraint<'_>, FffError> {
     validate_constraint(value)?;
     if value.ends_with('/') {
@@ -64,9 +94,10 @@ fn validate_constraint(value: &str) -> Result<(), FffError> {
             .chars()
             .any(|character| character.is_ascii_whitespace() || character == '\0')
     {
-        return Err(FffError::Query(
-            "FFF constraints must be safe relative tokens".to_owned(),
-        ));
+        return Err(FffError::Query(format!(
+            "The path {value:?} is not a valid constraint. Give a path or glob relative to the \
+             workspace root, without \"..\", whitespace or a leading \"!\"."
+        )));
     }
 
     Ok(())

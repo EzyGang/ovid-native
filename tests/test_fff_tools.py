@@ -58,6 +58,28 @@ def test_source_toolset_captures_plain_context_and_rejects_approximate_hashline(
     asyncio.run(run())
 
 
+def test_hashline_grep_tags_a_match_after_multibyte_text(tmp_path: Path) -> None:
+    async def run() -> None:
+        (tmp_path / 'names.py').write_text('first\néé = REP\n', encoding='utf-8')
+        workspace = NativeWorkspaceSession(root=tmp_path, edit_mode=EditMode.HASHLINE)
+        await workspace.fff.start()
+        await workspace.fff.wait_ready(timeout_seconds=10.0)
+        toolset = FffSourceToolset[None](
+            provider=workspace.fff,
+            state=workspace.edit_mode,
+            observations=workspace.observations,
+            tools={FffGrepTool: {}},
+        )
+        grep = (await toolset.get_tools(cast('RunContext[None]', None)))[0]
+
+        result = await grep.execute(create_tool_context(), FffGrepToolRequest(query='REP', mode='plain'))
+
+        assert cast(str, result.content).splitlines()[1].endswith('|éé = REP')
+        await workspace.close()
+
+    asyncio.run(run())
+
+
 def test_exact_provider_match_requires_a_current_absolute_source_span(
     tmp_path: Path,
     mocker: MockerFixture,
@@ -68,7 +90,7 @@ def test_exact_provider_match_requires_a_current_absolute_source_span(
             path='source.txt',
             line_number=2,
             column=2,
-            byte_offset=11,
+            byte_offset=10,
             line='beta',
             match_ranges=(FffByteRange(start=1, end=3),),
         )

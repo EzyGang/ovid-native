@@ -69,6 +69,14 @@ pub(crate) fn map_grep_result(
     ))
 }
 
+pub(crate) fn build_empty_page(actual_mode: &str) -> NativeFffGrepResult {
+    let mut page = NativeFffGrepResult::default();
+    page.1 = actual_mode.to_owned();
+    page.4 = "complete".to_owned();
+    page.10 = true;
+    page
+}
+
 pub(crate) fn is_time_budget_reached(started: Instant, timeout_seconds: f64) -> bool {
     started.elapsed() >= Duration::from_secs_f64(timeout_seconds)
 }

@@ -5,11 +5,14 @@ use tempfile::TempDir;
 
 use crate::fff::engine::NativeFffEngine;
 use crate::fff::find::find;
-use crate::fff::grep::{grep, grep_multiple};
+use crate::fff::grep::grep;
+use crate::fff::multi_grep::grep_multiple;
 use crate::fff::types::{
     FffConfig, FffConstraints, FffFindRequest, FffGrepRequest, FffLimits, FffMultiGrepRequest,
 };
 
+mod find_routes;
+mod grep_routes;
 mod update;
 
 pub(super) fn create_engine(root: &str) -> NativeFffEngine {
@@ -42,6 +45,27 @@ pub(super) fn build_constraints() -> FffConstraints {
         exclude: vec![],
         git_status: None,
     }
+}
+
+pub(super) fn create_workspace(files: &[(&str, &str)]) -> (TempDir, NativeFffEngine) {
+    let workspace = create_outside(files);
+    let engine = create_engine(workspace.path().to_str().unwrap());
+    engine.inner.wait_ready(10.0).unwrap();
+    (workspace, engine)
+}
+
+pub(super) fn create_outside(files: &[(&str, &str)]) -> TempDir {
+    let directory = TempDir::new().unwrap();
+    for (path, text) in files {
+        let path = directory.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    directory
+}
+
+pub(super) fn format_path(directory: &TempDir) -> String {
+    directory.path().display().to_string().replace('\\', "/")
 }
 
 #[test]

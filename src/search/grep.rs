@@ -82,7 +82,14 @@ pub(crate) fn grep_files(
     })
 }
 
-fn search_walk<W>(request: &GrepRequest, walk: W) -> Result<NativeGrepResult, SearchError>
+/// Searches the entries that `walk` sends to its visitor and returns one result page.
+///
+/// The walk receives the visitor and the control of the request. The page keeps the order of the
+/// entries, and each entry keeps its `relative` label.
+pub(crate) fn search_walk<W>(
+    request: &GrepRequest,
+    walk: W,
+) -> Result<NativeGrepResult, SearchError>
 where
     W: FnOnce(
             &mut dyn FnMut(WorkspaceEntry) -> ControlFlow<()>,

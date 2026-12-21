@@ -10,6 +10,9 @@ mod types;
 
 use pyo3::prelude::*;
 
+pub(crate) use grep::search_walk;
+pub(crate) use types::{GrepRequest, NativeGrepFileMatches, NativeGrepResult};
+
 #[derive(Debug)]
 pub(crate) enum SearchError {
     Configuration(String),
