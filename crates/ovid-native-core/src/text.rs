@@ -43,7 +43,7 @@ impl NormalizedText {
     pub fn decode(bytes: Vec<u8>) -> Result<Self, WorkspaceError> {
         if bytes.contains(&0) {
             return Err(WorkspaceError::Binary(
-                "workspace file contains binary content".to_owned(),
+                "workspace file contains binary content. Read it with a command or a tool that converts it to text".to_owned(),
             ));
         }
 

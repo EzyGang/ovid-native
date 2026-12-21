@@ -35,6 +35,10 @@ def test_read_tool_supports_inline_ranges_and_bounded_continuations(tmp_path: Pa
         selected, selected_metadata = asyncio.run(read(f'source.txt:{selector}'))
         assert selected.splitlines()[1:] == ['5:line-5', '6:line-6', '7:line-7']
         assert selected_metadata['truncated'] is False
+    separate, separate_metadata = asyncio.run(read('source.txt:1,80'))
+    assert separate.splitlines()[1:3] == ['1:line-1', '2:line-2']
+    assert '80:line-80' in separate.splitlines()
+    assert separate_metadata['truncation'] == {'reasons': ['line_limit'], 'continuations': ['source.txt:301-400']}
 
     disjoint, _ = asyncio.run(read('source.txt:2-3,399-400'))
     assert disjoint.splitlines()[1:] == [
@@ -133,6 +137,26 @@ def test_read_tool_combines_targets_and_keeps_partial_failures(tmp_path: Path) -
     asyncio.run(workspace.close())
 
 
+def test_read_tool_splits_targets_after_a_selector_of_the_first_target(tmp_path: Path) -> None:
+    (tmp_path / 'ui').mkdir()
+    (tmp_path / 'ui' / 'client.tsx').write_text('one\ntwo\nthree\n')
+    (tmp_path / 'ui' / 'panel.tsx').write_text('panel\n')
+    (tmp_path / 'app' / '[id]').mkdir(parents=True)
+    (tmp_path / 'app' / '[id]' / 'route.ts').write_text('route\n')
+    workspace = NativeWorkspaceSession(root=tmp_path)
+    read = create_core_read(workspace)
+
+    content, metadata = asyncio.run(read('ui/client.tsx:2-3;ui/panel.tsx;app/[id]/route.ts'))
+
+    assert content.split('\n\n') == [
+        '[ui/client.tsx]\n2:two\n3:three',
+        '[ui/panel.tsx]\n1:panel',
+        '[app/[id]/route.ts]\n1:route',
+    ]
+    assert metadata['successful_targets'] == 3
+    asyncio.run(workspace.close())
+
+
 @pytest.mark.parametrize(
     ('path', 'diagnostic'),
     [
@@ -140,8 +164,7 @@ def test_read_tool_combines_targets_and_keeps_partial_failures(tmp_path: Path) -
         ('source.txt:1+x', 'Invalid read selector'),
         ('../outside.txt', 'must remain relative'),
         ('source.txt;;missing.txt', 'cannot be empty'),
-        ('literal;name.txt:1+x', 'Invalid read selector'),
-        ('binary;name.bin', 'binary'),
+        ('binary;name.bin', 'binary content. Read it with a command or a tool that converts it to text'),
     ],
 )
 def test_read_tool_fails_expected_errors_and_allows_later_reads(tmp_path: Path, path: str, diagnostic: str) -> None:

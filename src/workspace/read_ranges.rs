@@ -91,7 +91,7 @@ pub(crate) fn read_selected_text(
         let chunk = &buffer[..count];
         if chunk.contains(&0) {
             return Err(WorkspaceError::Binary(
-                "workspace file contains binary content".to_owned(),
+                "workspace file contains binary content. Read it with a command or a tool that converts it to text".to_owned(),
             ));
         }
         validate_utf8_chunk(&mut validation_carry, chunk)?;

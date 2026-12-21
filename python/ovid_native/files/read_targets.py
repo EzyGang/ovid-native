@@ -91,10 +91,7 @@ def _parse_selector(selector: str) -> tuple[ReadLineRange, ...] | None:
     parts = selector.split(',')
     if len(parts) > MAX_READ_RANGES:
         raise WorkspaceReadError(f'Read selectors accept at most {MAX_READ_RANGES} ranges')
-
-    ranges = tuple(_parse_range(part, selector) for part in parts)
-    _reject_overlapping_ranges(ranges)
-    return ranges
+    return _merge_ranges(tuple(_parse_range(part, selector) for part in parts))
 
 
 def _parse_range(part: str, selector: str) -> ReadLineRange:
@@ -118,8 +115,21 @@ def _parse_range(part: str, selector: str) -> ReadLineRange:
         raise WorkspaceReadError(f"Invalid read selector ':{selector}': {error}") from error
 
 
-def _reject_overlapping_ranges(ranges: tuple[ReadLineRange, ...]) -> None:
-    ordered = sorted(ranges, key=lambda line_range: line_range.start)
-    for previous, current in zip(ordered, ordered[1:], strict=False):
-        if previous.end is None or current.start <= previous.end:
-            raise WorkspaceReadError('Read selector ranges cannot overlap')
+def _merge_ranges(ranges: tuple[ReadLineRange, ...]) -> tuple[ReadLineRange, ...]:
+    """Merge overlapping ranges. An open range before another range covers one default window, as it does alone."""
+    *leading, last = sorted(ranges, key=lambda line_range: line_range.start)
+    windows = (
+        ReadLineRange(start=line_range.start, end=line_range.start + DEFAULT_READ_LINES - 1)
+        if line_range.end is None
+        else line_range
+        for line_range in leading
+    )
+    merged: list[ReadLineRange] = []
+    for line_range in (*windows, last):
+        previous_end = merged[-1].end if merged else None
+        if previous_end is None or line_range.start > previous_end:
+            merged.append(line_range)
+            continue
+        end = None if line_range.end is None else max(previous_end, line_range.end)
+        merged[-1] = ReadLineRange(start=merged[-1].start, end=end)
+    return tuple(merged)

@@ -126,3 +126,67 @@ def test_section_without_statements_returns_the_current_tag(tmp_path: Path) -> N
         await workspace.close()
 
     asyncio.run(run())
+
+
+def test_hashless_anchors_apply_with_the_current_tag(tmp_path: Path) -> None:
+    async def run() -> None:
+        source = tmp_path / 'source.txt'
+        source.write_text(''.join(f'line {number}\n' for number in range(1, 13)))
+        workspace = NativeWorkspaceSession(root=tmp_path, edit_mode='hashline')
+        observed = await workspace.files.read_file(WorkspaceFileReadRequest(path='source.txt'))
+        assert observed.observation is not None
+        statements = 'PUT <1:\n+zero\nCUT 2.=3 @kept\nPUT 5:\n+five\nPUT >6 @kept\nCUT 12\n'
+
+        await workspace.files.apply_hashline(
+            HashlineEditRequest(
+                input=f'*** Begin Patch\n[source.txt#{observed.observation.tag}]\n{statements}*** End Patch\n'
+            )
+        )
+
+        assert source.read_text().splitlines() == [
+            'zero',
+            'line 1',
+            'line 4',
+            'five',
+            'line 6',
+            'line 2',
+            'line 3',
+            *(f'line {number}' for number in range(7, 12)),
+        ]
+        await workspace.close()
+
+    asyncio.run(run())
+
+
+def test_hashless_anchor_of_an_old_tag_names_the_anchor_with_its_hash(tmp_path: Path) -> None:
+    async def run() -> None:
+        source = tmp_path / 'source.txt'
+        source.write_text(''.join(f'line {number}\n' for number in range(1, 13)))
+        workspace = NativeWorkspaceSession(root=tmp_path, edit_mode='hashline')
+        observed = await workspace.files.read_file(WorkspaceFileReadRequest(path='source.txt'))
+        assert observed.observation is not None
+        old_tag = observed.observation.tag
+        hashes = {line.line_number: line.short_hash for line in observed.lines}
+        source.write_text(''.join(f'line {number}\n' for number in range(0, 13) if number != 1))
+
+        with pytest.raises(WorkspaceHashlineRejectedError) as rejected:
+            await workspace.files.apply_hashline(
+                HashlineEditRequest(input=f'*** Begin Patch\n[source.txt#{old_tag}]\nCUT 12\n*** End Patch\n')
+            )
+
+        error = rejected.value
+        assert str(error).splitlines() == [
+            f'Each anchor needs its line hash, because source.txt#{old_tag} does not name the current content of '
+            'source.txt.',
+            f'Line 12 needs its hash: write CUT 12:{hashes[12]}.',
+            f'Current rows of source.txt#{error.tag}:',
+            *(f'{number}:{hashes[number]}|line {number}' for number in (10, 11, 12)),
+            'Send the edit again with this tag. Do not read the file again.',
+        ]
+        await workspace.files.apply_hashline(
+            HashlineEditRequest(input=f'*** Begin Patch\n[source.txt#{error.tag}]\nCUT 12\n*** End Patch\n')
+        )
+        assert source.read_text().splitlines()[-1] == 'line 11'
+        await workspace.close()
+
+    asyncio.run(run())

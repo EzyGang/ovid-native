@@ -32,7 +32,7 @@ ending: ">$"                          -> ending
 body: BODY _NL
 destination: JSON_STRING | DEST
 HEADER: /\[[^\r\n]+\#[0-9A-Fa-f]{4}\]/
-LINE_HASH: /[1-9][0-9]*:[0-9A-Fa-f]{2}/
+LINE_HASH: /[1-9][0-9]*(?::[0-9A-Fa-f]{2})?/
 REGISTER: /@[A-Za-z0-9_][A-Za-z0-9_-]{0,63}/
 BODY: /\+[^\r\n]*/
 DEST: /(?:\\.|[^\s\r\n])+/
@@ -199,9 +199,9 @@ def _build_native_operation(
     )
 
 
-def _parse_line_hash(token: Token) -> tuple[int, str]:
-    line, short_hash = str(token).split(':', 1)
-    return int(line), short_hash.upper()
+def _parse_line_hash(token: Token) -> tuple[int, str | None]:
+    line, _, short_hash = str(token).partition(':')
+    return int(line), short_hash.upper() or None
 
 
 def _parse_register(value: Token) -> str:
