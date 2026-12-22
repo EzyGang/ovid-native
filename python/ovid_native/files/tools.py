@@ -6,7 +6,7 @@ from ovid_core.tools.models import ToolApproval, ToolEffect
 from pydantic import Field, model_validator
 
 from ovid_native.files.edit_modes import EditModeState
-from ovid_native.files.edit_tools import build_tool_edit_result
+from ovid_native.files.edit_tools import EditScriptResult, build_tool_edit_result
 from ovid_native.files.models import WorkspaceCreateRequest, WorkspaceFilesToolResult, WorkspaceReplaceRequest
 from ovid_native.workspace.evidence import capture_source_presentation
 from ovid_native.workspace.models import WorkspaceFilesProvider
@@ -59,6 +59,7 @@ class WriteTool[Deps](WorkspaceTool[Deps, WorkspaceWriteRequest, WorkspaceFilesT
     presentation = ToolPresentation(wire_name='write')
     args_type = WorkspaceWriteRequest
     result_type = WorkspaceFilesToolResult
+    script_result_type = EditScriptResult
     approval = ToolApproval(required=True, reason='Create or replace a workspace file')
     effect = ToolEffect(kind='workspace_write', replay='unsafe')
     timeout_seconds = 30.0
@@ -73,7 +74,6 @@ class WriteTool[Deps](WorkspaceTool[Deps, WorkspaceWriteRequest, WorkspaceFilesT
         context: ToolExecutionContext[Deps],
         arguments: WorkspaceWriteRequest,
     ) -> WorkspaceFilesToolResult:
-        del context
         if arguments.operation == 'create':
             result = await self._provider.create_file(
                 WorkspaceCreateRequest(path=arguments.path, content=arguments.content)
@@ -83,4 +83,5 @@ class WriteTool[Deps](WorkspaceTool[Deps, WorkspaceWriteRequest, WorkspaceFilesT
                 WorkspaceReplaceRequest.model_validate(arguments.model_dump(include={'path', 'content', 'tag'}))
             )
         selection = self._state.current
-        return build_tool_edit_result(result, capture_source_presentation(selection.mode, selection.generation))
+        presentation = capture_source_presentation(selection.mode, selection.generation)
+        return build_tool_edit_result(result, presentation, script_call=context.script_call)

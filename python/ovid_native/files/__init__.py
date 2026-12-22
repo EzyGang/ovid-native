@@ -5,6 +5,8 @@ from ovid_native.files.edit_modes import EditMode as EditMode
 from ovid_native.files.edit_modes import EditModeSelection as EditModeSelection
 from ovid_native.files.edit_modes import EditModeState as EditModeState
 from ovid_native.files.edit_modes import Subscription as Subscription
+from ovid_native.files.edit_tools import EditScriptFile as EditScriptFile
+from ovid_native.files.edit_tools import EditScriptResult as EditScriptResult
 from ovid_native.files.engine import WorkspaceFilesEngine as WorkspaceFilesEngine
 from ovid_native.files.errors import WorkspaceBinaryFileError as WorkspaceBinaryFileError
 from ovid_native.files.errors import WorkspaceEditModeError as WorkspaceEditModeError

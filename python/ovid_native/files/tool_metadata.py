@@ -101,6 +101,7 @@ class WorkspaceEditToolMetadata(TypedDict):
     confidence: float | None
     source_presentation: WorkspaceSourcePresentationToolMetadata
     observations: list[WorkspaceObservationToolMetadata]
+    changed_paths: NotRequired[list[str]]
 
 
 type WorkspaceFilesToolMetadata = (
