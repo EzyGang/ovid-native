@@ -14,7 +14,9 @@ from ovid_core.tools.base import BaseTool, ToolExecutionContext
 from ovid_core.tools.models import ToolResult
 
 from ovid_native.ast import (
+    AstEditApplyTool,
     AstEditPreviewTool,
+    AstRewriteApplyRequest,
     AstRewriteOperation,
     AstRewritePreviewRequest,
     AstScanOptions,
@@ -112,7 +114,7 @@ def test_fff_script_calls_return_structured_matches_for_workspace_and_artifacts(
     asyncio.run(run())
 
 
-def test_ast_script_calls_return_structured_matches_and_previews(tmp_path: Path) -> None:
+def test_ast_script_calls_return_structured_matches_previews_and_changed_paths(tmp_path: Path) -> None:
     async def run() -> None:
         session = create_workspace(tmp_path)
         toolset = AstSourceToolset[None](
@@ -123,6 +125,7 @@ def test_ast_script_calls_return_structured_matches_and_previews(tmp_path: Path)
         )
         grep = (await toolset.get_tools(cast('RunContext[None]', None)))[0]
         preview_tool = AstEditPreviewTool[None](provider=session.ast)
+        apply_tool = AstEditApplyTool[None](provider=session.ast)
 
         searched = await call_script(grep, AstSearchRequest(pattern='print($A)'))
         preview = await call_script(
@@ -133,12 +136,18 @@ def test_ast_script_calls_return_structured_matches_and_previews(tmp_path: Path)
                 language='python',
             ),
         )
+        applied = await apply_tool.execute(
+            create_context(script_call=True), AstRewriteApplyRequest(proposal_id=preview['preview']['proposal_id'])
+        )
         await session.close()
 
         match = searched['result']['matches'][0]
         assert (match['path'], match['range']['start']['line'], match['text']) == ('sample.py', 2, 'print(value)')
         assert match['source_lines'] == [{'line_number': 2, 'text': 'print(value)'}]
         assert preview['preview']['changes'][0]['after'] == 'log(value)'
+        assert apply_tool.script_result_type is not None
+        apply_tool.script_result_type.model_validate(applied.content)
+        assert applied.metadata == {'changed_paths': ['sample.py']}
 
     asyncio.run(run())
 

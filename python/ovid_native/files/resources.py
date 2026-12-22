@@ -106,6 +106,7 @@ class WorkspaceFileSchemeHandler:
             offset=result.lines[0].line_number if result.lines else 1,
             total=result.total_lines,
             truncated=rendered.metadata.get('truncated') is True,
+            tag=None if result.observation is None else result.observation.tag,
         )
 
     async def _read(

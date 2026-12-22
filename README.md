@@ -127,6 +127,8 @@ A relative path starts at the workspace root and cannot leave it. An absolute pa
 
 `WorkspaceFilesCapability` has no `read` tool. It registers the `file` scheme handler of the Ovid Core `read` tool. Add `ReadCapability` from `ovid_core.read` to the agent to read workspace files.
 
+In a `run_code` script, `edit` and `write` return an `EditScriptResult` instead of text. It lists each changed file with its operation, path, destination, new tag, and the lines around the change. A script read returns the plain text and the tag of the file. The script can give each tag to the next `edit` or `write` without another read. An edit can change only lines that a read or an earlier result returned.
+
 The file layer supports plain lines, hashline edits, and exact patches. It preserves byte order marks, line endings, and final newlines when needed.
 
 Give `NativeWorkspaceSession` a `state_dir` to journal hashline and patch edits. Each edit writes its pre-images before the first file changes. Call `recover()` when the workspace opens. It returns the files of an interrupted edit to their pre-images and reports files that changed after the crash as conflicts.

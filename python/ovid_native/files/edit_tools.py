@@ -1,11 +1,11 @@
 from abc import abstractmethod
 from collections.abc import Awaitable
-from typing import Any, Unpack
+from typing import Any, Literal, Unpack
 
 from ovid_core.models import BaseModel
 from ovid_core.tools.base import ToolExecutionContext, ToolGrammar, ToolPresentation
 from ovid_core.tools.models import ToolApproval, ToolEffect
-from pydantic import TypeAdapter
+from pydantic import Field, TypeAdapter
 
 from ovid_native import _native
 from ovid_native.files.edit_modes import EditMode
@@ -20,7 +20,11 @@ from ovid_native.files.models import (
     WorkspacePostEditSource,
 )
 from ovid_native.files.tool_metadata import WorkspaceEditToolMetadata
-from ovid_native.workspace.evidence import WorkspaceSourcePresentation, build_observation_metadata
+from ovid_native.workspace.evidence import (
+    WorkspaceSourceLineClaim,
+    WorkspaceSourcePresentation,
+    build_observation_metadata,
+)
 from ovid_native.workspace.models import WorkspaceFilesProvider
 from ovid_native.workspace.toolsets import ToolText, WorkspaceTool
 
@@ -68,8 +72,28 @@ HASHLINE_DESCRIPTION = (
 )
 
 
+class EditScriptFile(BaseModel):
+    operation: Literal['create', 'update', 'delete', 'move']
+    path: str = Field(description='The path before the change.')
+    destination: str | None = Field(description='The new path after a move.')
+    tag: str | None = Field(
+        description='The new tag for the next `edit` or `write` of the file. Null after a delete, '
+        'or when the file is too large to edit.'
+    )
+    lines: tuple[WorkspaceSourceLineClaim, ...] = Field(
+        description='The lines around the change, with their new line numbers. The next edit can change them.'
+    )
+
+
+class EditScriptResult(BaseModel):
+    files: tuple[EditScriptFile, ...]
+    commit_complete: bool = Field(description='False when only the changes in `files` were written.')
+    fuzzy_confidence: float | None = Field(description='Set only when the old text matched approximately.')
+
+
 class _WorkspaceEditTool[Deps, Args: BaseModel](WorkspaceTool[Deps, Args, WorkspaceFilesToolResult]):
     result_type = WorkspaceFilesToolResult
+    script_result_type = EditScriptResult
     presentation = ToolPresentation(wire_name='edit')
     approval = ToolApproval(required=True, reason='Modify workspace files')
     effect = ToolEffect(kind='workspace_write', replay='unsafe')
@@ -93,9 +117,8 @@ class _WorkspaceEditTool[Deps, Args: BaseModel](WorkspaceTool[Deps, Args, Worksp
         context: ToolExecutionContext[Deps],
         arguments: Args,
     ) -> WorkspaceFilesToolResult:
-        del context
         result = await self._apply(arguments)
-        return build_tool_edit_result(result, self._presentation)
+        return build_tool_edit_result(result, self._presentation, script_call=context.script_call)
 
     @abstractmethod
     def _apply(self, arguments: Args) -> Awaitable[WorkspaceEditResult]: ...
@@ -155,7 +178,45 @@ _EDIT_TOOL_METADATA_ADAPTER = TypeAdapter(WorkspaceEditToolMetadata)
 def build_tool_edit_result(
     edit: WorkspaceEditResult,
     presentation: WorkspaceSourcePresentation,
+    *,
+    script_call: bool = False,
 ) -> WorkspaceFilesToolResult:
+    metadata = _EDIT_TOOL_METADATA_ADAPTER.validate_python(
+        {
+            **edit.model_dump(mode='json', exclude={'post_edit_sources'}),
+            'source_presentation': presentation.model_dump(mode='json'),
+            'observations': [
+                build_observation_metadata(source.observation, [line.line_number for line in source.lines])
+                for source in edit.post_edit_sources
+            ],
+        }
+    )
+    if not script_call:
+        return WorkspaceFilesToolResult(content=_render_edit(edit, presentation), metadata=metadata)
+
+    metadata['changed_paths'] = list(dict.fromkeys(change.destination or change.path for change in edit.changes))
+    rows = {source.path: source.lines for source in edit.post_edit_sources}
+    script_result = EditScriptResult(
+        files=tuple(
+            EditScriptFile(
+                operation=change.operation,
+                path=change.path,
+                destination=change.destination,
+                tag=None if change.observation is None else change.observation.tag,
+                lines=tuple(
+                    WorkspaceSourceLineClaim(line_number=line.line_number, text=line.text)
+                    for line in rows.get(change.destination or change.path, ())
+                ),
+            )
+            for change in edit.changes
+        ),
+        commit_complete=edit.commit_complete,
+        fuzzy_confidence=edit.confidence if edit.matching_strategy == 'fuzzy' else None,
+    )
+    return WorkspaceFilesToolResult(content=script_result.model_dump(mode='json'), metadata=metadata)
+
+
+def _render_edit(edit: WorkspaceEditResult, presentation: WorkspaceSourcePresentation) -> str:
     rendered = {source.path for source in edit.post_edit_sources}
     sections = [_render_post(source, presentation) for source in edit.post_edit_sources]
     unrendered = [
@@ -171,17 +232,8 @@ def build_tool_edit_result(
         sections.append(f'[Fuzzy match applied with confidence {edit.confidence:.2f}. Check the edited lines]')
     if not edit.commit_complete:
         sections.append('[Commit incomplete: only the changes shown were written. Reread the files before you retry]')
-    metadata = _EDIT_TOOL_METADATA_ADAPTER.validate_python(
-        {
-            **edit.model_dump(mode='json', exclude={'post_edit_sources'}),
-            'source_presentation': presentation.model_dump(mode='json'),
-            'observations': [
-                build_observation_metadata(source.observation, [line.line_number for line in source.lines])
-                for source in edit.post_edit_sources
-            ],
-        }
-    )
-    return WorkspaceFilesToolResult(content='\n\n'.join(sections), metadata=metadata)
+
+    return '\n\n'.join(sections)
 
 
 def _render_post(source: WorkspacePostEditSource, presentation: WorkspaceSourcePresentation) -> str:

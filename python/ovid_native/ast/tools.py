@@ -96,9 +96,22 @@ class AstEditApplyTool[Deps](
     presentation = ToolPresentation(wire_name='ast_edit_apply')
     args_type = AstRewriteApplyRequest
     result_type = AstRewriteApplyToolResult
+    script_result_type = AstRewriteApplyToolContent
     approval = ToolApproval(required=True, reason='Apply a staged structural rewrite to workspace files')
     effect = ToolEffect(kind='workspace_write', replay='unsafe')
     timeout_seconds = 30.0
+
+    async def execute(
+        self, context: ToolExecutionContext[Deps], arguments: AstRewriteApplyRequest
+    ) -> AstRewriteApplyToolResult:
+        result = await super().execute(context, arguments)
+        if not context.script_call:
+            return result
+
+        applied = AstRewriteApplyToolContent.model_validate(result.content).result
+        return AstRewriteApplyToolResult(
+            content=result.content, metadata={'changed_paths': [file.path for file in applied.files]}
+        )
 
     async def _build_content(self, arguments: AstRewriteApplyRequest) -> AstRewriteApplyToolContent:
         return AstRewriteApplyToolContent(result=await self._provider.apply_rewrite(arguments))
