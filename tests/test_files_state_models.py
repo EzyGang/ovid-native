@@ -48,18 +48,10 @@ def test_request_models_reject_invalid_ranges_and_mutation_combinations() -> Non
         WorkspaceDirectoryTreeLine(depth=0, name='', kind='file', omitted_entries=1)
     with pytest.raises(ValidationError):
         WorkspaceFilesToolResult(content='invalid', metadata={'kind': 'file'})
-    with pytest.raises(ValidationError, match='requires expected_observation'):
+    with pytest.raises(ValidationError, match=r'Read source\.txt without a line range .* \[source\.txt#TAG\] header'):
         WorkspaceWriteRequest(path='source.txt', content='content', operation='replace')
-    with pytest.raises(ValidationError, match='does not accept expected_observation'):
-        WorkspaceWriteRequest(path='source.txt', content='content', expected_observation='ABCD')
-    with pytest.raises(ValidationError, match='does not accept create_parents'):
-        WorkspaceWriteRequest(
-            path='source.txt',
-            content='content',
-            operation='replace',
-            expected_observation='ABCD',
-            create_parents=True,
-        )
+    with pytest.raises(ValidationError, match='create does not accept tag'):
+        WorkspaceWriteRequest(path='source.txt', content='content', tag='ABCD')
     with pytest.raises(ValidationError, match='requires diff'):
         PatchEditEntry(operation='update')
     with pytest.raises(ValidationError, match='does not accept'):

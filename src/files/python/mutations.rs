@@ -23,36 +23,17 @@ type NativeHashlineOperation = (
 type NativeHashlineSection = (String, String, Vec<NativeHashlineOperation>);
 
 #[pyfunction]
-fn create_workspace_file(
+fn write_workspace_file(
     py: Python<'_>,
     files: PyRef<'_, NativeFilesState>,
     path: String,
     content: String,
-    create_parents: bool,
+    tag: Option<String>,
     cancellation: PyRef<'_, NativeWorkspaceCancellation>,
 ) -> PyResult<NativeEditResult> {
-    files.write(py, &cancellation, move |files, context| {
-        create_text_file(files.workspace(), &path, &content, create_parents, &context)
-    })
-}
-
-#[pyfunction]
-fn replace_workspace_file(
-    py: Python<'_>,
-    files: PyRef<'_, NativeFilesState>,
-    path: String,
-    content: String,
-    expected_observation: String,
-    cancellation: PyRef<'_, NativeWorkspaceCancellation>,
-) -> PyResult<NativeEditResult> {
-    files.write(py, &cancellation, move |files, context| {
-        replace_text_file(
-            files.workspace(),
-            &path,
-            &content,
-            &expected_observation,
-            &context,
-        )
+    files.write(py, &cancellation, move |files, context| match tag {
+        None => create_text_file(files.workspace(), &path, &content, &context),
+        Some(tag) => replace_text_file(files.workspace(), &path, &content, &tag, &context),
     })
 }
 
@@ -170,8 +151,8 @@ fn apply_workspace_hashline(
 
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     register_exports!(module, classes [], functions [
-        create_workspace_file, replace_workspace_file, delete_workspace_file, move_workspace_file,
-        replace_workspace_text, patch_workspace_file, apply_workspace_patch, apply_workspace_hashline,
+        write_workspace_file, delete_workspace_file, move_workspace_file, replace_workspace_text,
+        patch_workspace_file, apply_workspace_patch, apply_workspace_hashline,
     ]);
     Ok(())
 }

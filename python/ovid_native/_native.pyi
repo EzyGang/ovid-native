@@ -522,18 +522,11 @@ def rehydrate_workspace_observation(
     line_numbers: list[int],
     complete_presentation: bool,
 ) -> Literal['restored', 'stale', 'skipped']: ...
-def create_workspace_file(
+def write_workspace_file(
     files: NativeFilesState,
     path: str,
     content: str,
-    create_parents: bool,
-    cancellation: NativeWorkspaceCancellation,
-) -> NativeWorkspaceEditResult: ...
-def replace_workspace_file(
-    files: NativeFilesState,
-    path: str,
-    content: str,
-    expected_observation: str,
+    tag: str | None,
     cancellation: NativeWorkspaceCancellation,
 ) -> NativeWorkspaceEditResult: ...
 def replace_workspace_text(

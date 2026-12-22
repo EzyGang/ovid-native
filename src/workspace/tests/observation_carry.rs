@@ -154,7 +154,6 @@ fn replace_after_a_write_and_an_edit_keeps_unchanged_lines_observed() {
         &workspace,
         "source.txt",
         &build_source(50),
-        false,
         &capture_write_context(&files),
     )
     .expect("write");

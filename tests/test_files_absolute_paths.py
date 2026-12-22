@@ -77,9 +77,7 @@ def test_file_tools_edit_files_outside_the_root_only_after_a_read(tmp_path: Path
         observed = await workspace.files.read_file(WorkspaceFileReadRequest(path=notes))
         assert observed.observation is not None
         replaced = await workspace.files.replace_file(
-            WorkspaceReplaceRequest(
-                path=notes, content='one\ntwo\nthree\n', expected_observation=observed.observation.tag
-            )
+            WorkspaceReplaceRequest(path=notes, content='one\ntwo\nthree\n', tag=observed.observation.tag)
         )
         reread = await workspace.files.read_file(WorkspaceFileReadRequest(path=notes))
         assert reread.observation is not None
@@ -173,16 +171,14 @@ def _create_root_and_outside(tmp_path: Path) -> tuple[Path, Path]:
     return root, outside
 
 
-def test_create_with_parents_makes_nested_folders_outside_the_root(tmp_path: Path) -> None:
+def test_create_makes_nested_folders_outside_the_root(tmp_path: Path) -> None:
     root = tmp_path / 'root'
     root.mkdir()
     target = tmp_path / 'mock' / 'server' / 'server.mjs'
 
     async def run() -> None:
         workspace = NativeWorkspaceSession(root=root)
-        await workspace.files.create_file(
-            WorkspaceCreateRequest(path=str(target), content='export {}\n', create_parents=True)
-        )
+        await workspace.files.create_file(WorkspaceCreateRequest(path=str(target), content='export {}\n'))
         await workspace.close()
 
     asyncio.run(run())
