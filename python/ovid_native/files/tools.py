@@ -18,40 +18,38 @@ FILES_TOOL_INSTRUCTIONS = (
     'leave it. An absolute path can point inside or outside the workspace root. A path accepts :N, :N-M, :N+K, :N-, '
     'or comma-separated ranges, and semicolons separate targets. A read returns at most 300 lines per open range and '
     '3000 lines per call, with exact continuation selectors. Nested directories show at most 12 children. Read a '
-    'subdirectory path to expand an abbreviated node. Use edit for existing-file changes, and write for explicit file '
-    'creation or guarded whole-file replacement. Existing-file mutations reject source lines that were not rendered '
-    'or that changed after rendering. The edit schema and source presentation can change between model steps; follow '
-    'the current definitions. In Hashline mode, exact source rendered by a tool as `[path#4hex]` followed by '
-    '`LINE:2hex|text` may be edited directly. Path-only search results and content format reads do not authorize edits.'
+    'subdirectory path to expand an abbreviated node. Use edit for existing-file changes, and write to create a file '
+    'with its missing parent folders or to replace a whole file. Existing-file mutations reject source lines that were '
+    'not rendered or that changed after rendering. The edit schema and source presentation can change between model '
+    'steps; follow the current definitions. In Hashline mode, exact source rendered by a tool as `[path#4hex]` '
+    'followed by `LINE:2hex|text` may be edited directly. Path-only search results and content format reads do not '
+    'authorize edits.'
 )
-WRITE_DESCRIPTION = (
-    'Create a text file, or replace a complete existing file. The path is relative to the workspace root, or it is '
-    'absolute and can point outside the workspace root. A replace needs the four-hex tag of a whole-file read (no '
-    'line range), or of the latest write or edit result of the file.'
-)
+WRITE_DESCRIPTION = 'Create a text file and its missing parent folders, or replace a complete existing file.'
 
 
 class WorkspaceWriteRequest(BaseModel):
     path: str = Field(min_length=1)
     content: str
-    operation: Literal['create', 'replace'] = Field(
-        default='create', description='create makes a new file. replace overwrites all of an existing file.'
-    )
-    expected_observation: str | None = Field(
+    operation: Literal['create', 'replace'] = 'create'
+    tag: str | None = Field(
         default=None,
         pattern=r'^[0-9A-Fa-f]{4}$',
-        description='For replace: the tag of a whole-file read (no line range), or of the latest write or edit result.',
+        description=(
+            'Only for replace, which requires it: the four hex digits of TAG in the `[path#TAG]` header of a '
+            'whole-file read (no line range), or of the latest write or edit result of the file. Never invent a tag.'
+        ),
     )
-    create_parents: bool = Field(default=False, description='For create: make the missing parent folders of the path.')
 
     @model_validator(mode='after')
-    def validate_observation(self) -> Self:
-        if self.operation == 'replace' and self.expected_observation is None:
-            raise ValueError('replace requires expected_observation')
-        if self.operation == 'create' and self.expected_observation is not None:
-            raise ValueError('create does not accept expected_observation')
-        if self.operation == 'replace' and self.create_parents:
-            raise ValueError('replace does not accept create_parents')
+    def validate_tag(self) -> Self:
+        if self.operation == 'replace' and self.tag is None:
+            raise ValueError(
+                f'replace requires tag. Read {self.path} without a line range and use the tag of its '
+                f'[{self.path}#TAG] header'
+            )
+        if self.operation == 'create' and self.tag is not None:
+            raise ValueError('create does not accept tag')
         return self
 
 
@@ -78,17 +76,11 @@ class WriteTool[Deps](WorkspaceTool[Deps, WorkspaceWriteRequest, WorkspaceFilesT
         del context
         if arguments.operation == 'create':
             result = await self._provider.create_file(
-                WorkspaceCreateRequest(
-                    path=arguments.path,
-                    content=arguments.content,
-                    create_parents=arguments.create_parents,
-                )
+                WorkspaceCreateRequest(path=arguments.path, content=arguments.content)
             )
         else:
             result = await self._provider.replace_file(
-                WorkspaceReplaceRequest.model_validate(
-                    arguments.model_dump(include={'path', 'content', 'expected_observation'})
-                )
+                WorkspaceReplaceRequest.model_validate(arguments.model_dump(include={'path', 'content', 'tag'}))
             )
         selection = self._state.current
         return build_tool_edit_result(result, capture_source_presentation(selection.mode, selection.generation))

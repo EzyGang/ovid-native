@@ -80,19 +80,16 @@ def test_create_on_existing_file_names_the_replace_step(tmp_path: Path) -> None:
         tag = observed.observation.tag
         with pytest.raises(WorkspaceWriteError) as read:
             await workspace.files.create_file(create)
-        await workspace.files.replace_file(
-            WorkspaceReplaceRequest(path='notes.txt', content='two\n', expected_observation=tag)
-        )
+        await workspace.files.replace_file(WorkspaceReplaceRequest(path='notes.txt', content='two\n', tag=tag))
         await workspace.close()
 
         assert str(unread.value) == (
             'notes.txt already exists. To overwrite it, read notes.txt without a line range. Then send write with '
-            'operation replace and the tag of its [notes.txt#TAG] header as expected_observation. To change part of '
-            'it, use edit.'
+            'operation replace and the tag of its [notes.txt#TAG] header as tag. To change part of it, use edit.'
         )
         assert str(read.value) == (
-            f'notes.txt already exists. To overwrite it, send write with operation replace and expected_observation '
-            f'{tag}. To change part of it, use edit.'
+            f'notes.txt already exists. To overwrite it, send write with operation replace and tag {tag}. '
+            'To change part of it, use edit.'
         )
         assert notes.read_text() == 'two\n'
 

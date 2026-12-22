@@ -69,7 +69,7 @@ def test_read_and_write_tools_execute_both_dispatch_branches(tmp_path: Path) -> 
                 path='source.txt',
                 content='two\n',
                 operation='replace',
-                expected_observation=observed.observation.tag,
+                tag=observed.observation.tag,
             ),
         )
     )

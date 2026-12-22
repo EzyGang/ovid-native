@@ -90,7 +90,6 @@ fn workspace_reads_normalized_source_and_guards_whole_file_writes() {
         &workspace,
         "created.txt",
         "created",
-        false,
         &capture_write_context(&FilesState::new(workspace.clone())),
     )
     .expect("create");
@@ -98,7 +97,6 @@ fn workspace_reads_normalized_source_and_guards_whole_file_writes() {
         &workspace,
         "created.txt",
         "duplicate",
-        false,
         &capture_write_context(&FilesState::new(workspace.clone())),
     );
     assert!(matches!(duplicate, Err(WorkspaceError::Write(_))));
@@ -183,21 +181,17 @@ fn mutations_retain_captured_mode_and_policy_contexts() {
     assert!(matches!(captured, Err(WorkspaceError::Patch(_))));
     assert_eq!(updated.matching_strategy.as_deref(), Some("fuzzy"));
 
-    let parents = EditPolicy {
-        create_parent_directories: true,
+    let captured_direct_policy = capture_write_context(&files);
+    let revoked = EditPolicy {
+        create_parent_directories: false,
         ..EditPolicy::default()
     };
-    files.set_edit_policy(parents).expect("parent policy");
-    let captured_direct_policy = capture_write_context(&files);
-    files
-        .set_edit_policy(EditPolicy::default())
-        .expect("policy revocation");
+    files.set_edit_policy(revoked).expect("policy revocation");
 
     create_text_file(
         &workspace,
         "nested/created.txt",
         "created",
-        true,
         &captured_direct_policy,
     )
     .expect("captured direct policy");
@@ -212,7 +206,7 @@ fn cancelled_mutation_does_not_create_a_file() {
     mutation.cancellation.cancel();
 
     assert!(matches!(
-        create_text_file(&workspace, "cancelled.txt", "content", false, &mutation),
+        create_text_file(&workspace, "cancelled.txt", "content", &mutation),
         Err(WorkspaceError::Cancelled)
     ));
     assert!(!root.path().join("cancelled.txt").exists());

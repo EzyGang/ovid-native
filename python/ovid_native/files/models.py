@@ -138,13 +138,12 @@ type WorkspaceReadResult = WorkspaceReadFileResult | WorkspaceReadDirectoryResul
 class WorkspaceCreateRequest(BaseModel):
     path: str = Field(min_length=1)
     content: str
-    create_parents: bool = False
 
 
 class WorkspaceReplaceRequest(BaseModel):
     path: str = Field(min_length=1)
     content: str
-    expected_observation: str = Field(pattern=r'^[0-9A-Fa-f]{4}$')
+    tag: str = Field(pattern=r'^[0-9A-Fa-f]{4}$')
 
 
 class WorkspaceDeleteRequest(BaseModel):

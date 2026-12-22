@@ -15,7 +15,6 @@ pub(crate) fn create_text_file(
     workspace: &Workspace,
     path: &str,
     content: &str,
-    create_parents: bool,
     context: &MutationContext,
 ) -> Result<EditResult, WorkspaceError> {
     context.ensure_active()?;
@@ -23,15 +22,18 @@ pub(crate) fn create_text_file(
     let path = workspace.normalize_path(path)?;
     let _coordinator = workspace.acquire_write_guard()?;
     let text = NormalizedText::from_replacement(content);
-    let parents_allowed = create_parents && context.edit_policy.create_parent_directories;
-    if create_parents && !parents_allowed {
+    let create_parents = context.edit_policy.create_parent_directories;
+    let is_only_parent_missing = !create_parents
+        && resolve_new_file(workspace.root(), &path, false).is_err()
+        && resolve_new_file(workspace.root(), &path, true).is_ok();
+    if is_only_parent_missing {
         return Err(WorkspaceError::Write(format!(
             "The workspace policy does not allow parent folder creation: {path}. Create the \
              parent folder first, for example with bash `mkdir -p`. Then write the file again."
         )));
     }
     context.ensure_active()?;
-    create_file(workspace.root(), &path, &text.serialize(), parents_allowed)
+    create_file(workspace.root(), &path, &text.serialize(), create_parents)
         .map_err(|error| reject_existing_file(workspace, &path, context, error))?;
     let after = compute_sha256(text.source.as_bytes());
     let change = record_edit(workspace, &path, &text, None, None, &context.policy)?
@@ -61,12 +63,12 @@ fn reject_existing_file(
     WorkspaceError::Write(match tag {
         Some(tag) => format!(
             "{path} already exists. To overwrite it, send write with operation replace and \
-             expected_observation {tag}. To change part of it, use edit."
+             tag {tag}. To change part of it, use edit."
         ),
         None => format!(
             "{path} already exists. To overwrite it, read {path} without a line range. Then send \
-             write with operation replace and the tag of its [{path}#TAG] header as \
-             expected_observation. To change part of it, use edit."
+             write with operation replace and the tag of its [{path}#TAG] header as tag. To \
+             change part of it, use edit."
         ),
     })
 }
@@ -75,7 +77,7 @@ pub(crate) fn replace_text_file(
     workspace: &Workspace,
     path: &str,
     content: &str,
-    expected_observation: &str,
+    tag: &str,
     context: &MutationContext,
 ) -> Result<EditResult, WorkspaceError> {
     let path = workspace.normalize_path(path)?;
@@ -84,7 +86,7 @@ pub(crate) fn replace_text_file(
 
     let (target, current) = load_current(workspace, &path, &context.policy)?;
     let before = compute_sha256(current.source.as_bytes());
-    let tag = expected_observation.to_ascii_uppercase();
+    let tag = tag.to_ascii_uppercase();
     let resolved = workspace.lock_observations()?.resolve(&path, &tag, &before);
     let authorization = resolved.map_err(|error| match error {
         ovid_native_core::WorkspaceError::ObservationNotFound(_) => WorkspaceError::ObservationNotFound(format!(

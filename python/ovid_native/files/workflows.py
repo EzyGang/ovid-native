@@ -38,22 +38,22 @@ class WorkspaceFilesWorkflows(WorkspaceEditResultMapper):
 
     async def create_file(self, request: WorkspaceCreateRequest) -> WorkspaceWriteResult:
         return await self._write(
-            lambda cancellation: _native.create_workspace_file(
+            lambda cancellation: _native.write_workspace_file(
                 self._files,
                 request.path,
                 request.content,
-                request.create_parents,
+                None,
                 cancellation,
             )
         )
 
     async def replace_file(self, request: WorkspaceReplaceRequest) -> WorkspaceWriteResult:
         return await self._write(
-            lambda cancellation: _native.replace_workspace_file(
+            lambda cancellation: _native.write_workspace_file(
                 self._files,
                 request.path,
                 request.content,
-                request.expected_observation,
+                request.tag,
                 cancellation,
             )
         )

@@ -191,19 +191,18 @@ def test_create_replace_generations_events_and_parent_policy(tmp_path: Path) -> 
     with pytest.raises(WorkspaceWriteError):
         asyncio.run(workspace.files.create_file(WorkspaceCreateRequest(path='created.txt', content='again')))
     nested = asyncio.run(
-        workspace.files.create_file(
-            WorkspaceCreateRequest(path='nested/deeper/file.txt', content='nested', create_parents=True)
-        )
+        workspace.files.create_file(WorkspaceCreateRequest(path='nested/deeper/file.txt', content='nested'))
     )
     assert (tmp_path / 'nested/deeper/file.txt').read_text() == 'nested'
 
     workspace.edit_policy.update(create_parent_directories=False)
-    with pytest.raises(WorkspaceWriteError, match='mkdir -p'):
-        asyncio.run(
-            workspace.files.create_file(
-                WorkspaceCreateRequest(path='other/file.txt', content='other', create_parents=True)
-            )
-        )
+    for path in ('other/file.txt', str(tmp_path.parent / f'{tmp_path.name}-outside' / 'file.txt')):
+        with pytest.raises(WorkspaceWriteError, match='mkdir -p'):
+            asyncio.run(workspace.files.create_file(WorkspaceCreateRequest(path=path, content='other')))
+    with pytest.raises(WorkspacePathError, match='parent is not a directory'):
+        asyncio.run(workspace.files.create_file(WorkspaceCreateRequest(path='created.txt/file.txt', content='other')))
+    asyncio.run(workspace.files.create_file(WorkspaceCreateRequest(path='nested/sibling.txt', content='sibling')))
+    assert (tmp_path / 'nested/sibling.txt').read_text() == 'sibling'
     expected = created.changes[0].observation
     assert expected is not None
     replaced = asyncio.run(
@@ -211,13 +210,13 @@ def test_create_replace_generations_events_and_parent_policy(tmp_path: Path) -> 
             WorkspaceReplaceRequest(
                 path='created.txt',
                 content='two\r\n',
-                expected_observation=expected.tag,
+                tag=expected.tag,
             )
         )
     )
     assert (tmp_path / 'created.txt').read_bytes() == b'two\r\n'
     assert replaced.changes[0].file_generation == 3
-    assert [event.operation for event in events] == ['create', 'create', 'update']
+    assert [event.operation for event in events] == ['create', 'create', 'create', 'update']
     assert events[-1].revision == replaced.changes[0].revision
     assert nested.changes[0].observation is not None
     subscription.close()
@@ -242,7 +241,7 @@ def test_whole_file_replace_requires_complete_current_observation(tmp_path: Path
                 WorkspaceReplaceRequest(
                     path='source.txt',
                     content='replacement',
-                    expected_observation=partial.observation.tag,
+                    tag=partial.observation.tag,
                 )
             )
         )
@@ -252,9 +251,7 @@ def test_whole_file_replace_requires_complete_current_observation(tmp_path: Path
         r'tag of its \[source\.txt#TAG\] header',
     ):
         asyncio.run(
-            workspace.files.replace_file(
-                WorkspaceReplaceRequest(path='source.txt', content='replacement', expected_observation='abcd')
-            )
+            workspace.files.replace_file(WorkspaceReplaceRequest(path='source.txt', content='replacement', tag='abcd'))
         )
 
     complete = asyncio.run(workspace.files.read_file(WorkspaceFileReadRequest(path='source.txt')))
@@ -266,7 +263,7 @@ def test_whole_file_replace_requires_complete_current_observation(tmp_path: Path
                 WorkspaceReplaceRequest(
                     path='source.txt',
                     content='replacement',
-                    expected_observation=complete.observation.tag,
+                    tag=complete.observation.tag,
                 )
             )
         )
