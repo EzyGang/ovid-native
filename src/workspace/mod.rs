@@ -38,9 +38,7 @@ pub(crate) use directory_read::{list_directory, read_directory_tree};
 pub(crate) use directory_tree::{WorkspaceDirectoryTreeLine, WorkspaceDirectoryTreeRead};
 pub(crate) use error::WorkspaceError;
 pub(crate) use evidence::observe_source_lines;
-pub(crate) use file_mutations::{
-    create_text_file, delete_text_file, move_text_file, replace_text_file,
-};
+pub(crate) use file_mutations::{delete_text_file, move_text_file, write_text_file};
 pub(crate) use file_read::{read_bytes, read_file};
 pub(crate) use hashline::apply_hashline;
 pub(crate) use journal::recover;
@@ -51,6 +49,6 @@ pub(crate) use replace::replace_text;
 pub(crate) use workflows::{resolve_observation, validate_observed_lines};
 pub(crate) use write::{
     EditResult, FileChange, FileIdentity, PostEditSource, create_file, ensure_current_file,
-    move_file_noclobber, preflight_write, read_file_identity, replace_file,
-    replace_path_atomically,
+    move_file_noclobber, overwrite_path_atomically, preflight_write, read_file_identity,
+    replace_file, replace_path_atomically,
 };

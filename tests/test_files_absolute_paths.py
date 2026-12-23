@@ -10,12 +10,11 @@ from ovid_native.files import (
     ApplyPatchEditRequest,
     HashlineEditRequest,
     ReplaceEditRequest,
-    WorkspaceCreateRequest,
     WorkspaceDirectoryReadRequest,
     WorkspaceFileReadRequest,
     WorkspaceFileSchemeHandler,
     WorkspaceMoveRequest,
-    WorkspaceReplaceRequest,
+    WorkspaceWriteRequest,
 )
 from ovid_native.search import GlobRequest
 from ovid_native.workspace.errors import WorkspaceHashlineRejectedError, WorkspacePathError
@@ -33,9 +32,7 @@ def test_file_tools_accept_absolute_paths_inside_either_root_form(tmp_path: Path
 
     async def run() -> None:
         workspace = NativeWorkspaceSession(root=link, edit_mode='hashline')
-        created = await workspace.files.create_file(
-            WorkspaceCreateRequest(path=f'{base}/new.txt', content='one\ntwo\n')
-        )
+        created = await workspace.files.write_file(WorkspaceWriteRequest(path=f'{base}/new.txt', content='one\ntwo\n'))
         observed = await workspace.files.read_file(WorkspaceFileReadRequest(path=f'{base}/new.txt'))
         assert observed.observation is not None
         header = f'{base}/new.txt'.replace('\\', '\\\\').replace(']', '\\]')
@@ -69,16 +66,12 @@ def test_file_tools_edit_files_outside_the_root_only_after_a_read(tmp_path: Path
         workspace = NativeWorkspaceSession(root=root, edit_mode='hashline')
         events: list[WorkspaceChangeEvent] = []
         workspace.change_events.subscribe(events.append)
-        created = await workspace.files.create_file(
-            WorkspaceCreateRequest(path=f'{base.as_posix()}/created.txt', content='new\n')
+        created = await workspace.files.write_file(
+            WorkspaceWriteRequest(path=f'{base.as_posix()}/created.txt', content='new\n')
         )
         with pytest.raises(WorkspaceHashlineRejectedError, match='this session did not issue'):
             await workspace.files.apply_hashline(_build_hashline(notes, 'ABCD', '1:00', 'ONE'))
-        observed = await workspace.files.read_file(WorkspaceFileReadRequest(path=notes))
-        assert observed.observation is not None
-        replaced = await workspace.files.replace_file(
-            WorkspaceReplaceRequest(path=notes, content='one\ntwo\nthree\n', tag=observed.observation.tag)
-        )
+        replaced = await workspace.files.write_file(WorkspaceWriteRequest(path=notes, content='one\ntwo\nthree\n'))
         reread = await workspace.files.read_file(WorkspaceFileReadRequest(path=notes))
         assert reread.observation is not None
         await workspace.files.apply_hashline(
@@ -92,7 +85,7 @@ def test_file_tools_edit_files_outside_the_root_only_after_a_read(tmp_path: Path
         )
 
         assert created.changes[0].path == f'{base.as_posix()}/created.txt'
-        assert observed.path == replaced.changes[0].path == notes
+        assert reread.path == replaced.changes[0].path == notes
         assert (outside / 'created.txt').read_text() == 'new\n'
         assert (outside / 'notes.txt').read_text() == 'one\nTWO\n4\n'
         assert events == []
@@ -178,7 +171,7 @@ def test_create_makes_nested_folders_outside_the_root(tmp_path: Path) -> None:
 
     async def run() -> None:
         workspace = NativeWorkspaceSession(root=root)
-        await workspace.files.create_file(WorkspaceCreateRequest(path=str(target), content='export {}\n'))
+        await workspace.files.write_file(WorkspaceWriteRequest(path=str(target), content='export {}\n'))
         await workspace.close()
 
     asyncio.run(run())

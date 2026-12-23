@@ -77,7 +77,7 @@ class EditScriptFile(BaseModel):
     path: str = Field(description='The path before the change.')
     destination: str | None = Field(description='The new path after a move.')
     tag: str | None = Field(
-        description='The new tag for the next `edit` or `write` of the file. Null after a delete, '
+        description='The new tag for the next `edit` of the file. Null after a delete, '
         'or when the file is too large to edit.'
     )
     lines: tuple[WorkspaceSourceLineClaim, ...] = Field(

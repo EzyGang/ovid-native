@@ -8,7 +8,7 @@ from typing import cast
 import pytest
 from ovid_native import _native
 from ovid_native.fff import FffGrepRequest
-from ovid_native.files.models import WorkspaceCreateRequest
+from ovid_native.files.models import WorkspaceWriteRequest
 from ovid_native.workspace.builder import WorkspaceSessionBuilder
 from ovid_native.workspace.errors import WorkspaceConfigurationError
 from ovid_native.workspace.events import WorkspaceChangeEvent
@@ -71,10 +71,10 @@ def test_fff_watch_mode_receives_the_published_change(tmp_path: Path, mocker: Mo
 def test_rust_write_lock_blocks_a_concurrent_native_write(tmp_path: Path) -> None:
     session = _create_session(tmp_path)
     held = session.get_extension('acme.text_writer', TextWriter).hold_write_lock()
-    request = WorkspaceCreateRequest(path='native.txt', content='native\n')
+    request = WorkspaceWriteRequest(path='native.txt', content='native\n')
 
     with ThreadPoolExecutor(max_workers=1) as executor:
-        native_write = executor.submit(asyncio.run, session.files.create_file(request))
+        native_write = executor.submit(asyncio.run, session.files.write_file(request))
         time.sleep(0.3)
         blocked = not native_write.done() and not (tmp_path / 'native.txt').exists()
         held.release()

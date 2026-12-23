@@ -12,10 +12,10 @@ from ovid_native.fff import FffConfig, FffEngine, FffFindRequest, FffGrepRequest
 from ovid_native.fff._changes import FffChangeQueue
 from ovid_native.files.models import (
     ReplaceEditRequest,
-    WorkspaceCreateRequest,
     WorkspaceDeleteRequest,
     WorkspaceMoveRequest,
     WorkspaceReadRequest,
+    WorkspaceWriteRequest,
 )
 from ovid_native.workspace._native_workspace import create_native_workspace
 from ovid_native.workspace.errors import WorkspaceConfigurationError
@@ -57,7 +57,7 @@ def test_watch_mode_applies_created_moved_and_deleted_files(tmp_path: Path, mock
         session = NativeWorkspaceSession(root=tmp_path)
         try:
             await session.fff.wait_ready(timeout_seconds=10.0)
-            await session.files.create_file(WorkspaceCreateRequest(path='created.txt', content='token\n'))
+            await session.files.write_file(WorkspaceWriteRequest(path='created.txt', content='token\n'))
             created = await _find(session.fff, 'txt')
             await session.files.move_file(WorkspaceMoveRequest(path='created.txt', destination='moved.txt'))
             moved = await _find(session.fff, 'txt')

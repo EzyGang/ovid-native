@@ -6,8 +6,8 @@ use crate::workspace::hashline_types::{HashlineOperation, HashlineSection};
 use crate::workspace::python::NativeWorkspaceCancellation;
 use crate::workspace::python::results::NativeEditResult;
 use crate::workspace::{
-    apply_patch_operations, create_text_file, delete_text_file, move_text_file, parse_apply_patch,
-    parse_structured_patch, replace_text, replace_text_file,
+    apply_patch_operations, delete_text_file, move_text_file, parse_apply_patch,
+    parse_structured_patch, replace_text, write_text_file,
 };
 
 type NativeHashlineOperation = (
@@ -28,12 +28,10 @@ fn write_workspace_file(
     files: PyRef<'_, NativeFilesState>,
     path: String,
     content: String,
-    tag: Option<String>,
     cancellation: PyRef<'_, NativeWorkspaceCancellation>,
 ) -> PyResult<NativeEditResult> {
-    files.write(py, &cancellation, move |files, context| match tag {
-        None => create_text_file(files.workspace(), &path, &content, &context),
-        Some(tag) => replace_text_file(files.workspace(), &path, &content, &tag, &context),
+    files.write(py, &cancellation, move |files, context| {
+        write_text_file(files.workspace(), &path, &content, &context)
     })
 }
 

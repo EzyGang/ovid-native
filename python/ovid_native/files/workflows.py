@@ -10,11 +10,10 @@ from ovid_native.files.models import (
     HashlineEditRequest,
     PatchEditRequest,
     ReplaceEditRequest,
-    WorkspaceCreateRequest,
     WorkspaceDeleteRequest,
     WorkspaceEditResult,
     WorkspaceMoveRequest,
-    WorkspaceReplaceRequest,
+    WorkspaceWriteRequest,
     WorkspaceWriteResult,
 )
 from ovid_native.files.results import WorkspaceEditResultMapper
@@ -36,24 +35,12 @@ class WorkspaceFilesWorkflows(WorkspaceEditResultMapper):
         self._workspace = workspace
         self._files = files
 
-    async def create_file(self, request: WorkspaceCreateRequest) -> WorkspaceWriteResult:
+    async def write_file(self, request: WorkspaceWriteRequest) -> WorkspaceWriteResult:
         return await self._write(
             lambda cancellation: _native.write_workspace_file(
                 self._files,
                 request.path,
                 request.content,
-                None,
-                cancellation,
-            )
-        )
-
-    async def replace_file(self, request: WorkspaceReplaceRequest) -> WorkspaceWriteResult:
-        return await self._write(
-            lambda cancellation: _native.write_workspace_file(
-                self._files,
-                request.path,
-                request.content,
-                request.tag,
                 cancellation,
             )
         )

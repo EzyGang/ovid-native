@@ -6,8 +6,7 @@ use crate::files::{EditPolicy, FilesState, MutationContext};
 use crate::workspace::patch::{PatchOperation, PatchOperationKind};
 use crate::workspace::{
     EditResult, WorkspaceError, WorkspaceTextSerialization, apply_patch_operations,
-    create_text_file, parse_apply_patch, parse_structured_patch, read_file, replace_text,
-    replace_text_file,
+    parse_apply_patch, parse_structured_patch, read_file, replace_text, write_text_file,
 };
 
 pub(super) fn capture_context(files: &FilesState, mode: &str) -> MutationContext {
@@ -32,7 +31,7 @@ fn replace_source(
 }
 
 #[test]
-fn workspace_reads_normalized_source_and_guards_whole_file_writes() {
+fn workspace_reads_normalized_source_and_whole_file_writes_keep_its_disk_form() {
     let root = tempfile::tempdir().expect("workspace");
     fs::write(
         root.path().join("source.txt"),
@@ -59,47 +58,23 @@ fn workspace_reads_normalized_source_and_guards_whole_file_writes() {
             terminal_newline: true,
         })
     );
-    let partial_tag = partial.observation.expect("partial observation").tag;
-    let replacement = replace_text_file(
-        &workspace,
-        "source.txt",
-        "replacement",
-        &partial_tag,
-        &capture_write_context(&FilesState::new(workspace.clone())),
-    );
-    assert!(matches!(replacement, Err(WorkspaceError::UnseenLine(_))));
 
-    let complete = read_file(&workspace, "source.txt", &[], None).expect("complete read");
-    let tag = complete.observation.expect("complete observation").tag;
-    let result = replace_text_file(
-        &workspace,
-        "source.txt",
-        "replacement\n",
-        &tag,
-        &capture_write_context(&FilesState::new(workspace.clone())),
-    )
-    .expect("replace");
+    let context = capture_write_context(&FilesState::new(workspace.clone()));
+    let result = write_text_file(&workspace, "source.txt", "new\nsource\n", &context)
+        .expect("overwrite text");
     assert_eq!(
         fs::read(root.path().join("source.txt")).expect("source"),
-        b"replacement\n"
+        b"\xef\xbb\xbfnew\r\nsource\r\n"
     );
     assert_eq!(result.changes[0].operation, "update");
-    assert_eq!(result.post_edit_sources[0].lines[0].text, "replacement");
+    assert_eq!(result.post_edit_sources[0].lines[1].text, "source");
 
-    create_text_file(
-        &workspace,
-        "created.txt",
-        "created",
-        &capture_write_context(&FilesState::new(workspace.clone())),
-    )
-    .expect("create");
-    let duplicate = create_text_file(
-        &workspace,
-        "created.txt",
-        "duplicate",
-        &capture_write_context(&FilesState::new(workspace.clone())),
+    fs::write(root.path().join("empty.txt"), "").expect("empty source");
+    write_text_file(&workspace, "empty.txt", "one\r\n", &context).expect("overwrite empty");
+    assert_eq!(
+        fs::read(root.path().join("empty.txt")).expect("source"),
+        b"one\r\n"
     );
-    assert!(matches!(duplicate, Err(WorkspaceError::Write(_))));
 }
 
 #[test]
@@ -188,7 +163,7 @@ fn mutations_retain_captured_mode_and_policy_contexts() {
     };
     files.set_edit_policy(revoked).expect("policy revocation");
 
-    create_text_file(
+    write_text_file(
         &workspace,
         "nested/created.txt",
         "created",
@@ -206,7 +181,7 @@ fn cancelled_mutation_does_not_create_a_file() {
     mutation.cancellation.cancel();
 
     assert!(matches!(
-        create_text_file(&workspace, "cancelled.txt", "content", &mutation),
+        write_text_file(&workspace, "cancelled.txt", "content", &mutation),
         Err(WorkspaceError::Cancelled)
     ));
     assert!(!root.path().join("cancelled.txt").exists());

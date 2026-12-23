@@ -3,13 +3,8 @@ from pathlib import Path
 
 import pytest
 
-from ovid_native.files.models import (
-    HashlineEditRequest,
-    WorkspaceCreateRequest,
-    WorkspaceFileReadRequest,
-    WorkspaceReplaceRequest,
-)
-from ovid_native.workspace.errors import WorkspaceHashlineRejectedError, WorkspaceWriteError
+from ovid_native.files.models import HashlineEditRequest, WorkspaceFileReadRequest
+from ovid_native.workspace.errors import WorkspaceHashlineRejectedError
 from ovid_native.workspace.service import NativeWorkspaceSession
 
 
@@ -62,35 +57,5 @@ def test_tag_of_another_path_names_that_path_and_shows_target_rows(tmp_path: Pat
         assert str(error).splitlines()[0] == f'source.txt#{tag} was issued for copy.txt, not for source.txt'
         assert error.path == 'source.txt'
         assert [text for _, _, text in error.rows] == ['line 1', 'line 2', 'line 3']
-
-    asyncio.run(run())
-
-
-def test_create_on_existing_file_names_the_replace_step(tmp_path: Path) -> None:
-    async def run() -> None:
-        notes = tmp_path / 'notes.txt'
-        notes.write_text('one\n')
-        workspace = NativeWorkspaceSession(root=tmp_path)
-        create = WorkspaceCreateRequest(path='notes.txt', content='two\n')
-
-        with pytest.raises(WorkspaceWriteError) as unread:
-            await workspace.files.create_file(create)
-        observed = await workspace.files.read_file(WorkspaceFileReadRequest(path='notes.txt'))
-        assert observed.observation is not None
-        tag = observed.observation.tag
-        with pytest.raises(WorkspaceWriteError) as read:
-            await workspace.files.create_file(create)
-        await workspace.files.replace_file(WorkspaceReplaceRequest(path='notes.txt', content='two\n', tag=tag))
-        await workspace.close()
-
-        assert str(unread.value) == (
-            'notes.txt already exists. To overwrite it, read notes.txt without a line range. Then send write with '
-            'operation replace and the tag of its [notes.txt#TAG] header as tag. To change part of it, use edit.'
-        )
-        assert str(read.value) == (
-            f'notes.txt already exists. To overwrite it, send write with operation replace and tag {tag}. '
-            'To change part of it, use edit.'
-        )
-        assert notes.read_text() == 'two\n'
 
     asyncio.run(run())
