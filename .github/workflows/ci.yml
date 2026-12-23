@@ -175,6 +175,83 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  released-plugins:
+    name: Released plugins
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      RELEASE_VERSION: '0.3.0'
+    steps:
+      - name: Check out ovid-native
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: ovid-native
+          persist-credentials: false
+      - name: Check out ovid-core
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: EzyGang/ovid-core
+          path: ovid-core
+          persist-credentials: false
+      # The wheels do not contain the plugin tests.
+      - name: Check out the released ovid-extensions
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: EzyGang/ovid-extensions
+          ref: v${{ env.RELEASE_VERSION }}
+          path: ovid-extensions
+          persist-credentials: false
+      - name: Install uv and Python
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: '3.14'
+          working-directory: ovid-native
+          enable-cache: true
+          # The Ubuntu test job saves the same cache key. Two writers of one key race.
+          save-cache: false
+          cache-dependency-glob: |
+            uv.lock
+            ../ovid-core/uv.lock
+      - name: Restore Rust build cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ovid-native
+          # The Ubuntu test job saves this cache, which contains the same development build.
+          shared-key: tests
+          save-if: false
+      - name: Install dependencies
+        run: uv sync --locked --no-install-project
+        working-directory: ovid-native
+      - name: Build development extension
+        run: uv run --no-sync maturin develop
+        working-directory: ovid-native
+      - name: Install the released plugins
+        run: uv pip install "ovid-extensions[documents,lsp]==$RELEASE_VERSION"
+        working-directory: ovid-native
+      # The installation of the released plugins can replace a checkout with a PyPI release.
+      # The plugins must come from their wheels, not from the source folders next to the tests.
+      - name: Check the origin of the packages
+        run: |
+          origins="$(uv run --no-sync python -c '
+          import ovid_core, ovid_native, ovid_ext_documents, ovid_ext_lsp
+          print(ovid_core.__file__, ovid_native.__file__, ovid_ext_documents.__file__, ovid_ext_lsp.__file__, sep="\n")
+          ')"
+          echo "$origins"
+          grep -F -q "$GITHUB_WORKSPACE/ovid-core/src/ovid_core/" <<<"$origins"
+          grep -F -q "$GITHUB_WORKSPACE/ovid-native/python/ovid_native/" <<<"$origins"
+          grep -F -q "/site-packages/ovid_ext_documents/" <<<"$origins"
+          grep -F -q "/site-packages/ovid_ext_lsp/" <<<"$origins"
+        working-directory: ovid-native
+      # The excluded test compares the complete text of a workspace error of ovid-native 0.3.0.
+      # Error texts are not part of the plugin API.
+      - name: Run the plugin tests
+        run: >-
+          uv run --no-sync pytest --no-cov
+          ../ovid-extensions/plugins/documents/tests
+          ../ovid-extensions/plugins/lsp/tests
+          --deselect plugins/documents/tests/test_documents_read.py::test_content_detection_takes_a_docx_without_extension_but_not_a_plain_zip
+        working-directory: ovid-native
+
   rust-extension-example:
     name: Rust extension example (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
