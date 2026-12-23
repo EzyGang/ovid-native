@@ -143,6 +143,14 @@ pub(crate) fn replace_path_atomically(
     contents: &[u8],
 ) -> Result<(), WorkspaceError> {
     ensure_current_path(target, relative, expected_sha256)?;
+    overwrite_path_atomically(target, relative, contents)
+}
+
+pub(crate) fn overwrite_path_atomically(
+    target: &Path,
+    relative: &str,
+    contents: &[u8],
+) -> Result<(), WorkspaceError> {
     let permissions = fs::metadata(target)
         .map_err(|error| WorkspaceError::Write(format!("cannot inspect {relative}: {error}")))?
         .permissions();

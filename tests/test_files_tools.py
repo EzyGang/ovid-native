@@ -13,7 +13,6 @@ from ovid_native.files import (
     HashlineEditRequest,
     PatchEditEntry,
     PatchEditRequest,
-    WorkspaceCreateRequest,
     WorkspaceDeleteRequest,
     WorkspaceFileReadRequest,
     WorkspaceMoveRequest,
@@ -32,9 +31,10 @@ def create_run_context() -> RunContext[None]:
     return cast('RunContext[None]', None)
 
 
-def test_read_and_write_tools_execute_both_dispatch_branches(tmp_path: Path) -> None:
+def test_read_and_write_tools_return_their_results(tmp_path: Path) -> None:
     workspace = NativeWorkspaceSession(root=tmp_path)
     write_tool = WriteTool[None](provider=workspace.files, state=workspace.edit_mode)
+    assert write_tool.args_type.model_json_schema()['properties'].keys() == {'path', 'content'}
 
     _, directory = asyncio.run(create_core_read(workspace)('.'))
     assert directory == {
@@ -58,22 +58,26 @@ def test_read_and_write_tools_execute_both_dispatch_branches(tmp_path: Path) -> 
             WorkspaceWriteRequest(path='source.txt', content='one\n'),
         )
     )
-    assert cast(str, created.content).startswith('[source.txt]')
+    assert created.content == '[source.txt]\n1:one\n\nCreated source.txt.'
     observed = asyncio.run(workspace.files.read_file(WorkspaceFileReadRequest(path='source.txt')))
     assert observed.observation is not None
     assert observed.render().startswith('[source.txt#')
     replaced = asyncio.run(
         write_tool.execute(
             create_tool_context(),
-            WorkspaceWriteRequest(
-                path='source.txt',
-                content='two\n',
-                operation='replace',
-                tag=observed.observation.tag,
-            ),
+            WorkspaceWriteRequest(path='source.txt', content='two\n'),
         )
     )
     assert replaced.metadata['mode'] == 'write'
+    assert replaced.content == '[source.txt]\n1:two\n\nOverwrote the existing file source.txt.'
+    workspace.policy.update(max_observation_file_bytes=2)
+    unrendered = asyncio.run(
+        write_tool.execute(
+            create_tool_context(),
+            WorkspaceWriteRequest(path='source.txt', content='two\n'),
+        )
+    )
+    assert unrendered.content == 'Overwrote the existing file source.txt.'
     assert (tmp_path / 'source.txt').read_text() == 'two\n'
     asyncio.run(workspace.close())
 
@@ -113,7 +117,7 @@ def test_edit_mode_toolset_executes_patch_and_recaptures_each_step(tmp_path: Pat
 
 def test_direct_delete_and_move_use_shared_file_engine(tmp_path: Path) -> None:
     workspace = NativeWorkspaceSession(root=tmp_path)
-    created = asyncio.run(workspace.files.create_file(WorkspaceCreateRequest(path='./source.txt', content='one\n')))
+    created = asyncio.run(workspace.files.write_file(WorkspaceWriteRequest(path='./source.txt', content='one\n')))
     moved = asyncio.run(
         workspace.files.move_file(WorkspaceMoveRequest(path=r'.\source.txt', destination='./moved.txt'))
     )

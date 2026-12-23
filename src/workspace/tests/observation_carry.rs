@@ -8,8 +8,7 @@ use super::workflow::{capture_context, capture_write_context};
 use crate::files::FilesState;
 use crate::workspace::hashline_types::HashlineSection;
 use crate::workspace::{
-    EditResult, apply_patch_operations, create_text_file, parse_apply_patch, read_file,
-    replace_text,
+    EditResult, apply_patch_operations, parse_apply_patch, read_file, replace_text, write_text_file,
 };
 
 fn build_edit(tag: &str, line: usize, text: &str, body: &[&str]) -> HashlineSection {
@@ -150,7 +149,7 @@ fn replace_after_a_write_and_an_edit_keeps_unchanged_lines_observed() {
     let root = tempfile::tempdir().expect("workspace");
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
     let files = FilesState::new(workspace.clone());
-    create_text_file(
+    write_text_file(
         &workspace,
         "source.txt",
         &build_source(50),

@@ -8,18 +8,13 @@ from pydantic import ValidationError
 from ovid_native.files import (
     ReadLineRange,
     WorkspaceBinaryFileError,
-    WorkspaceCreateRequest,
     WorkspaceDirectoryReadRequest,
     WorkspaceDirectoryTreeReadRequest,
     WorkspaceEncodingError,
     WorkspaceFileReadRequest,
     WorkspaceObservationCollisionError,
     WorkspaceObservationNotFoundError,
-    WorkspaceReplaceRequest,
-    WorkspaceStaleError,
     WorkspaceTextSerialization,
-    WorkspaceUnseenLineError,
-    WorkspaceWriteError,
 )
 from ovid_native.workspace.errors import WorkspacePathError
 from ovid_native.workspace.observations import WorkspaceLineValidationRequest
@@ -175,100 +170,6 @@ def test_binary_invalid_utf8_and_unsupported_paths_are_rejected(tmp_path: Path) 
     for path in ('../outside.txt', 'https://example.com/file', 'ssh://host/file', 'archive.zip:file'):
         with pytest.raises(WorkspacePathError):
             asyncio.run(workspace.files.read_file(WorkspaceFileReadRequest(path=path)))
-    asyncio.run(workspace.close())
-
-
-def test_create_replace_generations_events_and_parent_policy(tmp_path: Path) -> None:
-    workspace = NativeWorkspaceSession(root=tmp_path)
-    events = []
-    subscription = workspace.change_events.subscribe(events.append)
-
-    created = asyncio.run(workspace.files.create_file(WorkspaceCreateRequest(path='created.txt', content='one\n')))
-    assert (tmp_path / 'created.txt').read_text() == 'one\n'
-    assert created.changes[0].observation is not None
-    assert created.changes[0].file_generation == 2
-    assert created.changes[0].revision == 2
-    with pytest.raises(WorkspaceWriteError):
-        asyncio.run(workspace.files.create_file(WorkspaceCreateRequest(path='created.txt', content='again')))
-    nested = asyncio.run(
-        workspace.files.create_file(WorkspaceCreateRequest(path='nested/deeper/file.txt', content='nested'))
-    )
-    assert (tmp_path / 'nested/deeper/file.txt').read_text() == 'nested'
-
-    workspace.edit_policy.update(create_parent_directories=False)
-    for path in ('other/file.txt', str(tmp_path.parent / f'{tmp_path.name}-outside' / 'file.txt')):
-        with pytest.raises(WorkspaceWriteError, match='mkdir -p'):
-            asyncio.run(workspace.files.create_file(WorkspaceCreateRequest(path=path, content='other')))
-    with pytest.raises(WorkspacePathError, match='parent is not a directory'):
-        asyncio.run(workspace.files.create_file(WorkspaceCreateRequest(path='created.txt/file.txt', content='other')))
-    asyncio.run(workspace.files.create_file(WorkspaceCreateRequest(path='nested/sibling.txt', content='sibling')))
-    assert (tmp_path / 'nested/sibling.txt').read_text() == 'sibling'
-    expected = created.changes[0].observation
-    assert expected is not None
-    replaced = asyncio.run(
-        workspace.files.replace_file(
-            WorkspaceReplaceRequest(
-                path='created.txt',
-                content='two\r\n',
-                tag=expected.tag,
-            )
-        )
-    )
-    assert (tmp_path / 'created.txt').read_bytes() == b'two\r\n'
-    assert replaced.changes[0].file_generation == 3
-    assert [event.operation for event in events] == ['create', 'create', 'create', 'update']
-    assert events[-1].revision == replaced.changes[0].revision
-    assert nested.changes[0].observation is not None
-    subscription.close()
-    asyncio.run(workspace.close())
-
-
-def test_whole_file_replace_requires_complete_current_observation(tmp_path: Path) -> None:
-    source = tmp_path / 'source.txt'
-    source.write_text('one\ntwo\n')
-    workspace = NativeWorkspaceSession(root=tmp_path)
-    partial = asyncio.run(
-        workspace.files.read_file(WorkspaceFileReadRequest(path='source.txt', ranges=(ReadLineRange(start=1, end=1),)))
-    )
-    assert partial.observation is not None
-    with pytest.raises(
-        WorkspaceUnseenLineError,
-        match=rf'replace needs a read of all of source\.txt\. Tag #{partial.observation.tag} covers lines 1 only\. '
-        r'Read source\.txt without a range, or use edit',
-    ):
-        asyncio.run(
-            workspace.files.replace_file(
-                WorkspaceReplaceRequest(
-                    path='source.txt',
-                    content='replacement',
-                    tag=partial.observation.tag,
-                )
-            )
-        )
-    with pytest.raises(
-        WorkspaceObservationNotFoundError,
-        match=r'no read in this session gave source\.txt#ABCD\. Read source\.txt without a line range and use the '
-        r'tag of its \[source\.txt#TAG\] header',
-    ):
-        asyncio.run(
-            workspace.files.replace_file(WorkspaceReplaceRequest(path='source.txt', content='replacement', tag='abcd'))
-        )
-
-    complete = asyncio.run(workspace.files.read_file(WorkspaceFileReadRequest(path='source.txt')))
-    assert complete.observation is not None
-    source.write_text('changed\n')
-    with pytest.raises(WorkspaceStaleError):
-        asyncio.run(
-            workspace.files.replace_file(
-                WorkspaceReplaceRequest(
-                    path='source.txt',
-                    content='replacement',
-                    tag=complete.observation.tag,
-                )
-            )
-        )
-    with pytest.raises(WorkspaceObservationNotFoundError):
-        asyncio.run(workspace.observations.resolve_observation('source.txt', 'FFFF'))
     asyncio.run(workspace.close())
 
 

@@ -40,7 +40,6 @@ if TYPE_CHECKING:
         HashlineEditRequest,
         PatchEditRequest,
         ReplaceEditRequest,
-        WorkspaceCreateRequest,
         WorkspaceDeleteRequest,
         WorkspaceDirectoryReadRequest,
         WorkspaceDirectoryTreeReadRequest,
@@ -52,7 +51,7 @@ if TYPE_CHECKING:
         WorkspaceReadFileResult,
         WorkspaceReadRequest,
         WorkspaceReadResult,
-        WorkspaceReplaceRequest,
+        WorkspaceWriteRequest,
         WorkspaceWriteResult,
     )
     from ovid_native.files.policy import EditPolicyState
@@ -114,9 +113,7 @@ class WorkspaceFilesProvider(Protocol):
         self, request: WorkspaceDirectoryTreeReadRequest
     ) -> WorkspaceReadDirectoryTreeResult: ...
 
-    async def create_file(self, request: WorkspaceCreateRequest) -> WorkspaceWriteResult: ...
-
-    async def replace_file(self, request: WorkspaceReplaceRequest) -> WorkspaceWriteResult: ...
+    async def write_file(self, request: WorkspaceWriteRequest) -> WorkspaceWriteResult: ...
 
     async def delete_file(self, request: WorkspaceDeleteRequest) -> WorkspaceWriteResult: ...
 

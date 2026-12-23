@@ -135,15 +135,9 @@ class WorkspaceReadDirectoryTreeResult(BaseModel):
 type WorkspaceReadResult = WorkspaceReadFileResult | WorkspaceReadDirectoryResult
 
 
-class WorkspaceCreateRequest(BaseModel):
+class WorkspaceWriteRequest(BaseModel):
     path: str = Field(min_length=1)
     content: str
-
-
-class WorkspaceReplaceRequest(BaseModel):
-    path: str = Field(min_length=1)
-    content: str
-    tag: str = Field(pattern=r'^[0-9A-Fa-f]{4}$')
 
 
 class WorkspaceDeleteRequest(BaseModel):

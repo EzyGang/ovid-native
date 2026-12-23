@@ -22,7 +22,6 @@ from ovid_native.files import (
     WorkspaceReadError,
     WorkspaceReadRequest,
     WorkspaceStaleError,
-    WorkspaceWriteRequest,
 )
 from ovid_native.files.models import PatchEditEntry, WorkspaceReadDirectoryResult
 from ovid_native.workspace.builder import WorkspaceSessionBuilder
@@ -48,10 +47,6 @@ def test_request_models_reject_invalid_ranges_and_mutation_combinations() -> Non
         WorkspaceDirectoryTreeLine(depth=0, name='', kind='file', omitted_entries=1)
     with pytest.raises(ValidationError):
         WorkspaceFilesToolResult(content='invalid', metadata={'kind': 'file'})
-    with pytest.raises(ValidationError, match=r'Read source\.txt without a line range .* \[source\.txt#TAG\] header'):
-        WorkspaceWriteRequest(path='source.txt', content='content', operation='replace')
-    with pytest.raises(ValidationError, match='create does not accept tag'):
-        WorkspaceWriteRequest(path='source.txt', content='content', tag='ABCD')
     with pytest.raises(ValidationError, match='requires diff'):
         PatchEditEntry(operation='update')
     with pytest.raises(ValidationError, match='does not accept'):

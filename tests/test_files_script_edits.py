@@ -125,14 +125,13 @@ def test_script_tags_authorize_the_next_change_without_another_read(tmp_path: Pa
         assert source.read_text() == 'first\ntwo\nthird\n'
 
         source.write_text('external\n')
-        tag = await read_script_tag(workspace, 'source.txt')
-        for content in ('replaced\n', 'replaced again\n'):
-            replaced, changed_paths = await call_script(
-                write, WorkspaceWriteRequest(path='source.txt', content=content, operation='replace', tag=tag)
-            )
-            assert changed_paths == ['source.txt']
-            tag = replaced.files[0].tag
-        assert source.read_text() == 'replaced again\n'
+        written, changed_paths = await call_script(
+            write, WorkspaceWriteRequest(path='source.txt', content='replaced\nsecond\n')
+        )
+        assert changed_paths == ['source.txt']
+        patch = f'*** Begin Patch\n[source.txt#{written.files[0].tag}]\nPUT 1:\n+edited\n*** End Patch\n'
+        await call_script(edit, HashlineEditRequest(input=patch))
+        assert source.read_text() == 'edited\nsecond\n'
         await workspace.close()
 
     asyncio.run(run())

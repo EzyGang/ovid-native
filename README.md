@@ -121,13 +121,13 @@ Read the [workspace search guide](https://github.com/EzyGang/ovid-core/blob/main
 
 ### Guarded workspace files
 
-Read text with stable line observations. Create, replace, delete, move, and patch files under explicit policy. A change fails when its observation is stale or its path is unsafe.
+Read text with stable line observations. Write, edit, delete, move, and patch files under explicit policy. An edit, delete, or move fails when its observation is stale. A `write` needs no read. It creates a file or overwrites the complete existing file, also when nobody read the old content.
 
-A relative path starts at the workspace root and cannot leave it. An absolute path can point outside the workspace root. A file outside the root follows the same observation rules, but its changes publish no change event. The application approval policy decides which of these writes run.
+A relative path starts at the workspace root and cannot leave it. An absolute path can point outside the workspace root. A file outside the root follows the same rules, but its changes publish no change event. The application approval policy decides which of these writes run.
 
 `WorkspaceFilesCapability` has no `read` tool. It registers the `file` scheme handler of the Ovid Core `read` tool. Add `ReadCapability` from `ovid_core.read` to the agent to read workspace files.
 
-In a `run_code` script, `edit` and `write` return an `EditScriptResult` instead of text. It lists each changed file with its operation, path, destination, new tag, and the lines around the change. A script read returns the plain text and the tag of the file. The script can give each tag to the next `edit` or `write` without another read. An edit can change only lines that a read or an earlier result returned.
+In a `run_code` script, `edit` and `write` return an `EditScriptResult` instead of text. It lists each changed file with its operation, path, destination, new tag, and the lines around the change. A script read returns the plain text and the tag of the file. The script can give each tag to the next `edit` without another read. An edit can change only lines that a read or an earlier result returned.
 
 The file layer supports plain lines, hashline edits, and exact patches. It preserves byte order marks, line endings, and final newlines when needed.
 
@@ -266,7 +266,7 @@ Pass the definition to an Ovid Core `AgentFactory`. Call `await workspace.close(
 
 | Capability | ID | Agent tools |
 | --- | --- | --- |
-| `WorkspaceFilesCapability` | `ovid_native.files` | Guarded `write`, one selected edit mode, and the `file` handler of the Ovid Core `read` tool |
+| `WorkspaceFilesCapability` | `ovid_native.files` | `write`, one selected edit mode, and the `file` handler of the Ovid Core `read` tool |
 | `SearchCapability` | `ovid_native.search` | `glob` and `grep` |
 | `FffCapability` | `ovid_native.fff` | `find_files`, indexed `grep`, `multi_grep`, and optional `glob` |
 | `AstCapability` | `ovid_native.ast` | `ast_grep`, `ast_edit_preview`, and `ast_edit_apply` |

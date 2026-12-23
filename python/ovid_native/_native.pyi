@@ -526,7 +526,6 @@ def write_workspace_file(
     files: NativeFilesState,
     path: str,
     content: str,
-    tag: str | None,
     cancellation: NativeWorkspaceCancellation,
 ) -> NativeWorkspaceEditResult: ...
 def replace_workspace_text(
