@@ -75,3 +75,55 @@ class ReapedProcess(BaseModel):
 class WorkspaceReapReport(BaseModel):
     stopped: tuple[ReapedProcess, ...] = ()
     skipped_live_owners: int = Field(default=0, ge=0)
+
+
+class ShellWord(BaseModel):
+    """A word after quote removal.
+
+    `is_known` is false when the value depends on an expansion or a glob. `text` then keeps the source of the
+    expansion, and the shell can pass another text, no word, or many words.
+    """
+
+    text: str
+    is_known: bool
+
+
+class FileRedirect(BaseModel):
+    operator: Literal['<', '>', '>>', '<>', '>|', '<&', '>&', '&>', '&>>']
+    target: ShellWord
+
+
+class SimpleCommand(BaseModel):
+    words: tuple[ShellWord, ...]
+    assignments: tuple[ShellWord, ...]
+    redirects: tuple[FileRedirect, ...]
+    here_texts: tuple[ShellWord, ...]
+
+
+class CompoundCommand(BaseModel):
+    kind: Literal[
+        'arithmetic',
+        'case',
+        'coprocess',
+        'for',
+        'function',
+        'group',
+        'if',
+        'subshell',
+        'test',
+        'until',
+        'while',
+    ]
+    redirects: tuple[FileRedirect, ...]
+    here_texts: tuple[ShellWord, ...]
+
+
+class ParsedCommand(BaseModel):
+    """What a command text can run, in source order, at each depth."""
+
+    commands: tuple[SimpleCommand, ...]
+    compounds: tuple[CompoundCommand, ...]
+    rejected_texts: tuple[str, ...] = Field(
+        description='The command substitutions that the parser rejects. The shell accepts one only when the command '
+        'changes the shell options first.'
+    )

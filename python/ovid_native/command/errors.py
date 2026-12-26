@@ -28,3 +28,11 @@ class CommandJobLimitError(CommandError):
 
 class CommandJobNotFoundError(CommandError):
     pass
+
+
+class CommandSyntaxError(CommandError):
+    pass
+
+
+class CommandParseLimitError(CommandError):
+    pass

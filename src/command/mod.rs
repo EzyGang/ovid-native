@@ -1,8 +1,10 @@
 mod jobs;
 mod launcher;
 mod output;
+mod parse;
 mod python;
 mod records;
+mod shell;
 #[cfg(test)]
 mod tests;
 mod types;
@@ -12,21 +14,15 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-use brush_builtins::{BuiltinSet, default_builtins};
-use brush_core::{
-    ExecutionParameters, ExecutionResult, ProfileLoadBehavior, RcLoadBehavior, Shell, ShellValue,
-    ShellVariable, SourceInfo,
-    extensions::{DefaultErrorFormatter, ShellExtensionsImpl},
-    openfiles::{self, OpenFile, OpenFiles},
-};
+use brush_core::{ExecutionResult, SourceInfo, openfiles};
 use ovid_native_core::Workspace;
 use ovid_native_process::ProcessScope;
 use tokio::runtime::Runtime;
 use tokio::time;
 
-use crate::command::launcher::ScopedLauncher;
 use crate::command::output::{CapturedOutput, OutputCapture};
 use crate::command::records::ScopeKind;
+use crate::command::shell::{build_execution_parameters, create_shell};
 
 pub(crate) use python::register;
 pub(crate) use types::{
@@ -76,8 +72,6 @@ pub(crate) fn execute(
         workspace_revision,
     })
 }
-
-type CommandShell = Shell<ShellExtensionsImpl<DefaultErrorFormatter, ScopedLauncher>>;
 
 static COMMAND_RUNTIME: LazyLock<std::io::Result<Runtime>> = LazyLock::new(|| {
     let mut builder = tokio::runtime::Builder::new_multi_thread();
@@ -184,65 +178,6 @@ async fn run(
         }),
         RunOutcome::Cancelled => Err(CommandError::Cancelled),
     }
-}
-
-async fn create_shell(
-    cwd: &Path,
-    env: &[(String, String)],
-    env_remove: &[String],
-    scope: Arc<ProcessScope>,
-) -> Result<CommandShell, CommandError> {
-    let mut shell = Shell::builder_with_extensions()
-        .do_not_inherit_env(true)
-        .profile(ProfileLoadBehavior::Skip)
-        .rc(RcLoadBehavior::Skip)
-        .builtins(default_builtins(BuiltinSet::BashMode))
-        .process_launcher(ScopedLauncher { scope })
-        .working_dir(cwd.to_path_buf())
-        .build()
-        .await
-        .map_err(|error| CommandError::Execution(error.to_string()))?;
-    for name in ["exec", "suspend"] {
-        if let Some(builtin) = shell.builtins_mut().get_mut(name) {
-            builtin.set_enabled(false);
-        }
-    }
-    // Windows treats environment names case-insensitively, so a removal must match any case.
-    let is_removed = |name: &str| {
-        env_remove.iter().any(|removed| {
-            if cfg!(windows) {
-                removed.eq_ignore_ascii_case(name)
-            } else {
-                removed == name
-            }
-        })
-    };
-    let inherited = std::env::vars().filter(|(name, _)| !is_removed(name));
-    for (name, value) in inherited.chain(env.iter().cloned()) {
-        let mut variable = ShellVariable::new(ShellValue::String(value));
-        variable.export();
-        shell
-            .env_mut()
-            .set_global(name, variable)
-            .map_err(|error| CommandError::Execution(error.to_string()))?;
-    }
-    shell
-        .set_working_dir(cwd)
-        .map_err(|error| CommandError::Execution(error.to_string()))?;
-    Ok(shell)
-}
-
-fn build_execution_parameters(
-    shell: &CommandShell,
-    stdin: OpenFile,
-    stdout: PipeWriter,
-    stderr: PipeWriter,
-) -> ExecutionParameters {
-    let mut params = shell.default_exec_params();
-    params.set_fd(OpenFiles::STDIN_FD, stdin);
-    params.set_fd(OpenFiles::STDOUT_FD, OpenFile::from(stdout));
-    params.set_fd(OpenFiles::STDERR_FD, OpenFile::from(stderr));
-    params
 }
 
 async fn wait_for_cancellation(cancellation: &CommandCancellation) {

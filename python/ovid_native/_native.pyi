@@ -7,6 +7,33 @@ type NativeCommandReapReport = tuple[list[tuple[int, str | None, str]], int]
 type NativeCommandJobSnapshot = tuple[
     int, Literal['running', 'exited', 'failed', 'timed_out', 'killed'], int | None, str, str, int, int, int, int
 ]
+type NativeShellWord = tuple[str, bool]
+type NativeFileRedirects = list[
+    tuple[Literal['<', '>', '>>', '<>', '>|', '<&', '>&', '&>', '&>>'], NativeShellWord]
+]
+type NativeRedirects = tuple[NativeFileRedirects, list[NativeShellWord]]
+type NativeParsedCommand = tuple[
+    list[tuple[list[NativeShellWord], list[NativeShellWord], NativeRedirects]],
+    list[
+        tuple[
+            Literal[
+                'arithmetic',
+                'case',
+                'coprocess',
+                'for',
+                'function',
+                'group',
+                'if',
+                'subshell',
+                'test',
+                'until',
+                'while',
+            ],
+            NativeRedirects,
+        ]
+    ],
+    list[str],
+]
 type NativeWorkspaceObservationReceipt = tuple[str, str, str, int, list[tuple[int, int]], bool]
 type NativeWorkspaceRenderedLine = tuple[int, str, str]
 type NativeWorkspaceTextSerialization = tuple[bool, Literal['lf', 'crlf', 'cr'], bool]
@@ -166,6 +193,8 @@ class NativeCommandCancelledError(Exception): ...
 class NativeCommandClosedError(Exception): ...
 class NativeCommandJobLimitError(Exception): ...
 class NativeCommandJobNotFoundError(Exception): ...
+class NativeCommandSyntaxError(Exception): ...
+class NativeCommandParseLimitError(Exception): ...
 
 
 class NativeDiscoveryError(Exception): ...
@@ -567,6 +596,7 @@ def move_workspace_file(
 ) -> NativeWorkspaceEditResult: ...
 def execute_command(workspace: NativeWorkspace, request: NativeCommandRequest) -> NativeCommandResult: ...
 def reap_command_orphans(workspace: NativeWorkspace) -> NativeCommandReapReport: ...
+def parse_command_text(command: str) -> NativeParsedCommand: ...
 def search_glob(workspace: NativeWorkspace, request: NativeGlobRequest) -> NativeGlobResult: ...
 def search_grep(workspace: NativeWorkspace, request: NativeGrepRequest) -> NativeGrepResult: ...
 def search_grep_files(files: list[tuple[str, str]], request: NativeGrepRequest) -> NativeGrepResult: ...

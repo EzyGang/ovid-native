@@ -128,6 +128,8 @@ pub(crate) enum CommandError {
     Closed,
     JobLimit(String),
     JobNotFound(u64),
+    Syntax(String),
+    ParseLimit(String),
 }
 
 impl CommandError {
@@ -148,7 +150,9 @@ impl std::fmt::Display for CommandError {
             | Self::Path(message)
             | Self::Execution(message)
             | Self::Output(message)
-            | Self::JobLimit(message) => formatter.write_str(message),
+            | Self::JobLimit(message)
+            | Self::Syntax(message)
+            | Self::ParseLimit(message) => formatter.write_str(message),
             Self::Cancelled => formatter.write_str("command execution cancelled"),
             Self::Closed => formatter.write_str("workspace session is closed"),
             Self::JobNotFound(id) => write!(formatter, "command job {id} does not exist"),
