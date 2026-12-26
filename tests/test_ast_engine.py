@@ -86,10 +86,12 @@ def test_stale_preview_rejects_every_file_before_write(tmp_path: Path) -> None:
     engine = AstEngine(root=tmp_path)
     preview = asyncio.run(engine.preview_rewrite(build_preview_request('.')))
     second.write_text('print(3)\n')
+    paths = asyncio.run(engine.list_rewrite_paths(preview.proposal_id))
 
     with pytest.raises(AstProposalStaleError):
         asyncio.run(engine.apply_rewrite(AstRewriteApplyRequest(proposal_id=preview.proposal_id)))
     assert first.read_text() == 'print(1)\n'
+    assert paths == ('first.py', 'second.py')
 
 
 def test_zero_change_preview_creates_no_proposal(tmp_path: Path) -> None:
@@ -101,7 +103,7 @@ def test_zero_change_preview_creates_no_proposal(tmp_path: Path) -> None:
     assert preview.total_replacements == 0
     assert asyncio.run(engine.reject_rewrite(preview.proposal_id)) is False
     with pytest.raises(AstProposalNotFoundError):
-        asyncio.run(engine.list_proposal_files('missing'))
+        asyncio.run(engine.list_rewrite_paths('missing'))
 
 
 def test_proposal_rejection_expiration_and_capacity(tmp_path: Path, mocker: MockerFixture) -> None:

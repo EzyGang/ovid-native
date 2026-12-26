@@ -99,6 +99,7 @@ def test_builder_overrides_one_provider_and_rejects_invalid_choices(tmp_path: Pa
     ast.search = mocker.AsyncMock()
     ast.preview_rewrite = mocker.AsyncMock()
     ast.apply_rewrite = mocker.AsyncMock()
+    ast.list_rewrite_paths = mocker.AsyncMock()
     fff = mocker.Mock()
     fff.start = mocker.AsyncMock()
     fff.wait_ready = mocker.AsyncMock()

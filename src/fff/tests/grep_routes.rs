@@ -32,6 +32,53 @@ fn absolute_workspace_include_paths_search_the_index() {
 }
 
 #[test]
+fn include_paths_start_at_the_root_and_limit_every_search() {
+    let (_workspace, engine) = create_workspace(&[
+        ("src/key.txt", "TOKEN\n"),
+        ("src/a,b.txt", "TOKEN\n"),
+        ("src/other.txt", "plain\n"),
+        ("secret/key.txt", "TOKEN\n"),
+        ("secret/src/key.txt", "TOKEN\n"),
+    ]);
+    let each_key = ["secret/key.txt", "secret/src/key.txt", "src/key.txt"];
+    let source = ["src/a,b.txt", "src/key.txt"];
+    let cases: [(&[&str], &[&str]); 11] = [
+        (&["src/other.txt"], &[]),
+        (&["src/*other*"], &[]),
+        (&["key.txt"], &[]),
+        (&["**/key.txt"], &each_key),
+        (&["*y.txt"], &each_key),
+        (&["*y.{md,txt}"], &each_key),
+        (&["./src"], &source),
+        (
+            &["src/a,*", "secret\\key.txt"],
+            &["secret/key.txt", "src/a,b.txt"],
+        ),
+        (&["s[],r]c/{k,z}*", "src/a,b.txt"], &source),
+        (&["src/", "s\\ecret/*.txt"], &source),
+        (
+            &["src/", "."],
+            &[
+                "secret/key.txt",
+                "secret/src/key.txt",
+                "src/a,b.txt",
+                "src/key.txt",
+            ],
+        ),
+    ];
+
+    for (include, expected) in cases {
+        let include: Vec<String> = include.iter().map(|path| (*path).to_owned()).collect();
+        for mode in ["plain", "regex", "auto"] {
+            let result = search(&engine, "TOKEN", mode, &include).unwrap();
+            let mut paths = collect_paths(&result);
+            paths.sort_unstable();
+            assert_eq!(paths, expected, "{include:?} in the mode {mode}");
+        }
+    }
+}
+
+#[test]
 fn outside_include_paths_return_absolute_matches() {
     let (_workspace, engine) = create_workspace(&[("app.py", "REP = 1\n")]);
     let outside = create_outside(&[

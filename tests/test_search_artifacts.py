@@ -106,11 +106,13 @@ def test_grep_tools_without_artifacts_keep_their_workspace_behavior(tmp_path: Pa
         )
 
         searched = await grep.execute(context, _build_grep_arguments('needle', 'src'))
-        fff_searched = await fff_grep.execute(context, _build_fff_arguments('needle', artifact.address))
+        fff_searched = await fff_grep.execute(context, _build_fff_arguments('needle', 'src'))
+        unread = await fff_grep.execute(context, _build_fff_arguments('needle', artifact.address))
         await session.close()
 
         assert searched.content['result']['files'][0]['path'] == 'src/sample.txt'
         assert [match['path'] for match in fff_searched.content['result']['matches']] == ['src/sample.txt']
+        assert unread.content['result']['matches'] == []
         assert 'artifact://' not in f'{grep.description} {fff_grep.description}'
         assert custom.description == 'Search text.'
 

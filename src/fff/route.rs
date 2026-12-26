@@ -9,11 +9,11 @@ use ovid_native_core::{
     Workspace, WorkspaceEntry, WorkspaceError,
 };
 
-use crate::fff::{FffError, types::FffConstraints};
+use crate::fff::{FffError, query::merge_include_paths, types::FffConstraints};
 
 /// The constraints of one FFF request, split at the workspace root.
 pub(crate) struct PathRoutes {
-    /// The index constraints. Each path inside the workspace is a relative token.
+    /// The index constraints. One glob replaces the include paths inside the workspace.
     pub index: FffConstraints,
     /// Is `false` when each include path is outside the workspace.
     pub searches_index: bool,
@@ -35,10 +35,10 @@ pub(crate) struct OutsideTarget {
 
 /// Splits the include paths of `constraints` at the workspace root.
 ///
-/// A relative path stays unchanged. An absolute path below the canonical or the configured root
-/// becomes a relative token, and a directory token ends with `/`. The root itself removes the
-/// constraint. An absolute path outside the root must be an existing file or folder, or a glob
-/// below an existing folder. An exclude path outside the root returns [`FffError::Query`].
+/// The relative paths and the absolute paths below the canonical or the configured root become
+/// one include glob with [`merge_include_paths`]. An include path that names the root removes the
+/// include constraint. An absolute path outside the root must be an existing file or folder, or a
+/// glob below an existing folder. An exclude path outside the root returns [`FffError::Query`].
 pub(crate) fn route_constraints(
     workspace: &Workspace,
     constraints: &FffConstraints,
@@ -54,7 +54,7 @@ pub(crate) fn route_constraints(
         match route_path(workspace, value)? {
             Route::Index(token) => {
                 searches_index = true;
-                index.include.extend(token);
+                index.include.push(token.unwrap_or_else(|| ".".to_owned()));
             }
             Route::Outside(path) => outside.push(resolve_target(&path)?),
         }
@@ -70,6 +70,8 @@ pub(crate) fn route_constraints(
             }
         }
     }
+
+    index.include = merge_include_paths(&index.include)?;
 
     Ok(PathRoutes {
         index,
