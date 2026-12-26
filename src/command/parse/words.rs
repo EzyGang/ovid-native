@@ -3,9 +3,9 @@ use brush_parser::WordParseError;
 use brush_parser::word::{self, WordPiece, WordPieceWithSource};
 
 use crate::command::CommandError;
-use crate::command::parse::ShellWord;
 use crate::command::parse::nesting::check_brackets;
 use crate::command::parse::program::Reader;
+use crate::command::parse::{Expansion, ShellWord};
 
 /// How the shell reads a text in a word. It decides which quotes the text can have.
 #[derive(Clone, Copy, Default)]
@@ -15,10 +15,14 @@ pub(super) struct Context {
 }
 
 impl ShellWord {
-    pub(super) fn unknown(source: &str) -> Self {
+    pub(crate) fn is_known(&self) -> bool {
+        self.expansion == Expansion::None
+    }
+
+    pub(super) fn unlisted(source: &str) -> Self {
         Self {
             text: source.to_owned(),
-            is_known: false,
+            expansion: Expansion::Other,
         }
     }
 }
@@ -36,8 +40,8 @@ impl Reader<'_> {
                 check_brackets(word, true)?;
                 let word = self.read_word(word)?;
                 Ok(ShellWord {
-                    is_known: false,
-                    ..word
+                    expansion: word.expansion.max(Expansion::Pattern),
+                    text: word.text,
                 })
             })
             .collect()
@@ -52,9 +56,17 @@ impl Reader<'_> {
     }
 
     /// Reads an arithmetic expression, in which the shell expands the same as in a word.
-    pub(super) fn read_expression(&mut self, source: &str) -> Result<(), CommandError> {
+    pub(super) fn read_expression(&mut self, source: &str) -> Result<Expansion, CommandError> {
         check_brackets(source, true)?;
-        self.read_word(source).map(drop)
+        let word = self.read_word(source)?;
+        // An index, a command or an assignment does more than to give a number.
+        let is_number = !source.contains(['[', '`', '='])
+            && !["$(", "++", "--"].iter().any(|part| source.contains(part));
+        Ok(if is_number {
+            word.expansion.max(Expansion::Value)
+        } else {
+            Expansion::Other
+        })
     }
 
     pub(super) fn read_here_document(&mut self, body: &str) -> Result<ShellWord, CommandError> {
@@ -74,12 +86,12 @@ impl Reader<'_> {
     ) -> Result<ShellWord, CommandError> {
         // The shell reports a word that it cannot parse, and runs neither the word nor its command.
         let Ok(pieces) = pieces else {
-            return Ok(ShellWord::unknown(source));
+            return Ok(ShellWord::unlisted(source));
         };
 
         let mut word = ShellWord {
             text: String::with_capacity(source.len()),
-            is_known: true,
+            expansion: Expansion::None,
         };
         for piece in &pieces {
             self.read_piece(source, piece, context, &mut word)?;
@@ -94,25 +106,27 @@ impl Reader<'_> {
         context: Context,
         word: &mut ShellWord,
     ) -> Result<(), CommandError> {
-        match &piece.piece {
-            WordPiece::Text(text) => {
-                word.is_known &= context.is_quoted || !has_glob(text, source);
-                word.text.push_str(text);
-                return Ok(());
+        let piece_source = source
+            .get(piece.start_index..piece.end_index)
+            .unwrap_or_default();
+        let (text, expansion) = match &piece.piece {
+            WordPiece::Text(text) if !context.is_quoted && has_glob(text, source) => {
+                (text.as_str(), Expansion::Pattern)
             }
-            WordPiece::SingleQuotedText(text) => {
-                word.text.push_str(text);
-                return Ok(());
+            WordPiece::Text(text) | WordPiece::SingleQuotedText(text) => {
+                (text.as_str(), Expansion::None)
             }
-            WordPiece::EscapeSequence(text) => {
-                word.text.push_str(text.strip_prefix('\\').unwrap_or(text));
-                return Ok(());
-            }
+            WordPiece::EscapeSequence(text) => (
+                text.strip_prefix('\\').unwrap_or(text.as_str()),
+                Expansion::None,
+            ),
             WordPiece::AnsiCQuotedText(text) => {
-                let escaped = expand_backslash_escapes(text, EscapeExpansionMode::AnsiCQuotes);
-                if let Ok((bytes, _)) = escaped {
-                    word.text.push_str(&String::from_utf8_lossy(&bytes));
-                    return Ok(());
+                match expand_backslash_escapes(text, EscapeExpansionMode::AnsiCQuotes) {
+                    Ok((bytes, _)) => {
+                        word.text.push_str(&String::from_utf8_lossy(&bytes));
+                        return Ok(());
+                    }
+                    Err(_) => (piece_source, Expansion::Other),
                 }
             }
             WordPiece::DoubleQuotedSequence(pieces)
@@ -125,20 +139,24 @@ impl Reader<'_> {
                     .iter()
                     .try_for_each(|piece| self.read_piece(source, piece, context, word));
             }
-            WordPiece::TildeExpansion(_) => (),
+            WordPiece::TildeExpansion(_) => (piece_source, Expansion::Pattern),
             WordPiece::ParameterExpansion(expression) => {
-                self.descend(|reader| reader.read_parameter_expression(expression, context))?;
+                let expansion = self
+                    .descend(|reader| reader.read_parameter(piece_source, expression, context))?;
+                (piece_source, expansion)
             }
             WordPiece::CommandSubstitution(text)
-            | WordPiece::BackquotedCommandSubstitution(text) => self.read_substitution(text)?,
-            WordPiece::ArithmeticExpression(expression) => {
-                self.descend(|reader| reader.read_expression(&expression.value))?;
+            | WordPiece::BackquotedCommandSubstitution(text) => {
+                (piece_source, self.read_substitution(text)?)
             }
-        }
+            WordPiece::ArithmeticExpression(expression) => {
+                let expansion = self.descend(|reader| reader.read_expression(&expression.value))?;
+                (piece_source, expansion)
+            }
+        };
 
-        word.is_known = false;
-        let expansion = source.get(piece.start_index..piece.end_index);
-        word.text.push_str(expansion.unwrap_or_default());
+        word.text.push_str(text);
+        word.expansion = word.expansion.max(expansion);
         Ok(())
     }
 }

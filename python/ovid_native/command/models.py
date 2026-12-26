@@ -80,12 +80,21 @@ class WorkspaceReapReport(BaseModel):
 class ShellWord(BaseModel):
     """A word after quote removal.
 
-    `is_known` is false when the value depends on an expansion or a glob. `text` then keeps the source of the
-    expansion, and the shell can pass another text, no word, or many words.
+    With an expansion, `text` keeps the source of the expansion, and the shell can pass another text, no word, or many
+    words. `expansion` is the last kind in this order that the word contains:
+
+    - `pattern`: a glob, a tilde or braces.
+    - `value`: the value of a parameter, a number, or the output of commands that `ParsedCommand` lists.
+    - `other`: an expansion that can run or change something that `ParsedCommand` does not list, or a process
+      substitution.
     """
 
     text: str
-    is_known: bool
+    expansion: Literal['none', 'pattern', 'value', 'other']
+
+    @property
+    def is_known(self) -> bool:
+        return self.expansion == 'none'
 
 
 class FileRedirect(BaseModel):

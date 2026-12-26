@@ -5,7 +5,7 @@ use brush_parser::ast::{
 
 use crate::command::CommandError;
 use crate::command::parse::program::Reader;
-use crate::command::parse::{Redirects, ShellWord, SimpleCommand};
+use crate::command::parse::{Expansion, Redirects, ShellWord, SimpleCommand};
 
 impl Reader<'_> {
     pub(super) fn read_simple(&mut self, simple: &SimpleNode) -> Result<(), CommandError> {
@@ -52,7 +52,7 @@ impl Reader<'_> {
                 } else {
                     ShellWord {
                         text: document.doc.value.clone(),
-                        is_known: true,
+                        expansion: Expansion::None,
                     }
                 };
                 redirects.here_texts.push(text);
@@ -83,15 +83,19 @@ impl Reader<'_> {
 
                 let mut words = self.read_fields(&word.value)?;
                 // A builtin such as `export` expands the value as an assignment.
-                let is_list = matches!(assignment.value, AssignmentValue::Array(_));
-                if is_list || word.value.contains('~') {
-                    words.iter_mut().for_each(|word| word.is_known = false);
+                let expansion = match assignment.value {
+                    AssignmentValue::Array(_) => Expansion::Other,
+                    AssignmentValue::Scalar(_) if word.value.contains('~') => Expansion::Pattern,
+                    AssignmentValue::Scalar(_) => Expansion::None,
+                };
+                for word in &mut words {
+                    word.expansion = word.expansion.max(expansion);
                 }
                 command.words.extend(words);
                 Ok(())
             }
             CommandPrefixOrSuffixItem::ProcessSubstitution(_, substitution) => {
-                command.words.push(ShellWord::unknown(&item.to_string()));
+                command.words.push(ShellWord::unlisted(&item.to_string()));
                 self.descend(|reader| reader.read_list(&substitution.list))
             }
         }
@@ -108,7 +112,7 @@ impl Reader<'_> {
             }
             (AssignmentName::ArrayElementName(_, index), AssignmentValue::Scalar(value)) => {
                 let index = self.read_word(index)?;
-                if index.is_known {
+                if index.is_known() {
                     // The shell expands an index again after it removed the quotes.
                     self.read_expression(&index.text)?;
                 }
@@ -124,7 +128,7 @@ impl Reader<'_> {
                 }
             }
         }
-        Ok(ShellWord::unknown(&word.value))
+        Ok(ShellWord::unlisted(&word.value))
     }
 
     /// Returns the file that a redirection opens, or `None` when it uses an open descriptor.
@@ -138,12 +142,13 @@ impl Reader<'_> {
             IoFileRedirectTarget::Duplicate(word) => {
                 let word = self.read_field(word)?;
                 let descriptor = word.text.strip_suffix('-').unwrap_or(&word.text);
-                let is_open = word.is_known && descriptor.bytes().all(|byte| byte.is_ascii_digit());
+                let is_open =
+                    word.is_known() && descriptor.bytes().all(|byte| byte.is_ascii_digit());
                 Ok((!is_open).then_some(word))
             }
             IoFileRedirectTarget::ProcessSubstitution(_, substitution) => {
                 self.descend(|reader| reader.read_list(&substitution.list))?;
-                Ok(Some(ShellWord::unknown(&target.to_string())))
+                Ok(Some(ShellWord::unlisted(&target.to_string())))
             }
         }
     }
@@ -153,7 +158,7 @@ impl Reader<'_> {
         let mut fields = self.read_fields(&word.value)?;
         Ok(match fields.pop() {
             Some(field) if fields.is_empty() => field,
-            _ => ShellWord::unknown(&word.value),
+            _ => ShellWord::unlisted(&word.value),
         })
     }
 }

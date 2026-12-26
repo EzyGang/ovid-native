@@ -7,7 +7,7 @@ use brush_parser::ast::{
 use crate::command::CommandError;
 use crate::command::parse::nesting::check_nesting;
 use crate::command::parse::{
-    CompoundCommand, MAX_NESTING, ParsedCommand, Redirects, build_nesting_error,
+    CompoundCommand, Expansion, MAX_NESTING, ParsedCommand, Redirects, build_nesting_error,
 };
 
 /// Reads the syntax tree of a text and of each text in it that the shell can run.
@@ -42,19 +42,20 @@ impl<'a> Reader<'a> {
     }
 
     /// Reads the text of a command substitution, which the shell parses only when it runs it.
-    pub(super) fn read_substitution(&mut self, text: &str) -> Result<(), CommandError> {
+    pub(super) fn read_substitution(&mut self, text: &str) -> Result<Expansion, CommandError> {
         match self.descend(|reader| reader.read_text(text)) {
+            Ok(()) => Ok(Expansion::Value),
             Err(CommandError::Syntax(_)) => {
                 self.output.rejected_texts.push(text.to_owned());
-                Ok(())
+                Ok(Expansion::Other)
             }
-            result => result,
+            Err(error) => Err(error),
         }
     }
 
-    pub(super) fn descend<F>(&mut self, read: F) -> Result<(), CommandError>
+    pub(super) fn descend<F, T>(&mut self, read: F) -> Result<T, CommandError>
     where
-        F: FnOnce(&mut Self) -> Result<(), CommandError>,
+        F: FnOnce(&mut Self) -> Result<T, CommandError>,
     {
         if self.depth == MAX_NESTING {
             return Err(build_nesting_error());
@@ -120,7 +121,9 @@ impl<'a> Reader<'a> {
 
     fn read_body(&mut self, compound: &CompoundNode) -> Result<(), CommandError> {
         match compound {
-            CompoundNode::Arithmetic(command) => self.read_expression(&command.expr.value),
+            CompoundNode::Arithmetic(command) => {
+                self.read_expression(&command.expr.value).map(drop)
+            }
             CompoundNode::ArithmeticForClause(clause) => {
                 for expression in [&clause.initializer, &clause.condition, &clause.updater]
                     .into_iter()

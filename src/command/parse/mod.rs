@@ -43,12 +43,26 @@ pub(crate) struct Redirects {
     pub here_texts: Vec<ShellWord>,
 }
 
-/// A word after quote removal. When `is_known` is false, the text keeps the source of each
-/// expansion, and the shell can pass another text, no word, or many words.
+/// A word after quote removal. When it has an expansion, the text keeps the source of the expansion,
+/// and the shell can pass another text, no word, or many words.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct ShellWord {
     pub text: String,
-    pub is_known: bool,
+    pub expansion: Expansion,
+}
+
+/// What the shell expands in a word. A word with many expansions has the last kind in this order.
+#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) enum Expansion {
+    #[default]
+    None,
+    /// A glob, a tilde or braces.
+    Pattern,
+    /// The value of a parameter, a number, or the output of commands that the result lists.
+    Value,
+    /// An expansion that can run or change something that the result does not list, or a process
+    /// substitution.
+    Other,
 }
 
 /// Parses a command text with the parser and the parser options of the shell that runs commands.

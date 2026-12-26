@@ -188,7 +188,9 @@ The call needs no workspace. It blocks its thread, so an async application calls
 
 - `commands` holds each simple command in source order, also in a compound command, a function body, or a substitution at any depth.
 - `words` and `assignments` hold the text after quote removal.
-  A word with `is_known=False` contains an expansion or a glob, so the shell can pass another text, no word, or many words.
+  A word with an `expansion` other than `none` keeps the source of the expansion in its text. The shell can pass another text, no word, or many words.
+  `pattern` is a glob, a tilde or braces. `value` is the value of a parameter, a number, or the output of listed commands.
+  `other` is an expansion that can run or change something that the result does not list, for example `${name@P}`, or a process substitution.
 - `redirects` holds the files that redirections open. `here_texts` holds the texts of here-documents and here-strings.
 - `compounds` holds the kind of each compound command and function definition.
 - `rejected_texts` holds each command substitution that the parser rejects.

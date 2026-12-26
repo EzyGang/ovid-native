@@ -2,7 +2,7 @@ use ovid_native_core::Workspace;
 use tempfile::TempDir;
 
 use super::build_request;
-use crate::command::parse::{ShellWord, parse_command};
+use crate::command::parse::{Expansion, ShellWord, parse_command};
 use crate::command::{CommandError, execute};
 
 #[test]
@@ -35,7 +35,7 @@ fn known_words_are_the_arguments_that_the_shell_passes() {
             .map(|word| format!("[{}]", word.text))
             .collect();
         assert_eq!(passed, result.tail, "{arguments:?}");
-        assert!(words.iter().all(|word| word.is_known), "{arguments:?}");
+        assert!(words.iter().all(ShellWord::is_known), "{arguments:?}");
     }
 }
 
@@ -49,6 +49,27 @@ fn words_with_an_expansion_or_a_glob_are_not_known() {
         words,
         "?$a ?$(b) ?`c` ?$((1)) ?~ ?*.x ?[a-z] ?!(x) ?df ?ef ?1 ?2 ?g ?z=~"
     );
+}
+
+#[test]
+fn a_word_has_the_kind_of_its_least_predictable_expansion() {
+    for (expansion, words) in [
+        (Expansion::Pattern, "*.x a[bc] ~/a {a,b} a?\"b\" A=~/x"),
+        (
+            Expansion::Value,
+            "$a \"${a}/b\" ~/$a *$a {$a,$b} ${#a} ${a:-$(b)} ${a%.*} ${a:1:$b} ${a@Q} \"$@\" $((a + 1)) $(b) `b`",
+        ),
+        (
+            Expansion::Other,
+            "${a@P} ${!a} ${!a*} ${a[0]} ${a:=b} ${a:-${!b}} ${a:b[1]} $((a[1])) $((a = 1)) $((a++)) $(($(b))) $(|) \"$a$(|)\" <(b) A=(b)",
+        ),
+    ] {
+        let command = format!("export {words}");
+        let parsed = parse_command(&command).expect("text should parse");
+        for word in &parsed.commands[0].words[1..] {
+            assert_eq!(word.expansion, expansion, "{:?}", word.text);
+        }
+    }
 }
 
 #[test]
@@ -131,7 +152,7 @@ fn a_text_without_a_safe_parse_gives_a_typed_error() {
 fn format_words(words: &[ShellWord]) -> String {
     let words: Vec<String> = words
         .iter()
-        .map(|word| format!("{}{}", if word.is_known { "" } else { "?" }, word.text))
+        .map(|word| format!("{}{}", if word.is_known() { "" } else { "?" }, word.text))
         .collect();
     words.join(" ")
 }

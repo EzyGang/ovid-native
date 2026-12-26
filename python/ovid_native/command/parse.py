@@ -52,10 +52,10 @@ def parse_command(command: str) -> ParsedCommand:
 
 def _convert_redirects(redirects: _native.NativeFileRedirects) -> tuple[FileRedirect, ...]:
     return tuple(
-        FileRedirect(operator=operator, target=ShellWord(text=text, is_known=is_known))
-        for operator, (text, is_known) in redirects
+        FileRedirect(operator=operator, target=ShellWord(text=text, expansion=expansion))
+        for operator, (text, expansion) in redirects
     )
 
 
 def _convert_words(words: list[_native.NativeShellWord]) -> tuple[ShellWord, ...]:
-    return tuple(ShellWord(text=text, is_known=is_known) for text, is_known in words)
+    return tuple(ShellWord(text=text, expansion=expansion) for text, expansion in words)

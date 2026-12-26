@@ -7,7 +7,7 @@ type NativeCommandReapReport = tuple[list[tuple[int, str | None, str]], int]
 type NativeCommandJobSnapshot = tuple[
     int, Literal['running', 'exited', 'failed', 'timed_out', 'killed'], int | None, str, str, int, int, int, int
 ]
-type NativeShellWord = tuple[str, bool]
+type NativeShellWord = tuple[str, Literal['none', 'pattern', 'value', 'other']]
 type NativeFileRedirects = list[
     tuple[Literal['<', '>', '>>', '<>', '>|', '<&', '>&', '&>', '&>>'], NativeShellWord]
 ]
