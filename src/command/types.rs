@@ -1,7 +1,9 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use brush_core::{ExecutionExitCode, ExecutionResult};
-use ovid_native_core::{Cancellation, WorkspaceError};
+use ovid_native_core::WorkspaceError;
+use tokio::sync::watch;
 
 use crate::command::output::OutputArtifact;
 
@@ -37,24 +39,32 @@ pub(crate) struct CommandResult {
     pub workspace_revision: u64,
 }
 
-#[derive(Clone, Debug)]
+/// A cancellation flag that all clones share. A cancellation wakes every waiter at once.
+#[derive(Clone, Debug, Default)]
 pub(crate) struct CommandCancellation {
-    inner: Cancellation,
+    cancelled: Arc<watch::Sender<bool>>,
 }
 
 impl CommandCancellation {
     pub(crate) fn new() -> Self {
-        Self {
-            inner: Cancellation::new(),
-        }
+        Self::default()
     }
 
     pub(crate) fn cancel(&self) {
-        self.inner.cancel();
+        self.cancelled.send_replace(true);
     }
 
     pub(crate) fn is_cancelled(&self) -> bool {
-        self.inner.is_cancelled()
+        *self.cancelled.borrow()
+    }
+
+    pub(crate) async fn wait(&self) {
+        // The flag never closes, because this clone holds its sender.
+        let _ = self
+            .cancelled
+            .subscribe()
+            .wait_for(|cancelled| *cancelled)
+            .await;
     }
 }
 

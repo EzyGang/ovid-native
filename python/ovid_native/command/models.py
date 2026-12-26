@@ -5,7 +5,7 @@ from pydantic import Field, model_validator
 
 
 class WorkspaceCommandRequest(BaseModel):
-    command: str = Field(min_length=1, max_length=131_072)
+    command: str = Field(min_length=1, max_length=4_194_304)
     cwd: str | None = Field(default=None, min_length=1, max_length=4_096)
     env: dict[str, str] = Field(default_factory=dict)
     env_remove: tuple[str, ...] = ()

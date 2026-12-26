@@ -337,7 +337,7 @@ dependencies = [
 [[package]]
 name = "brush-core"
 version = "0.6.0"
-source = "git+https://github.com/EzyGang/brush?rev=8cbadfe94ff09c6f1ab185b91826ff4f5519457f#8cbadfe94ff09c6f1ab185b91826ff4f5519457f"
+source = "git+https://github.com/EzyGang/brush?rev=51945d0369f119ccc86d60c9544edcd36f452f30#51945d0369f119ccc86d60c9544edcd36f452f30"
 dependencies = [
  "async-recursion",
  "async-trait",
@@ -362,6 +362,7 @@ dependencies = [
  "rpds",
  "strum",
  "strum_macros",
+ "tempfile",
  "terminal_size",
  "terminfo",
  "thiserror 2.0.21",
@@ -375,7 +376,7 @@ dependencies = [
 [[package]]
 name = "brush-parser"
 version = "0.5.0"
-source = "git+https://github.com/EzyGang/brush?rev=8cbadfe94ff09c6f1ab185b91826ff4f5519457f#8cbadfe94ff09c6f1ab185b91826ff4f5519457f"
+source = "git+https://github.com/EzyGang/brush?rev=51945d0369f119ccc86d60c9544edcd36f452f30#51945d0369f119ccc86d60c9544edcd36f452f30"
 dependencies = [
  "bon",
  "cached",

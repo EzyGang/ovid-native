@@ -12,7 +12,8 @@ use ovid_native_process::ProcessScope;
 use tempfile::TempDir;
 use tokio::time;
 
-use super::super::{COMMAND_RUNTIME, create_shell};
+use crate::command::shell::create_shell;
+use crate::command::{COMMAND_RUNTIME, CommandCancellation};
 
 #[test]
 fn launcher_marks_children_as_native_processes() {
@@ -21,9 +22,15 @@ fn launcher_marks_children_as_native_processes() {
     let scope = Arc::new(ProcessScope::default());
 
     runtime.block_on(async {
-        let mut shell = create_shell(temporary.path(), &[], &[], Arc::clone(&scope))
-            .await
-            .expect("shell should start");
+        let mut shell = create_shell(
+            temporary.path(),
+            &[],
+            &[],
+            Arc::clone(&scope),
+            CommandCancellation::new(),
+        )
+        .await
+        .expect("shell should start");
         let mut params = shell.default_exec_params();
         params.set_fd(
             OpenFiles::STDOUT_FD,

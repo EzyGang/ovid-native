@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak, mpsc};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ovid_native_core::compute_sha256;
@@ -57,22 +57,20 @@ pub(crate) fn track(
 }
 
 /// Stops every process of `scope`, as [`ProcessScope::terminate`] does, and removes its record.
-pub(crate) fn terminate(scope: &ProcessScope, grace: Duration) -> io::Result<()> {
-    let stopped = scope.terminate(grace);
-    let mut tracker = lock_tracker();
-    let Some(id) = tracker
-        .scopes
-        .iter()
-        .find_map(|(id, tracked)| std::ptr::eq(tracked.scope.as_ptr(), scope).then_some(*id))
-    else {
-        return stopped;
-    };
-    if let Some(removed) = tracker.scopes.remove(&id)
-        && !removed.entry.members.is_empty()
-    {
-        persist(&tracker, &removed.directory);
+///
+/// A process start holds the scope, and the system can block it. The call then returns at most
+/// 250 ms after `grace`, and the stop continues when the start ends.
+pub(crate) fn terminate(scope: &Arc<ProcessScope>, grace: Duration) -> io::Result<()> {
+    let scope = Arc::clone(scope);
+    let (sender, stopped) = mpsc::channel();
+    let stop = move || sender.send(stop_and_forget(&scope, grace));
+    match COMMAND_RUNTIME.as_ref() {
+        Ok(runtime) => drop(runtime.spawn_blocking(stop)),
+        Err(error) => return Err(io::Error::other(error.to_string())),
     }
     stopped
+        .recv_timeout(grace + Duration::from_millis(250))
+        .unwrap_or(Ok(()))
 }
 
 struct Tracker {
@@ -95,6 +93,24 @@ static TRACKER: Mutex<Tracker> = Mutex::new(Tracker {
 
 fn lock_tracker() -> MutexGuard<'static, Tracker> {
     TRACKER.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn stop_and_forget(scope: &ProcessScope, grace: Duration) -> io::Result<()> {
+    let stopped = scope.terminate(grace);
+    let mut tracker = lock_tracker();
+    let Some(id) = tracker
+        .scopes
+        .iter()
+        .find_map(|(id, tracked)| std::ptr::eq(tracked.scope.as_ptr(), scope).then_some(*id))
+    else {
+        return stopped;
+    };
+    if let Some(removed) = tracker.scopes.remove(&id)
+        && !removed.entry.members.is_empty()
+    {
+        persist(&tracker, &removed.directory);
+    }
+    stopped
 }
 
 async fn sample_until_idle() {

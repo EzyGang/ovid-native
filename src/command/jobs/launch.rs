@@ -1,11 +1,11 @@
-use std::io::{self, PipeReader, PipeWriter};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::mpsc::{self, SyncSender};
 use std::time::Instant;
 
-use brush_core::{SourceInfo, openfiles::OpenFile};
+use brush_core::openfiles::OpenFile;
 use ovid_native_core::Workspace;
 use ovid_native_process::{TerminalOutput, TerminalProcess, TerminalSize};
 use tokio::runtime::Runtime;
@@ -16,8 +16,8 @@ use crate::command::jobs::job::CommandJob;
 use crate::command::jobs::ring::OutputRing;
 use crate::command::jobs::types::JobContext;
 use crate::command::records::{self, ScopeKind};
-use crate::command::shell::{build_execution_parameters, create_shell};
-use crate::command::{COMMAND_RUNTIME, CommandError, convert_exit_code, wait_for_cancellation};
+use crate::command::shell::{ShellRun, run_shell};
+use crate::command::{COMMAND_RUNTIME, CommandError, convert_exit_code, convert_output_error};
 
 /// How the first process or the shell of a job ended.
 pub(super) enum JobEnd {
@@ -124,15 +124,40 @@ fn start_shell(
 ) -> Result<(), CommandError> {
     let (stdin, input) = io::pipe().map_err(convert_output_error)?;
     let (output, stdout) = io::pipe().map_err(convert_output_error)?;
-    let stderr = stdout.try_clone().map_err(convert_output_error)?;
+    let shell = ShellRun {
+        source: "ovid-native:command-job",
+        cwd,
+        env: request.env,
+        env_remove: request.env_remove,
+        stdin: OpenFile::from(stdin),
+        stderr: stdout.try_clone().map_err(convert_output_error)?,
+        stdout,
+    };
     job.attach(Box::new(input), None);
 
     start_thread(job, move |job| job.read_output(output))?;
-    let job = Arc::clone(job);
+    // The job keeps its scope, so processes that the command starts in the background still run.
+    let execution = run_shell(
+        shell,
+        request.command,
+        Arc::clone(&job.scope),
+        job.cancellation.clone(),
+    );
     // Processes that the shell starts in the background outlive the shell, and a Linux child dies
     // with its spawning thread. Runtime threads live as long as the host.
+    let ended = runtime.spawn_blocking(move || runtime.block_on(execution));
+    let job = Arc::clone(job);
+    // The shell can block its thread, so another task applies the deadline and the cancellation.
     runtime.spawn(async move {
-        let end = run_shell(&job, request, cwd, stdin, stdout, stderr).await;
+        let completion = async {
+            match ended.await {
+                Ok(Some(Ok(result))) => JobEnd::Exited(convert_exit_code(&result)),
+                Ok(Some(Err(error))) => JobEnd::Failed(error.to_string()),
+                Ok(None) => JobEnd::Stopped,
+                Err(error) => JobEnd::Failed(error.to_string()),
+            }
+        };
+        let end = supervise(&job, completion).await;
         job.finish(end);
     });
     Ok(())
@@ -150,42 +175,6 @@ where
         .map_err(|error| CommandError::Execution(error.to_string()))
 }
 
-async fn run_shell(
-    job: &CommandJob,
-    request: CommandJobRequest,
-    cwd: PathBuf,
-    stdin: PipeReader,
-    stdout: PipeWriter,
-    stderr: PipeWriter,
-) -> JobEnd {
-    let mut shell = match create_shell(
-        &cwd,
-        &request.env,
-        &request.env_remove,
-        Arc::clone(&job.scope),
-    )
-    .await
-    {
-        Ok(shell) => shell,
-        Err(error) => return JobEnd::Failed(error.to_string()),
-    };
-    let params = build_execution_parameters(&shell, OpenFile::from(stdin), stdout, stderr);
-    let source = SourceInfo::from("ovid-native:command-job");
-
-    let end = {
-        let execution = async {
-            match shell.run_string(request.command, &source, &params).await {
-                Ok(result) => JobEnd::Exited(convert_exit_code(&result)),
-                Err(error) => JobEnd::Failed(error.to_string()),
-            }
-        };
-        supervise(job, execution).await
-    };
-    // The job keeps its scope, so processes that the command starts in the background still run.
-    drop((params, shell));
-    end
-}
-
 async fn supervise<Fut>(job: &CommandJob, completion: Fut) -> JobEnd
 where
     Fut: Future<Output = JobEnd>,
@@ -199,7 +188,7 @@ where
     tokio::select! {
         end = completion => end,
         () = deadline => JobEnd::TimedOut,
-        () = wait_for_cancellation(&job.cancellation) => JobEnd::Stopped,
+        () = job.cancellation.wait() => JobEnd::Stopped,
     }
 }
 
@@ -220,8 +209,4 @@ fn build_shell_command(command_text: &str) -> Result<Command, CommandError> {
     let mut command = Command::new("/bin/sh");
     command.arg("-c").arg(command_text);
     Ok(command)
-}
-
-fn convert_output_error(error: io::Error) -> CommandError {
-    CommandError::Output(error.to_string())
 }
