@@ -151,6 +151,12 @@ class WorkspaceAstProvider(Protocol):
 
     async def apply_rewrite(self, request: AstRewriteApplyRequest) -> AstRewriteApplyResult: ...
 
+    async def list_rewrite_paths(self, proposal_id: str) -> tuple[str, ...]:
+        """Return the workspace path of each file that the proposal changes, and keep the proposal pending.
+
+        Raises `AstProposalNotFoundError` for an unknown proposal.
+        """
+
 
 class WorkspaceFffProvider(Protocol):
     async def start(self) -> FffIndexStatus: ...

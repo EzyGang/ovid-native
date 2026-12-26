@@ -10,6 +10,7 @@ use super::{CommandCancellation, CommandError, CommandRequest, execute};
 mod cwd;
 #[cfg(unix)]
 mod detached;
+mod parse;
 mod scope;
 
 #[test]

@@ -42,9 +42,9 @@ from ovid_native.workspace.toolsets import (
 
 
 _PATH_HINT = (
-    'A relative constraints.include path starts at the workspace root. An absolute path can point inside or outside '
-    'the workspace root. Results outside the workspace follow the workspace results and use absolute paths. Exclude '
-    'paths and git_status apply only to workspace files.'
+    'A relative constraints.include path starts at the workspace root, and a folder includes all files below it. Use '
+    '**/key.txt or *.py to match at each depth. An absolute path can point inside or outside the workspace root. '
+    'Outside results come last, with absolute paths. Exclude paths and git_status apply only to workspace files.'
 )
 FIND_DESCRIPTION = (
     'Find files or directories by approximate path. FFF tolerates typos and ranks likely paths. Use short one- or '

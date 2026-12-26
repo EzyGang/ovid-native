@@ -47,7 +47,11 @@ fn search_routes(
     cancellation: &NativeFffCancellation,
 ) -> Result<NativeFffGrepResult, FffError> {
     let routes = route_constraints(&engine.workspace, &request.constraints)?;
-    let query = build_query(&routes.index, &request.query)?;
+    // Without a match, FFF searches its complete index for the raw query, outside each constraint.
+    let query = FFFQuery {
+        raw_query: "",
+        ..build_query(&routes.index, &request.query)?
+    };
     let mode = resolve_mode(&request.mode, &request.query)?;
     let started = Instant::now();
     let signal = cancellation.signal();

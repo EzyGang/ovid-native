@@ -90,6 +90,7 @@ def test_native_operations_use_stable_custom_views_and_ast_commits_through_files
         )
         assert preview.total_replacements == 1
         assert views.active == 0
+        assert await workspace.ast.list_rewrite_paths(preview.proposal_id) == ('source.py',)
         applied = await workspace.ast.apply_rewrite(AstRewriteApplyRequest(proposal_id=preview.proposal_id))
         assert applied.files == preview.files
         assert source.read_text() == 'write(1)\n'
@@ -102,6 +103,8 @@ def test_native_operations_use_stable_custom_views_and_ast_commits_through_files
         assert empty.proposal_id == ''
         with pytest.raises(AstProposalNotFoundError):
             await workspace.ast.apply_rewrite(AstRewriteApplyRequest(proposal_id='missing'))
+        with pytest.raises(AstProposalNotFoundError):
+            await workspace.ast.list_rewrite_paths('missing')
         stale_revision = await workspace.ast.preview_rewrite(
             AstRewritePreviewRequest(
                 operations=(AstRewriteOperation(pattern='write($A)', replacement='print($A)'),),

@@ -1963,6 +1963,7 @@ dependencies = [
  "ast-grep-language",
  "brush-builtins",
  "brush-core",
+ "brush-parser",
  "dunce",
  "fff-search",
  "globset",

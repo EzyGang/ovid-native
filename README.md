@@ -182,6 +182,24 @@ It does not use the embedded shell: `cmd.exe /d /s /c` runs it on Windows, and `
 The shell syntax of a PTY job therefore differs from a foreground command and from a job without a PTY.
 Jobs do not survive a restart of the host process.
 
+`parse_command` from `ovid_native.command.parse` returns what a command text runs, and runs nothing.
+It uses the parser and the parser options of the embedded shell, so it does not describe the shell of a job with `pty=True`.
+The call needs no workspace. It blocks its thread, so an async application calls it in a worker thread.
+
+- `commands` holds each simple command in source order, also in a compound command, a function body, or a substitution at any depth.
+- `words` and `assignments` hold the text after quote removal.
+  A word with an `expansion` other than `none` keeps the source of the expansion in its text. The shell can pass another text, no word, or many words.
+  `pattern` is a glob, a tilde or braces. `value` is the value of a parameter, a number, or the output of listed commands.
+  `other` is an expansion that can run or change something that the result does not list, for example `${name@P}`, or a process substitution.
+- `redirects` holds the files that redirections open. `here_texts` holds the texts of here-documents and here-strings.
+- `compounds` holds the kind of each compound command and function definition.
+- `rejected_texts` holds each command substitution that the parser rejects.
+
+`CommandSyntaxError` means that the shell rejects the text.
+`CommandParseLimitError` means that the text is too long or nested too deeply. The shell can still run such a text.
+The result does not contain a command that only the run can show, for example the value of a variable that `eval` runs.
+An application that approves commands must reject each text that it cannot read completely.
+
 A host that dies without cleanup can leave command processes running.
 With a `state_dir`, each host records the processes of its command and job scopes in `processes/<host pid>-<host start time>.record`.
 One sampler reads only the scope members each 500 ms and writes the file only when they change.

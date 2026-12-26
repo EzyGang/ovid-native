@@ -108,7 +108,7 @@ class WorkspaceSessionBuilder:
 
     def with_ast_provider(self, provider: WorkspaceAstProvider) -> Self:
         self._ast_provider = self._select_provider(
-            provider, operation='ast', methods=('search', 'preview_rewrite', 'apply_rewrite')
+            provider, operation='ast', methods=('search', 'preview_rewrite', 'apply_rewrite', 'list_rewrite_paths')
         )
         return self
 

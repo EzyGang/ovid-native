@@ -2,14 +2,18 @@ use fff_search::{Constraint, FFFQuery, FuzzyQuery, GitStatusFilter, GrepMode};
 
 use crate::fff::{FffError, engine::FffEngineState, types::FffConstraints};
 
+/// Builds the FFF query for `constraints`, whose include paths come from [`merge_include_paths`].
 pub(crate) fn build_query<'a>(
     constraints: &'a FffConstraints,
     query: &'a str,
 ) -> Result<FFFQuery<'a>, FffError> {
     let mut parsed = Vec::with_capacity(constraints.include.len() + constraints.exclude.len() + 1);
-    for value in &constraints.include {
-        parsed.push(parse_path_constraint(value)?);
-    }
+    parsed.extend(
+        constraints
+            .include
+            .iter()
+            .map(|glob| Constraint::Glob(glob)),
+    );
     for value in &constraints.exclude {
         parsed.push(Constraint::Not(Box::new(parse_path_constraint(value)?)));
     }
@@ -38,6 +42,47 @@ pub(crate) fn build_query<'a>(
         },
         location: None,
     })
+}
+
+/// Merges include paths into one glob that matches each path from the root and all files below it.
+///
+/// FFF requires a file to match every constraint, so the paths become the alternatives of one
+/// glob. Returns no glob when a path names the root. A `\` separates folders, as in the other file
+/// tools.
+pub(crate) fn merge_include_paths(paths: &[String]) -> Result<Vec<String>, FffError> {
+    let mut globs = Vec::with_capacity(paths.len() * 2);
+    for path in paths {
+        validate_constraint(path)?;
+        let separators = path.replace('\\', "/");
+        let parts: Vec<&str> = separators
+            .split('/')
+            .filter(|part| !matches!(*part, "" | "."))
+            .collect();
+        if parts.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let relative = parts.join("/");
+        let literal = !fff_search::glob_detect::has_wildcards(&relative);
+        let glob = if literal {
+            globset::escape(&relative).replace(',', "[,]")
+        } else {
+            globset::Glob::new(&relative).map_err(|error| FffError::Query(error.to_string()))?;
+            escape_separating_commas(&relative)
+        };
+        let folder = separators.ends_with('/');
+        if literal || folder {
+            globs.push(format!("{glob}/**"));
+        }
+        if !folder {
+            globs.push(glob);
+        }
+    }
+    if globs.is_empty() {
+        return Ok(globs);
+    }
+
+    Ok(vec![format!("{{{}}}", globs.join(","))])
 }
 
 /// The `auto` mode searches a valid regular expression as a regex and other text as plain text.
@@ -81,6 +126,34 @@ fn parse_path_constraint(value: &str) -> Result<Constraint<'_>, FffError> {
     }
 
     Ok(Constraint::FilePath(value))
+}
+
+/// Keeps a comma outside braces literal when `glob` becomes one alternative of a larger glob.
+fn escape_separating_commas(glob: &str) -> String {
+    let mut escaped = String::with_capacity(glob.len());
+    let mut characters = glob.chars().peekable();
+    let mut depth = 0_usize;
+    while let Some(character) = characters.next() {
+        match character {
+            ',' if depth == 0 => {
+                escaped.push_str("[,]");
+                continue;
+            }
+            '{' => depth += 1,
+            '}' => depth = depth.saturating_sub(1),
+            _ => (),
+        }
+        escaped.push(character);
+        if character == '[' {
+            escaped.extend(characters.next_if(|next| matches!(next, '!' | '^')));
+            // A `]` in the first position is a member of the class and does not close it.
+            escaped.extend(characters.next());
+            while let Some(member) = characters.next_if(|next| *next != ']') {
+                escaped.push(member);
+            }
+        }
+    }
+    escaped
 }
 
 fn validate_constraint(value: &str) -> Result<(), FffError> {

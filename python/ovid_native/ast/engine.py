@@ -166,6 +166,9 @@ class AstEngine:
         proposal = await self._proposals.get(proposal_id)
         return tuple(proposal.computation.list_files())
 
+    async def list_rewrite_paths(self, proposal_id: str) -> tuple[str, ...]:
+        return tuple(path for path, *_ in await self.list_proposal_files(proposal_id))
+
     async def _store(
         self,
         computation: _native.NativeAstRewriteComputation,

@@ -118,6 +118,10 @@ class NativeViewAstProvider:
             total_replacements=proposal.preview.total_replacements,
         )
 
+    async def list_rewrite_paths(self, proposal_id: str) -> tuple[str, ...]:
+        proposal = await self._proposals.get(proposal_id)
+        return tuple(file.path for file in proposal.preview.files)
+
     async def _build_patches(self, proposal: _ViewAstProposal) -> list[str]:
         patches = []
         for path, original_sha256, updated, _ in proposal.files:

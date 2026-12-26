@@ -5,7 +5,7 @@ use fff_search::{
 
 use crate::fff::FffError;
 use crate::fff::engine::FffEngineState;
-use crate::fff::query::{build_query, validate_request_limits};
+use crate::fff::query::{build_query, merge_include_paths, validate_request_limits};
 use crate::fff::route::{OutsideTarget, route_constraints};
 use crate::fff::types::{FffConstraints, FffFindRequest, NativeFffFindResult, NativeFffPathMatch};
 
@@ -149,10 +149,7 @@ fn find_outside(
         .collect_files()
         .map_err(|error| FffError::Runtime(error.to_string()))?;
     let constraints = FffConstraints {
-        include: (target.selection != ".")
-            .then(|| target.selection.clone())
-            .into_iter()
-            .collect(),
+        include: merge_include_paths(std::slice::from_ref(&target.selection))?,
         exclude: Vec::new(),
         git_status: None,
     };

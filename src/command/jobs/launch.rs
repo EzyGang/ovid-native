@@ -16,10 +16,8 @@ use crate::command::jobs::job::CommandJob;
 use crate::command::jobs::ring::OutputRing;
 use crate::command::jobs::types::JobContext;
 use crate::command::records::{self, ScopeKind};
-use crate::command::{
-    COMMAND_RUNTIME, CommandError, build_execution_parameters, convert_exit_code, create_shell,
-    wait_for_cancellation,
-};
+use crate::command::shell::{build_execution_parameters, create_shell};
+use crate::command::{COMMAND_RUNTIME, CommandError, convert_exit_code, wait_for_cancellation};
 
 /// How the first process or the shell of a job ended.
 pub(super) enum JobEnd {

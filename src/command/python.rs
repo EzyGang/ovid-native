@@ -5,6 +5,7 @@ use pyo3::prelude::*;
 
 use crate::command::jobs::{NativeCommandJobRequest, NativeCommandJobs};
 use crate::command::output::OutputArtifact;
+use crate::command::parse::python::parse_command_text;
 use crate::command::records::reap_orphans;
 use crate::command::{CommandCancellation, CommandError, CommandRequest, CommandResult, execute};
 use crate::python_boundary::{python_errors, register_exports};
@@ -34,6 +35,8 @@ python_errors! {
     NativeCommandClosedError: error @ CommandError::Closed => error.to_string(),
     NativeCommandJobLimitError: error @ CommandError::JobLimit(_) => error.to_string(),
     NativeCommandJobNotFoundError: error @ CommandError::JobNotFound(_) => error.to_string(),
+    NativeCommandSyntaxError: error @ CommandError::Syntax(_) => error.to_string(),
+    NativeCommandParseLimitError: error @ CommandError::ParseLimit(_) => error.to_string(),
 }
 
 #[pyclass(frozen)]
@@ -140,7 +143,7 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
             NativeCommandJobRequest,
             NativeCommandJobs,
         ],
-        functions [execute_command, reap_command_orphans]
+        functions [execute_command, reap_command_orphans, parse_command_text]
     );
     add_exceptions(module)
 }

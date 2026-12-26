@@ -75,3 +75,64 @@ class ReapedProcess(BaseModel):
 class WorkspaceReapReport(BaseModel):
     stopped: tuple[ReapedProcess, ...] = ()
     skipped_live_owners: int = Field(default=0, ge=0)
+
+
+class ShellWord(BaseModel):
+    """A word after quote removal.
+
+    With an expansion, `text` keeps the source of the expansion, and the shell can pass another text, no word, or many
+    words. `expansion` is the last kind in this order that the word contains:
+
+    - `pattern`: a glob, a tilde or braces.
+    - `value`: the value of a parameter, a number, or the output of commands that `ParsedCommand` lists.
+    - `other`: an expansion that can run or change something that `ParsedCommand` does not list, or a process
+      substitution.
+    """
+
+    text: str
+    expansion: Literal['none', 'pattern', 'value', 'other']
+
+    @property
+    def is_known(self) -> bool:
+        return self.expansion == 'none'
+
+
+class FileRedirect(BaseModel):
+    operator: Literal['<', '>', '>>', '<>', '>|', '<&', '>&', '&>', '&>>']
+    target: ShellWord
+
+
+class SimpleCommand(BaseModel):
+    words: tuple[ShellWord, ...]
+    assignments: tuple[ShellWord, ...]
+    redirects: tuple[FileRedirect, ...]
+    here_texts: tuple[ShellWord, ...]
+
+
+class CompoundCommand(BaseModel):
+    kind: Literal[
+        'arithmetic',
+        'case',
+        'coprocess',
+        'for',
+        'function',
+        'group',
+        'if',
+        'subshell',
+        'test',
+        'until',
+        'while',
+    ]
+    redirects: tuple[FileRedirect, ...]
+    here_texts: tuple[ShellWord, ...]
+
+
+class ParsedCommand(BaseModel):
+    """What a command text can run, in source order, at each depth."""
+
+    commands: tuple[SimpleCommand, ...]
+    compounds: tuple[CompoundCommand, ...]
+    rejected_texts: tuple[str, ...] = Field(
+        description='The command substitutions that the parser rejects. The shell accepts one only when the command '
+        'changes the shell options first.'
+    )
