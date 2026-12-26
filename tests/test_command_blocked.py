@@ -40,9 +40,8 @@ def test_here_document_can_be_larger_than_a_pipe(tmp_path: Path) -> None:
         _BLOCKED,
         'while true; do :; done',
         '(while true; do :; done) | read -r a',
-        "PS4='$(echo x)'; set -x; echo after",
     ),
-    ids=('system-call', 'loop', 'subshell-loop', 'recursive-prompt'),
+    ids=('system-call', 'loop', 'subshell-loop'),
 )
 def test_timeout_returns_the_output_of_a_shell_that_does_not_end(tmp_path: Path, command: str) -> None:
     async def run() -> None:
@@ -104,6 +103,81 @@ asyncio.run(run())
     completed = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True, timeout=30)
 
     assert (completed.returncode, completed.stdout) == (0, 'True\n'), completed.stderr
+
+
+def test_recursion_stops_at_the_task_limit_while_another_command_runs(tmp_path: Path) -> None:
+    # Each level of the prompt expands two more prompts, so the recursion never ends below the limit.
+    recursion = "PS4='$(echo x; echo y)'; set -x; echo after"
+
+    async def run() -> None:
+        session = _create_session(tmp_path)
+        try:
+            runaway = asyncio.create_task(
+                session.command.execute(
+                    WorkspaceCommandRequest(command=recursion, timeout_seconds=3, max_head_bytes=1_024)
+                )
+            )
+            await asyncio.sleep(1)
+            following = await session.command.execute(
+                WorkspaceCommandRequest(
+                    command='for i in {1..50}; do echo $i | cat; done | tail -1', timeout_seconds=30
+                )
+            )
+            assert not runaway.done()
+            stopped = await runaway
+        finally:
+            await session.close()
+
+        assert (following.exit_code, following.tail) == (0, '50\n')
+        assert stopped.timed_out
+        assert stopped.head.startswith('ovid-native: a command can run at most 256 shell tasks at the same time\n')
+
+    asyncio.run(run())
+
+
+@pytest.mark.skipif(sys.platform != 'darwin', reason='only macOS has a small fixed limit of threads for each process')
+def test_command_without_free_threads_fails_and_a_later_command_runs(tmp_path: Path) -> None:
+    script = f"""
+import threading
+from ovid_native import _native
+
+def run():
+    cancellation = _native.NativeCommandCancellation()
+    request = _native.NativeCommandRequest(
+        'echo a | (read -r b; echo "$b")', None, [], [], 5, 1024, 0, cancellation, None, None, 1
+    )
+    try:
+        return _native.execute_command(workspace, request)[1]
+    except _native.NativeCommandExecutionError as error:
+        return str(error)
+
+workspace = _native.create_workspace({str(tmp_path)!r})
+threading.stack_size(65_536)
+releases = []
+try:
+    while True:
+        release = threading.Event()
+        thread = threading.Thread(target=release.wait, daemon=True)
+        thread.start()
+        releases.append((release, thread))
+except RuntimeError:
+    pass
+print(repr(run()))
+for _ in range(12):
+    release, thread = releases.pop()
+    release.set()
+    thread.join()
+    run()
+print(repr(run()))
+"""
+
+    completed = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True, timeout=60)
+
+    assert completed.returncode == 0, completed.stderr
+    failed, succeeded = completed.stdout.splitlines()
+    assert 'cannot start a thread' in failed
+    assert succeeded == repr('a\n')
+    assert 'panicked' not in completed.stderr
 
 
 def _create_session(root: Path) -> NativeWorkspaceSession:

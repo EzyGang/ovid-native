@@ -12,7 +12,7 @@ use super::reap::ReapedProcess;
 use super::{
     HOST, HostRecord, ScopeEntry, ScopeKind, reap_orphans, terminate, track, write_record,
 };
-use crate::command::COMMAND_RUNTIME;
+use crate::command::runtime::get_runtime;
 
 #[test]
 fn host_record_round_trips_through_its_encoding() {
@@ -100,7 +100,7 @@ fn identity_matches_only_the_same_live_process() {
 #[cfg(unix)]
 #[test]
 fn stop_orphans_stops_every_process_of_a_proven_group() {
-    let runtime = COMMAND_RUNTIME.as_ref().expect("runtime should start");
+    let runtime = get_runtime().expect("runtime should start");
     let scope = ProcessScope::default();
 
     runtime.block_on(async {
@@ -128,7 +128,7 @@ fn stop_orphans_stops_every_process_of_a_proven_group() {
 
 #[test]
 fn sampler_records_scope_members_until_the_scope_terminates() {
-    let runtime = COMMAND_RUNTIME.as_ref().expect("runtime should start");
+    let runtime = get_runtime().expect("runtime should start");
     let state = TempDir::new().expect("state directory should exist");
     let scope = Arc::new(ProcessScope::default());
     let host = HOST.as_ref().expect("host should have an identity").host;

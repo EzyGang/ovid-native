@@ -4,6 +4,7 @@ mod output;
 mod parse;
 mod python;
 mod records;
+mod runtime;
 mod shell;
 mod spawner;
 #[cfg(test)]
@@ -12,18 +13,18 @@ mod types;
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use brush_core::{ExecutionResult, openfiles};
 use ovid_native_core::Workspace;
 use ovid_native_process::ProcessScope;
-use tokio::runtime::Runtime;
-use tokio::task::JoinHandle;
+use tokio::sync::oneshot;
 use tokio::time;
 
 use crate::command::output::{CapturedOutput, OutputCapture};
 use crate::command::records::ScopeKind;
+use crate::command::runtime::{get_runtime, start_task};
 use crate::command::shell::{ShellRun, run_shell};
 
 pub(crate) use python::register;
@@ -61,19 +62,6 @@ pub(crate) fn execute(
     })
 }
 
-static COMMAND_RUNTIME: LazyLock<io::Result<Runtime>> = LazyLock::new(|| {
-    let mut builder = tokio::runtime::Builder::new_multi_thread();
-    builder.thread_name("ovid-command").enable_all();
-    // Each shell, subshell and background list has its own blocking thread. A background list waits
-    // for the threads of its commands, so a script with many lists needs many threads.
-    builder.max_blocking_threads(2_048);
-    // A Linux child dies with its spawning thread, and every spawning thread is a blocking thread.
-    // An idle blocking thread therefore never exits on Linux.
-    #[cfg(target_os = "linux")]
-    builder.thread_keep_alive(Duration::MAX);
-    builder.build()
-});
-
 /// Runs the command in a shell on another thread. The result is `None` after the timeout.
 ///
 /// The shell can block its thread in a system call that nothing ends. The calling thread therefore
@@ -83,9 +71,7 @@ fn run(
     cwd: PathBuf,
     state_dir: Option<&Path>,
 ) -> Result<(Option<ExecutionResult>, CapturedOutput), CommandError> {
-    let runtime = COMMAND_RUNTIME
-        .as_ref()
-        .map_err(|error| CommandError::Execution(error.to_string()))?;
+    let runtime = get_runtime()?;
     let (reader, stdout) = io::pipe().map_err(convert_output_error)?;
     let shell = ShellRun {
         source: "ovid-native:command",
@@ -112,8 +98,7 @@ fn run(
     );
     let stop = CommandCancellation::new();
     let execution = run_shell(shell, request.command, Arc::clone(&scope), stop.clone());
-    // A Linux child dies with its spawning thread, so the shell runs on a runtime thread.
-    let mut ended = runtime.spawn_blocking(move || runtime.block_on(execution));
+    let mut ended = start_task(stop.clone(), execution)?;
 
     let result = runtime.block_on(wait_for_shell(
         &mut ended,
@@ -122,7 +107,7 @@ fn run(
     ));
     stop.cancel();
     let stopped = records::terminate(&scope, Duration::from_millis(500));
-    if !ended.is_finished() {
+    if !ended.is_terminated() {
         let _ = runtime.block_on(async { time::timeout(Duration::from_millis(250), ended).await });
     }
     stopped.map_err(|error| CommandError::Execution(error.to_string()))?;
@@ -133,14 +118,14 @@ fn run(
 
 /// Waits for the end of the shell and returns `None` after `timeout`.
 async fn wait_for_shell(
-    ended: &mut JoinHandle<Option<Result<ExecutionResult, CommandError>>>,
+    ended: &mut oneshot::Receiver<Result<ExecutionResult, CommandError>>,
     timeout: Duration,
     cancellation: &CommandCancellation,
 ) -> Result<Option<ExecutionResult>, CommandError> {
     tokio::select! {
         ended = ended => ended
-            .map_err(|error| CommandError::Execution(error.to_string()))?
-            .transpose(),
+            .map_err(|_| CommandError::Execution("command shell stopped unexpectedly".to_owned()))?
+            .map(Some),
         () = cancellation.wait() => Err(CommandError::Cancelled),
         () = time::sleep(timeout) => Ok(None),
     }

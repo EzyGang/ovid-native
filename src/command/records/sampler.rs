@@ -2,21 +2,20 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak, mpsc};
+use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ovid_native_core::compute_sha256;
 use ovid_native_process::{ProcessScope, sample_scopes};
-use tokio::time::{self, MissedTickBehavior};
 
-use crate::command::COMMAND_RUNTIME;
+use crate::command::runtime::start_thread;
 
 use super::{HOST, HostRecord, ScopeEntry, ScopeKind, write_record};
 
 /// Records the processes of `scope` under `state_dir` while the scope lives.
 ///
-/// One shared sampler on the command runtime reads every tracked scope each 500 ms. It rewrites
-/// a record file only when the processes of one of its scopes change. Without a state directory,
-/// nothing is recorded.
+/// One shared sampler thread reads every tracked scope each 500 ms. It rewrites a record file only
+/// when the processes of one of its scopes change. Without a state directory, nothing is recorded.
 pub(crate) fn track(
     state_dir: Option<&Path>,
     scope: &Arc<ProcessScope>,
@@ -24,8 +23,7 @@ pub(crate) fn track(
     owner_tag: Option<&str>,
     command: &str,
 ) {
-    let (Some(state_dir), Some(_), Ok(runtime)) = (state_dir, HOST.as_ref(), &*COMMAND_RUNTIME)
-    else {
+    let (Some(state_dir), Some(_)) = (state_dir, HOST.as_ref()) else {
         return;
     };
     let mut tracker = lock_tracker();
@@ -51,8 +49,8 @@ pub(crate) fn track(
         },
     );
     if !tracker.running {
-        tracker.running = true;
-        runtime.spawn(sample_until_idle());
+        // Without a thread, the next command tries to start the sampler again.
+        tracker.running = start_thread("ovid-command-sampler", sample_until_idle).is_ok();
     }
 }
 
@@ -61,12 +59,13 @@ pub(crate) fn track(
 /// A process start holds the scope, and the system can block it. The call then returns at most
 /// 250 ms after `grace`, and the stop continues when the start ends.
 pub(crate) fn terminate(scope: &Arc<ProcessScope>, grace: Duration) -> io::Result<()> {
-    let scope = Arc::clone(scope);
+    let stopping = Arc::clone(scope);
     let (sender, stopped) = mpsc::channel();
-    let stop = move || sender.send(stop_and_forget(&scope, grace));
-    match COMMAND_RUNTIME.as_ref() {
-        Ok(runtime) => drop(runtime.spawn_blocking(stop)),
-        Err(error) => return Err(io::Error::other(error.to_string())),
+    let started = start_thread("ovid-command-stop", move || {
+        let _ = sender.send(stop_and_forget(&stopping, grace));
+    });
+    if started.is_err() {
+        return stop_and_forget(scope, grace);
     }
     stopped
         .recv_timeout(grace + Duration::from_millis(250))
@@ -113,19 +112,9 @@ fn stop_and_forget(scope: &ProcessScope, grace: Duration) -> io::Result<()> {
     stopped
 }
 
-async fn sample_until_idle() {
-    let mut interval = time::interval(Duration::from_millis(500));
-    interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    loop {
-        interval.tick().await;
-        match tokio::task::spawn_blocking(sample).await {
-            Ok(true) => (),
-            Ok(false) => break,
-            Err(_) => {
-                lock_tracker().running = false;
-                break;
-            }
-        }
+fn sample_until_idle() {
+    while sample() {
+        thread::sleep(Duration::from_millis(500));
     }
 }
 

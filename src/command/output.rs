@@ -12,6 +12,7 @@ use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::time;
 
+use crate::command::runtime::start_thread;
 use crate::command::{CommandCancellation, CommandError};
 
 use self::artifact::ArtifactWriter;
@@ -79,10 +80,7 @@ impl OutputCapture {
     ) -> Result<Arc<Self>, CommandError> {
         let output = Arc::new(Self::new(head_limit, output_limit, artifact));
         let reading = Arc::clone(&output);
-        std::thread::Builder::new()
-            .name("ovid-command-output".to_owned())
-            .spawn(move || reading.read(reader))
-            .map_err(|error| CommandError::Output(error.to_string()))?;
+        start_thread("ovid-command-output", move || reading.read(reader))?;
         Ok(output)
     }
 

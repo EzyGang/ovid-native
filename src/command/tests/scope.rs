@@ -12,12 +12,15 @@ use ovid_native_process::ProcessScope;
 use tempfile::TempDir;
 use tokio::time;
 
+use crate::command::CommandCancellation;
+use crate::command::launcher::ScopedLauncher;
+use crate::command::runtime::get_runtime;
 use crate::command::shell::create_shell;
-use crate::command::{COMMAND_RUNTIME, CommandCancellation};
+use crate::command::spawner::ScopedSpawner;
 
 #[test]
 fn launcher_marks_children_as_native_processes() {
-    let runtime = COMMAND_RUNTIME.as_ref().expect("runtime should start");
+    let runtime = get_runtime().expect("runtime should start");
     let temporary = TempDir::new().expect("temporary directory should exist");
     let scope = Arc::new(ProcessScope::default());
 
@@ -26,8 +29,11 @@ fn launcher_marks_children_as_native_processes() {
             temporary.path(),
             &[],
             &[],
-            Arc::clone(&scope),
-            CommandCancellation::new(),
+            ScopedLauncher {
+                scope: Arc::clone(&scope),
+                stop: CommandCancellation::new(),
+            },
+            ScopedSpawner::default(),
         )
         .await
         .expect("shell should start");
@@ -70,7 +76,7 @@ fn launcher_marks_children_as_native_processes() {
 
 #[test]
 fn scope_terminate_stops_children_and_refuses_later_spawns() {
-    let runtime = COMMAND_RUNTIME.as_ref().expect("runtime should start");
+    let runtime = get_runtime().expect("runtime should start");
     let scope = ProcessScope::default();
 
     runtime.block_on(async {
@@ -96,7 +102,7 @@ fn scope_terminate_stops_children_and_refuses_later_spawns() {
 
 #[test]
 fn scope_drop_stops_children() {
-    let runtime = COMMAND_RUNTIME.as_ref().expect("runtime should start");
+    let runtime = get_runtime().expect("runtime should start");
     let scope = ProcessScope::default();
 
     runtime.block_on(async {
@@ -118,7 +124,7 @@ fn scope_drop_stops_children() {
 #[cfg(unix)]
 #[test]
 fn scope_keeps_children_in_one_group_apart_from_the_host() {
-    let runtime = COMMAND_RUNTIME.as_ref().expect("runtime should start");
+    let runtime = get_runtime().expect("runtime should start");
     let scope = ProcessScope::default();
 
     runtime.block_on(async {
@@ -148,7 +154,7 @@ fn scope_keeps_children_in_one_group_apart_from_the_host() {
 #[cfg(unix)]
 #[test]
 fn scope_spawn_starts_a_new_group_when_the_last_member_leaves_during_the_spawn() {
-    let runtime = COMMAND_RUNTIME.as_ref().expect("runtime should start");
+    let runtime = get_runtime().expect("runtime should start");
     let started = Instant::now();
     let mut delay = Duration::ZERO;
 

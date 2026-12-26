@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use crate::command::CommandError;
+use crate::command::runtime::start_thread;
 
 /// The input of one job.
 #[derive(Default)]
@@ -25,10 +26,9 @@ impl JobInput {
         let bytes = bytes.to_vec();
         let (sender, written) = mpsc::channel();
         // The write blocks while no process reads the input, so the caller must be able to leave it.
-        std::thread::Builder::new()
-            .name("ovid-command-input".to_owned())
-            .spawn(move || sender.send(write_all(&writer, &bytes)))
-            .map_err(|error| CommandError::Execution(error.to_string()))?;
+        start_thread("ovid-command-input", move || {
+            let _ = sender.send(write_all(&writer, &bytes));
+        })?;
         loop {
             match written.recv_timeout(Duration::from_millis(10)) {
                 Ok(result) => return result,

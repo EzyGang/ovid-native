@@ -12,8 +12,8 @@ use brush_core::{
 use ovid_native_process::ProcessScope;
 
 use crate::command::launcher::ScopedLauncher;
-use crate::command::spawner::{ScopedSpawner, run_until_stopped};
-use crate::command::{CommandCancellation, CommandError};
+use crate::command::spawner::ScopedSpawner;
+use crate::command::{CommandCancellation, CommandError, convert_output_error};
 
 pub(super) type CommandShell =
     Shell<ShellExtensionsImpl<DefaultErrorFormatter, ScopedLauncher, ScopedSpawner>>;
@@ -29,7 +29,7 @@ pub(super) struct ShellRun {
     pub stderr: PipeWriter,
 }
 
-/// Runs `command` in a new shell and returns `None` after `stop`.
+/// Runs `command` in a new shell.
 ///
 /// The tasks that the command leaves in the background run until `stop`. Call it on a thread that
 /// the shell can block.
@@ -38,38 +38,34 @@ pub(super) async fn run_shell(
     command: String,
     scope: Arc<ProcessScope>,
     stop: CommandCancellation,
-) -> Option<Result<ExecutionResult, CommandError>> {
-    run_until_stopped(&stop, async {
-        let mut shell =
-            create_shell(&run.cwd, &run.env, &run.env_remove, scope, stop.clone()).await?;
-        let mut params = shell.default_exec_params();
-        params.set_fd(OpenFiles::STDIN_FD, run.stdin);
-        params.set_fd(OpenFiles::STDOUT_FD, run.stdout.into());
-        params.set_fd(OpenFiles::STDERR_FD, run.stderr.into());
-        shell
-            .run_string(command, &SourceInfo::from(run.source), &params)
-            .await
-            .map_err(|error| CommandError::Execution(error.to_string()))
-    })
-    .await
+) -> Result<ExecutionResult, CommandError> {
+    let report = run.stderr.try_clone().map_err(convert_output_error)?;
+    let spawner = ScopedSpawner::new(stop.clone(), Some(report));
+    let launcher = ScopedLauncher { scope, stop };
+    let mut shell = create_shell(&run.cwd, &run.env, &run.env_remove, launcher, spawner).await?;
+    let mut params = shell.default_exec_params();
+    params.set_fd(OpenFiles::STDIN_FD, run.stdin);
+    params.set_fd(OpenFiles::STDOUT_FD, run.stdout.into());
+    params.set_fd(OpenFiles::STDERR_FD, run.stderr.into());
+    shell
+        .run_string(command, &SourceInfo::from(run.source), &params)
+        .await
+        .map_err(|error| CommandError::Execution(error.to_string()))
 }
 
 /// Builds the shell without the environment of a request. It decides the options of the parser.
 pub(super) async fn build_shell(
     cwd: PathBuf,
-    scope: Arc<ProcessScope>,
-    stop: CommandCancellation,
+    launcher: ScopedLauncher,
+    spawner: ScopedSpawner,
 ) -> Result<CommandShell, CommandError> {
     Shell::builder_with_extensions()
         .do_not_inherit_env(true)
         .profile(ProfileLoadBehavior::Skip)
         .rc(RcLoadBehavior::Skip)
         .builtins(default_builtins(BuiltinSet::BashMode))
-        .process_launcher(ScopedLauncher {
-            scope,
-            stop: stop.clone(),
-        })
-        .task_spawner(ScopedSpawner { stop })
+        .process_launcher(launcher)
+        .task_spawner(spawner)
         .working_dir(cwd)
         .build()
         .await
@@ -80,10 +76,10 @@ pub(super) async fn create_shell(
     cwd: &Path,
     env: &[(String, String)],
     env_remove: &[String],
-    scope: Arc<ProcessScope>,
-    stop: CommandCancellation,
+    launcher: ScopedLauncher,
+    spawner: ScopedSpawner,
 ) -> Result<CommandShell, CommandError> {
-    let mut shell = build_shell(cwd.to_path_buf(), scope, stop).await?;
+    let mut shell = build_shell(cwd.to_path_buf(), launcher, spawner).await?;
     for name in ["exec", "suspend"] {
         if let Some(builtin) = shell.builtins_mut().get_mut(name) {
             builtin.set_enabled(false);
