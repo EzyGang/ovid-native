@@ -60,7 +60,7 @@ fn background_list_ends_with_its_command() {
 
     let result = execute(
         &workspace,
-        build_request("while true; do sleep 1; done & echo done"),
+        build_request("while true; do :; done & echo done"),
     )
     .expect("command should run");
 

@@ -120,7 +120,9 @@ def test_recursion_stops_at_the_task_limit_while_another_command_runs(tmp_path: 
             await asyncio.sleep(1)
             following = await session.command.execute(
                 WorkspaceCommandRequest(
-                    command='for i in {1..50}; do echo $i | cat; done | tail -1', timeout_seconds=30
+                    command='for i in {1..50}; do echo $i | (read -r a; echo $a); done | '
+                    '(while read -r b; do last=$b; done; echo $last)',
+                    timeout_seconds=30,
                 )
             )
             assert not runaway.done()
