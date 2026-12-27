@@ -7,6 +7,7 @@ use tempfile::TempDir;
 
 use super::{CommandCancellation, CommandError, CommandRequest, execute};
 
+mod blocked;
 mod cwd;
 #[cfg(unix)]
 mod detached;

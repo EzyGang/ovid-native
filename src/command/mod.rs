@@ -4,25 +4,28 @@ mod output;
 mod parse;
 mod python;
 mod records;
+mod runtime;
 mod shell;
+mod spawner;
 #[cfg(test)]
 mod tests;
 mod types;
 
-use std::io::{PipeReader, PipeWriter};
+use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock};
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use brush_core::{ExecutionResult, SourceInfo, openfiles};
+use brush_core::{ExecutionResult, openfiles};
 use ovid_native_core::Workspace;
 use ovid_native_process::ProcessScope;
-use tokio::runtime::Runtime;
+use tokio::sync::oneshot;
 use tokio::time;
 
 use crate::command::output::{CapturedOutput, OutputCapture};
 use crate::command::records::ScopeKind;
-use crate::command::shell::{build_execution_parameters, create_shell};
+use crate::command::runtime::{get_runtime, start_task};
+use crate::command::shell::{ShellRun, run_shell};
 
 pub(crate) use python::register;
 pub(crate) use types::{
@@ -38,25 +41,11 @@ pub(crate) fn execute(
         .ensure_open()
         .map_err(CommandError::from_workspace)?;
     let cwd = resolve_cwd(workspace.root(), request.cwd.as_deref())?;
-    let (reader, writer) =
-        std::io::pipe().map_err(|error| CommandError::Output(error.to_string()))?;
-    let stderr = writer
-        .try_clone()
-        .map_err(|error| CommandError::Output(error.to_string()))?;
-    let runtime = COMMAND_RUNTIME
-        .as_ref()
-        .map_err(|error| CommandError::Execution(error.to_string()))?;
-    let started = std::time::Instant::now();
-    let state_dir = workspace.state_dir().map(Path::to_path_buf);
-    // A Linux child dies with its spawning thread, so the shell runs on a runtime thread.
-    let execution = runtime.spawn(execute_async(
-        request, cwd, state_dir, reader, writer, stderr,
-    ));
-    let joined = runtime.block_on(execution);
+    let started = Instant::now();
+    let finished = run(request, cwd, workspace.state_dir());
     // The command can write files on every path out of the run, so each end marks the workspace.
     let workspace_revision = workspace.mark_changed();
-    let (outcome, output) =
-        joined.map_err(|error| CommandError::Execution(error.to_string()))??;
+    let (result, output) = finished?;
 
     Ok(CommandResult {
         head: output.head,
@@ -66,58 +55,80 @@ pub(crate) fn execute(
         artifact_dropped_bytes: output.artifact_dropped_bytes,
         artifact_error: output.artifact_error,
         output_open: output.open,
-        exit_code: outcome.result.as_ref().map(convert_exit_code),
-        timed_out: outcome.timed_out,
+        exit_code: result.as_ref().map(convert_exit_code),
+        timed_out: result.is_none(),
         wall_time_ms: started.elapsed().as_millis().try_into().unwrap_or(u64::MAX),
         workspace_revision,
     })
 }
 
-static COMMAND_RUNTIME: LazyLock<std::io::Result<Runtime>> = LazyLock::new(|| {
-    let mut builder = tokio::runtime::Builder::new_multi_thread();
-    builder.thread_name("ovid-command").enable_all();
-    // Linux only: the shell runs subshells on blocking threads, and a Linux child dies with its
-    // spawning thread. An idle blocking thread therefore never exits on Linux.
-    #[cfg(target_os = "linux")]
-    builder.thread_keep_alive(Duration::MAX);
-    builder.build()
-});
-
-struct CommandOutcome {
-    result: Option<ExecutionResult>,
-    timed_out: bool,
-}
-
-enum RunOutcome {
-    Completed(Result<ExecutionResult, brush_core::Error>),
-    TimedOut,
-    Cancelled,
-}
-
-async fn execute_async(
+/// Runs the command in a shell on another thread. The result is `None` after the timeout.
+///
+/// The shell can block its thread in a system call that nothing ends. The calling thread therefore
+/// waits for the timeout and the cancellation, and leaves a shell that does not stop.
+fn run(
     request: CommandRequest,
     cwd: PathBuf,
-    state_dir: Option<PathBuf>,
-    reader: PipeReader,
-    stdout: PipeWriter,
-    stderr: PipeWriter,
-) -> Result<(CommandOutcome, CapturedOutput), CommandError> {
+    state_dir: Option<&Path>,
+) -> Result<(Option<ExecutionResult>, CapturedOutput), CommandError> {
+    let runtime = get_runtime()?;
+    let (reader, stdout) = io::pipe().map_err(convert_output_error)?;
+    let shell = ShellRun {
+        source: "ovid-native:command",
+        cwd,
+        env: request.env,
+        env_remove: request.env_remove,
+        stdin: openfiles::null().map_err(|error| CommandError::Output(error.to_string()))?,
+        stderr: stdout.try_clone().map_err(convert_output_error)?,
+        stdout,
+    };
     let output = OutputCapture::start(
         reader,
         request.max_head_bytes,
         request.max_output_bytes,
-        request.artifact.clone(),
+        request.artifact,
     )?;
     let scope = Arc::new(ProcessScope::default());
     records::track(
-        state_dir.as_deref(),
+        state_dir,
         &scope,
         ScopeKind::Command,
         request.owner_tag.as_deref(),
         &request.command,
     );
-    let outcome = run(&request, &cwd, scope, stdout, stderr).await?;
-    Ok((outcome, output.finish(&request.cancellation).await?))
+    let stop = CommandCancellation::new();
+    let execution = run_shell(shell, request.command, Arc::clone(&scope), stop.clone());
+    let mut ended = start_task(stop.clone(), execution)?;
+
+    let result = runtime.block_on(wait_for_shell(
+        &mut ended,
+        request.timeout,
+        &request.cancellation,
+    ));
+    stop.cancel();
+    let stopped = records::terminate(&scope, Duration::from_millis(500));
+    if !ended.is_terminated() {
+        let _ = runtime.block_on(async { time::timeout(Duration::from_millis(250), ended).await });
+    }
+    stopped.map_err(|error| CommandError::Execution(error.to_string()))?;
+    let result = result?;
+    let output = runtime.block_on(output.finish(&request.cancellation))?;
+    Ok((result, output))
+}
+
+/// Waits for the end of the shell and returns `None` after `timeout`.
+async fn wait_for_shell(
+    ended: &mut oneshot::Receiver<Result<ExecutionResult, CommandError>>,
+    timeout: Duration,
+    cancellation: &CommandCancellation,
+) -> Result<Option<ExecutionResult>, CommandError> {
+    tokio::select! {
+        ended = ended => ended
+            .map_err(|_| CommandError::Execution("command shell stopped unexpectedly".to_owned()))?
+            .map(Some),
+        () = cancellation.wait() => Err(CommandError::Cancelled),
+        () = time::sleep(timeout) => Ok(None),
+    }
 }
 
 fn resolve_cwd(root: &Path, requested: Option<&str>) -> Result<PathBuf, CommandError> {
@@ -138,50 +149,6 @@ fn resolve_cwd(root: &Path, requested: Option<&str>) -> Result<PathBuf, CommandE
     Ok(dunce::simplified(&resolved).to_path_buf())
 }
 
-async fn run(
-    request: &CommandRequest,
-    cwd: &Path,
-    scope: Arc<ProcessScope>,
-    stdout: PipeWriter,
-    stderr: PipeWriter,
-) -> Result<CommandOutcome, CommandError> {
-    let mut shell =
-        create_shell(cwd, &request.env, &request.env_remove, Arc::clone(&scope)).await?;
-    let stdin = openfiles::null().map_err(|error| CommandError::Output(error.to_string()))?;
-    let params = build_execution_parameters(&shell, stdin, stdout, stderr);
-    let source = SourceInfo::from("ovid-native:command");
-
-    let outcome = {
-        let execution = shell.run_string(request.command.clone(), &source, &params);
-        tokio::pin!(execution);
-        tokio::select! {
-            result = &mut execution => RunOutcome::Completed(result),
-            () = wait_for_cancellation(&request.cancellation) => RunOutcome::Cancelled,
-            () = time::sleep(request.timeout) => RunOutcome::TimedOut,
-        }
-    };
-    // Dropped child handles let the runtime reap the processes that termination stops.
-    drop((params, shell));
-    tokio::task::spawn_blocking(move || records::terminate(&scope, Duration::from_millis(500)))
-        .await
-        .map_err(|error| CommandError::Execution(error.to_string()))?
-        .map_err(|error| CommandError::Execution(error.to_string()))?;
-
-    match outcome {
-        RunOutcome::Completed(result) => Ok(CommandOutcome {
-            result: Some(result.map_err(|error| CommandError::Execution(error.to_string()))?),
-            timed_out: false,
-        }),
-        RunOutcome::TimedOut => Ok(CommandOutcome {
-            result: None,
-            timed_out: true,
-        }),
-        RunOutcome::Cancelled => Err(CommandError::Cancelled),
-    }
-}
-
-async fn wait_for_cancellation(cancellation: &CommandCancellation) {
-    while !cancellation.is_cancelled() {
-        time::sleep(Duration::from_millis(10)).await;
-    }
+fn convert_output_error(error: io::Error) -> CommandError {
+    CommandError::Output(error.to_string())
 }

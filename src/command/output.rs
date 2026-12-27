@@ -6,10 +6,14 @@ use std::collections::VecDeque;
 use std::io::{self, PipeReader, Read};
 use std::mem;
 use std::path::PathBuf;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use crate::command::{CommandCancellation, CommandError, wait_for_cancellation};
+use tokio::sync::Notify;
+use tokio::time;
+
+use crate::command::runtime::start_thread;
+use crate::command::{CommandCancellation, CommandError};
 
 use self::artifact::ArtifactWriter;
 
@@ -47,7 +51,7 @@ pub(crate) struct OutputArtifact {
 /// and keeps its result.
 pub(crate) struct OutputCapture {
     state: Mutex<CaptureState>,
-    ended: Condvar,
+    ended: Notify,
 }
 
 struct CaptureState {
@@ -76,10 +80,7 @@ impl OutputCapture {
     ) -> Result<Arc<Self>, CommandError> {
         let output = Arc::new(Self::new(head_limit, output_limit, artifact));
         let reading = Arc::clone(&output);
-        std::thread::Builder::new()
-            .name("ovid-command-output".to_owned())
-            .spawn(move || reading.read(reader))
-            .map_err(|error| CommandError::Output(error.to_string()))?;
+        start_thread("ovid-command-output", move || reading.read(reader))?;
         Ok(output)
     }
 
@@ -98,7 +99,7 @@ impl OutputCapture {
                 closed: false,
                 taken: false,
             }),
-            ended: Condvar::new(),
+            ended: Notify::new(),
         }
     }
 
@@ -122,7 +123,7 @@ impl OutputCapture {
         state.error = error;
         state.closed = true;
         drop(state);
-        self.ended.notify_all();
+        self.ended.notify_one();
     }
 
     /// Waits at most 250 ms for the end of the output, then ends the capture and returns the
@@ -130,20 +131,13 @@ impl OutputCapture {
     ///
     /// A cancellation ends the wait with [`CommandError::Cancelled`].
     pub(crate) async fn finish(
-        self: Arc<Self>,
+        &self,
         cancellation: &CommandCancellation,
     ) -> Result<CapturedOutput, CommandError> {
-        let waiting = Arc::clone(&self);
-        let ended = tokio::task::spawn_blocking(move || {
-            let state = waiting.lock();
-            let timeout = Duration::from_millis(250);
-            let _ = waiting
-                .ended
-                .wait_timeout_while(state, timeout, |state| !state.closed);
-        });
         tokio::select! {
-            joined = ended => joined.map_err(|error| CommandError::Output(error.to_string()))?,
-            () = wait_for_cancellation(cancellation) => return Err(CommandError::Cancelled),
+            () = self.ended.notified() => (),
+            () = time::sleep(Duration::from_millis(250)) => (),
+            () = cancellation.wait() => return Err(CommandError::Cancelled),
         }
         self.take()
     }

@@ -58,12 +58,12 @@ grep-regex = "=0.1.15"
 regex = "=1.13.2"
 grep-searcher = "=0.1.18"
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time"] }
 same-file = "=1.0.6"
 
 [patch.crates-io]
-brush-core = { git = "https://github.com/EzyGang/brush", rev = "8cbadfe94ff09c6f1ab185b91826ff4f5519457f" }
-brush-parser = { git = "https://github.com/EzyGang/brush", rev = "8cbadfe94ff09c6f1ab185b91826ff4f5519457f" }
+brush-core = { git = "https://github.com/EzyGang/brush", rev = "51945d0369f119ccc86d60c9544edcd36f452f30" }
+brush-parser = { git = "https://github.com/EzyGang/brush", rev = "51945d0369f119ccc86d60c9544edcd36f452f30" }
 
 # The workspace capsule module holds the only reviewed `#[allow(unsafe_code)]` of this crate.
 [lints.rust]

@@ -7,15 +7,17 @@ mod simple;
 mod words;
 
 use std::path::PathBuf;
-use std::sync::{Arc, LazyLock};
+use std::sync::LazyLock;
 
 use brush_parser::ParserOptions;
-use ovid_native_process::ProcessScope;
+use tokio::runtime::Builder;
 
+use crate::command::CommandError;
+use crate::command::launcher::ScopedLauncher;
 use crate::command::parse::program::Reader;
 use crate::command::shell::build_shell;
+use crate::command::spawner::ScopedSpawner;
 use crate::command::types::validate_input;
-use crate::command::{COMMAND_RUNTIME, CommandError};
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct ParsedCommand {
@@ -69,7 +71,8 @@ pub(crate) enum Expansion {
 /// Runs nothing.
 pub(crate) fn parse_command(command: &str) -> Result<ParsedCommand, CommandError> {
     validate_input(command, &[], &[])?;
-    // The same limit as the command of an execution request.
+    // An execution request accepts a longer text. This limit bounds the time of a parse, because
+    // nothing can stop a parse.
     if command.chars().count() > 131_072 {
         return Err(CommandError::ParseLimit(
             "command text is longer than 131072 characters".to_owned(),
@@ -97,9 +100,14 @@ const MAX_NESTING: usize = 64;
 
 /// The options of a shell that the runner builds, because `brush-core` changes some defaults.
 static PARSER_OPTIONS: LazyLock<Result<ParserOptions, String>> = LazyLock::new(|| {
-    let runtime = COMMAND_RUNTIME.as_ref().map_err(ToString::to_string)?;
-    let shell = build_shell(PathBuf::from("/"), Arc::new(ProcessScope::default()));
-    runtime
+    let shell = build_shell(
+        PathBuf::from("/"),
+        ScopedLauncher::default(),
+        ScopedSpawner::default(),
+    );
+    Builder::new_current_thread()
+        .build()
+        .map_err(|error| error.to_string())?
         .block_on(shell)
         .map(|shell| shell.parser_options())
         .map_err(|error| error.to_string())

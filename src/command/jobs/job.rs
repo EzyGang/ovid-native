@@ -1,9 +1,10 @@
-use std::io::{ErrorKind, Read, Write};
+use std::io::{self, ErrorKind, Read, Write};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use ovid_native_process::{ProcessScope, Terminal, TerminalSize};
 
+use crate::command::jobs::input::JobInput;
 use crate::command::jobs::launch::JobEnd;
 use crate::command::jobs::ring::{OutputRing, render};
 use crate::command::jobs::types::JobContext;
@@ -17,7 +18,7 @@ pub(super) struct CommandJob {
     pub cancellation: CommandCancellation,
     state: Mutex<JobState>,
     changed: Condvar,
-    stdin: Mutex<Option<Box<dyn Write + Send>>>,
+    input: JobInput,
     terminal: Mutex<Option<Terminal>>,
     started: Instant,
 }
@@ -44,14 +45,14 @@ impl CommandJob {
                 finished: None,
             }),
             changed: Condvar::new(),
-            stdin: Mutex::new(None),
+            input: JobInput::default(),
             terminal: Mutex::new(None),
             started: Instant::now(),
         }
     }
 
-    pub(super) fn attach(&self, stdin: Box<dyn Write + Send>, terminal: Option<Terminal>) {
-        *self.lock_stdin() = Some(stdin);
+    pub(super) fn attach(&self, input: Box<dyn Write + Send>, terminal: Option<Terminal>) {
+        self.input.attach(input);
         *self.lock_terminal() = terminal;
     }
 
@@ -83,9 +84,7 @@ impl CommandJob {
                 self.mark(CommandJobStatus::Failed, None);
             }
             JobEnd::TimedOut => {
-                self.mark(CommandJobStatus::TimedOut, None);
-                self.cancellation.cancel();
-                if let Err(error) = records::terminate(&self.scope, Duration::ZERO) {
+                if let Err(error) = self.end(CommandJobStatus::TimedOut, Duration::ZERO) {
                     self.report(format_args!("cannot stop job processes: {error}"));
                 }
             }
@@ -109,25 +108,13 @@ impl CommandJob {
             CommandJobSignal::Terminate => Duration::from_millis(500),
             CommandJobSignal::Kill => Duration::ZERO,
         };
-        self.mark(CommandJobStatus::Killed, None);
-        self.cancellation.cancel();
-        drop(self.lock_stdin().take());
-        records::terminate(&self.scope, grace)
+        self.end(CommandJobStatus::Killed, grace)
             .map_err(|error| CommandError::Execution(error.to_string()))
     }
 
     pub(super) fn write(&self, bytes: &[u8]) -> Result<(), CommandError> {
         self.require_running()?;
-        let mut stdin = self.lock_stdin();
-        let Some(stdin) = stdin.as_mut() else {
-            return Err(CommandError::Execution(
-                "command job input is closed".to_owned(),
-            ));
-        };
-        stdin
-            .write_all(bytes)
-            .and_then(|()| stdin.flush())
-            .map_err(|error| CommandError::Execution(error.to_string()))
+        self.input.write(bytes, || self.is_running())
     }
 
     pub(super) fn resize(&self, size: TerminalSize) -> Result<(), CommandError> {
@@ -205,6 +192,14 @@ impl CommandJob {
             .is_some_and(|finished| now.saturating_duration_since(finished) >= retention)
     }
 
+    /// Stops the shell and every process of the job.
+    fn end(&self, status: CommandJobStatus, grace: Duration) -> io::Result<()> {
+        self.mark(status, None);
+        self.cancellation.cancel();
+        self.input.close();
+        records::terminate(&self.scope, grace)
+    }
+
     fn mark(&self, status: CommandJobStatus, exit_code: Option<i32>) {
         let mut state = self.lock_state();
         if state.status != CommandJobStatus::Running {
@@ -234,10 +229,6 @@ impl CommandJob {
 
     fn lock_state(&self) -> MutexGuard<'_, JobState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn lock_stdin(&self) -> MutexGuard<'_, Option<Box<dyn Write + Send>>> {
-        self.stdin.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn lock_terminal(&self) -> MutexGuard<'_, Option<Terminal>> {
