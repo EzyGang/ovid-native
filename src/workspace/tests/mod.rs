@@ -14,6 +14,7 @@ mod hashline_rejection;
 mod journal;
 mod observation;
 mod observation_carry;
+mod patch_paths;
 mod rehydration;
 mod workflow;
 

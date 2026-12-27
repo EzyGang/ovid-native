@@ -577,6 +577,7 @@ def apply_workspace_patch(
     input: str,
     cancellation: NativeWorkspaceCancellation,
 ) -> NativeWorkspaceEditResult: ...
+def list_workspace_patch_paths(input: str) -> list[str]: ...
 def apply_workspace_hashline(
     files: NativeFilesState,
     mutation: NativeWorkspaceMutation,

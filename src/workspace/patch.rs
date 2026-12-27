@@ -7,6 +7,7 @@ use crate::workspace::{EditResult, WorkspaceError};
 
 const MAX_PATCH_OPERATIONS: usize = 256;
 const MAX_PATCH_BYTES: usize = 4 * 1024 * 1024;
+const PATCH_HEADER_PREFIX: &str = "*** ";
 
 #[derive(Clone, Debug)]
 pub(crate) struct PatchOperation {
@@ -82,42 +83,25 @@ pub(crate) fn parse_apply_patch(input: &str) -> Result<Vec<PatchOperation>, Work
             "workspace patch exceeds byte limit: {MAX_PATCH_BYTES}"
         )));
     }
-    let normalized = input.replace("\r\n", "\n").replace('\r', "\n");
-    let lines = normalized.lines().collect::<Vec<_>>();
-    if lines.first() != Some(&"*** Begin Patch") || lines.last() != Some(&"*** End Patch") {
-        return Err(WorkspaceError::Patch(
-            "apply-patch input must use the Begin Patch and End Patch envelope".to_owned(),
-        ));
-    }
+    let normalized = normalize_line_endings(input);
+    let lines = split_patch_lines(&normalized)?;
     let mut operations = Vec::new();
     let mut index = 1;
     while index + 1 < lines.len() {
-        let header = lines[index];
-        let (kind, path) = if let Some(path) = header.strip_prefix("*** Add File: ") {
-            (PatchOperationKind::Create, path)
-        } else if let Some(path) = header.strip_prefix("*** Update File: ") {
-            (PatchOperationKind::Update, path)
-        } else if let Some(path) = header.strip_prefix("*** Delete File: ") {
-            (PatchOperationKind::Delete, path)
-        } else {
-            return Err(WorkspaceError::Patch(
-                "apply-patch input contains an invalid operation header".to_owned(),
-            ));
+        let (PatchHeader::Operation(kind), path) = parse_patch_header(lines[index])? else {
+            return Err(build_header_error());
         };
         index += 1;
-        let destination = if kind == PatchOperationKind::Update {
-            lines
-                .get(index)
-                .and_then(|line| line.strip_prefix("*** Move to: "))
-                .map(|value| {
-                    index += 1;
-                    value.to_owned()
-                })
+        let destination = if kind == PatchOperationKind::Update
+            && let Ok((PatchHeader::Move, destination)) = parse_patch_header(lines[index])
+        {
+            index += 1;
+            Some(destination.to_owned())
         } else {
             None
         };
         let body_start = index;
-        while index + 1 < lines.len() && !lines[index].starts_with("*** ") {
+        while index + 1 < lines.len() && !lines[index].starts_with(PATCH_HEADER_PREFIX) {
             index += 1;
         }
         let body_lines = &lines[body_start..index];
@@ -139,6 +123,20 @@ pub(crate) fn parse_apply_patch(input: &str) -> Result<Vec<PatchOperation>, Work
         });
     }
     Ok(operations)
+}
+
+/// Lists the path of each header in input order.
+///
+/// The list does not depend on the order of the headers or on the operation bodies. Thus it also
+/// has the paths of input that [`parse_apply_patch`] rejects for one of these reasons.
+pub(crate) fn list_patch_paths(input: &str) -> Result<Vec<String>, WorkspaceError> {
+    let normalized = normalize_line_endings(input);
+    let lines = split_patch_lines(&normalized)?;
+    lines[1..lines.len() - 1]
+        .iter()
+        .filter(|line| line.starts_with(PATCH_HEADER_PREFIX))
+        .map(|line| parse_patch_header(line).map(|(_, path)| path.to_owned()))
+        .collect()
 }
 
 pub(crate) fn parse_structured_patch(
@@ -173,6 +171,50 @@ pub(crate) fn parse_structured_patch(
             })
         })
         .collect()
+}
+
+enum PatchHeader {
+    Operation(PatchOperationKind),
+    Move,
+}
+
+fn normalize_line_endings(input: &str) -> String {
+    input.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+fn split_patch_lines(normalized: &str) -> Result<Vec<&str>, WorkspaceError> {
+    let lines = normalized.lines().collect::<Vec<_>>();
+    if lines.first() != Some(&"*** Begin Patch") || lines.last() != Some(&"*** End Patch") {
+        return Err(WorkspaceError::Patch(
+            "apply-patch input must use the Begin Patch and End Patch envelope".to_owned(),
+        ));
+    }
+    Ok(lines)
+}
+
+fn parse_patch_header(line: &str) -> Result<(PatchHeader, &str), WorkspaceError> {
+    [
+        (
+            "*** Add File: ",
+            PatchHeader::Operation(PatchOperationKind::Create),
+        ),
+        (
+            "*** Update File: ",
+            PatchHeader::Operation(PatchOperationKind::Update),
+        ),
+        (
+            "*** Delete File: ",
+            PatchHeader::Operation(PatchOperationKind::Delete),
+        ),
+        ("*** Move to: ", PatchHeader::Move),
+    ]
+    .into_iter()
+    .find_map(|(prefix, header)| line.strip_prefix(prefix).map(|path| (header, path)))
+    .ok_or_else(build_header_error)
+}
+
+fn build_header_error() -> WorkspaceError {
+    WorkspaceError::Patch("apply-patch input contains an invalid operation header".to_owned())
 }
 
 fn parse_add_body(lines: &[&str]) -> Result<String, WorkspaceError> {
