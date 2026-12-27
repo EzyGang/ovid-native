@@ -322,7 +322,7 @@ dependencies = [
 [[package]]
 name = "brush-builtins"
 version = "0.3.0"
-source = "git+https://github.com/EzyGang/brush?rev=eb6aa14ec0cc2418086e0bdffbb66a54ea8db160#eb6aa14ec0cc2418086e0bdffbb66a54ea8db160"
+source = "git+https://github.com/EzyGang/brush?rev=c80523cf9db85723bde7002fdd9029cea1ef620d#c80523cf9db85723bde7002fdd9029cea1ef620d"
 dependencies = [
  "brush-core",
  "brush-parser",
@@ -345,7 +345,7 @@ dependencies = [
 [[package]]
 name = "brush-core"
 version = "0.6.0"
-source = "git+https://github.com/EzyGang/brush?rev=eb6aa14ec0cc2418086e0bdffbb66a54ea8db160#eb6aa14ec0cc2418086e0bdffbb66a54ea8db160"
+source = "git+https://github.com/EzyGang/brush?rev=c80523cf9db85723bde7002fdd9029cea1ef620d#c80523cf9db85723bde7002fdd9029cea1ef620d"
 dependencies = [
  "async-recursion",
  "async-trait",
@@ -385,7 +385,7 @@ dependencies = [
 [[package]]
 name = "brush-parser"
 version = "0.5.0"
-source = "git+https://github.com/EzyGang/brush?rev=eb6aa14ec0cc2418086e0bdffbb66a54ea8db160#eb6aa14ec0cc2418086e0bdffbb66a54ea8db160"
+source = "git+https://github.com/EzyGang/brush?rev=c80523cf9db85723bde7002fdd9029cea1ef620d#c80523cf9db85723bde7002fdd9029cea1ef620d"
 dependencies = [
  "bon",
  "cached",
@@ -402,7 +402,7 @@ dependencies = [
 [[package]]
 name = "brush-winnow-args-adapter"
 version = "0.1.0"
-source = "git+https://github.com/EzyGang/brush?rev=eb6aa14ec0cc2418086e0bdffbb66a54ea8db160#eb6aa14ec0cc2418086e0bdffbb66a54ea8db160"
+source = "git+https://github.com/EzyGang/brush?rev=c80523cf9db85723bde7002fdd9029cea1ef620d#c80523cf9db85723bde7002fdd9029cea1ef620d"
 dependencies = [
  "brush-core",
  "winnow-args",

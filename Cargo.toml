@@ -62,9 +62,9 @@ tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time"] }
 same-file = "=1.0.6"
 
 [patch.crates-io]
-brush-builtins = { git = "https://github.com/EzyGang/brush", rev = "eb6aa14ec0cc2418086e0bdffbb66a54ea8db160" }
-brush-core = { git = "https://github.com/EzyGang/brush", rev = "eb6aa14ec0cc2418086e0bdffbb66a54ea8db160" }
-brush-parser = { git = "https://github.com/EzyGang/brush", rev = "eb6aa14ec0cc2418086e0bdffbb66a54ea8db160" }
+brush-builtins = { git = "https://github.com/EzyGang/brush", rev = "c80523cf9db85723bde7002fdd9029cea1ef620d" }
+brush-core = { git = "https://github.com/EzyGang/brush", rev = "c80523cf9db85723bde7002fdd9029cea1ef620d" }
+brush-parser = { git = "https://github.com/EzyGang/brush", rev = "c80523cf9db85723bde7002fdd9029cea1ef620d" }
 
 # The workspace capsule module holds the only reviewed `#[allow(unsafe_code)]` of this crate.
 [lints.rust]
