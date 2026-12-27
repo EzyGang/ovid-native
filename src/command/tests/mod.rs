@@ -12,6 +12,7 @@ mod cwd;
 #[cfg(unix)]
 mod detached;
 mod parse;
+mod recursion;
 mod scope;
 
 #[test]

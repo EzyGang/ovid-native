@@ -55,7 +55,13 @@ where
 {
     let runtime = get_runtime()?;
     let (sender, receiver) = oneshot::channel();
-    start_thread("ovid-command", move || {
+    // Each level of a recursive function takes up to 20 KiB, and 75 KiB in a debug build. Both sizes
+    // allow more than 1,000 levels. The system adds memory only when the thread uses it.
+    let stack_size = if cfg!(debug_assertions) { 96 } else { 32 } * 1_024 * 1_024;
+    let builder = thread::Builder::new()
+        .name("ovid-command".to_owned())
+        .stack_size(stack_size);
+    spawn_thread(builder, move || {
         // The stop has priority. Otherwise the end of a stopped process could wake the shell, and
         // the shell would continue with its next command.
         let output = runtime.block_on(async {
@@ -84,8 +90,14 @@ pub(super) fn start_thread<F>(name: &str, work: F) -> Result<(), CommandError>
 where
     F: FnOnce() + Send + 'static,
 {
-    thread::Builder::new()
-        .name(name.to_owned())
+    spawn_thread(thread::Builder::new().name(name.to_owned()), work)
+}
+
+pub(super) fn spawn_thread<F>(builder: thread::Builder, work: F) -> Result<(), CommandError>
+where
+    F: FnOnce() + Send + 'static,
+{
+    builder
         .spawn(work)
         .map(drop)
         .map_err(|error| CommandError::Execution(format!("cannot start a thread: {error}")))
