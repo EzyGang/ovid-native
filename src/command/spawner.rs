@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use brush_core::{ErrorKind, extensions::TaskSpawner, tasks::TaskHandle};
 use tokio::sync::{Semaphore, oneshot};
 
-use crate::command::runtime::{MAX_COMMAND_TASKS, MAX_PROCESS_TASKS, start_task};
+use crate::command::runtime::{MAX_COMMAND_TASKS, MAX_PROCESS_TASKS, SHELL_STACK, start_task};
 use crate::command::{CommandCancellation, CommandError};
 
 /// Runs every concurrent task of one shell, for example a subshell or a background list, until
@@ -48,7 +48,9 @@ impl ScopedSpawner {
                 "all commands can run at most {MAX_PROCESS_TASKS} shell tasks at the same time"
             ))
         })?;
-        start_task(self.stop.clone(), async move {
+        // Linux can refuse to start a process while the threads of the host have too much stack
+        // together. A command can have many tasks, so each task has less than the shell.
+        start_task(self.stop.clone(), SHELL_STACK / 4, async move {
             let _places = (command_place, process_place);
             future.await
         })

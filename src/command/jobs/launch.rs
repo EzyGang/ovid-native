@@ -17,7 +17,7 @@ use crate::command::jobs::ring::OutputRing;
 use crate::command::jobs::types::JobContext;
 use crate::command::jobs::{CommandJobRequest, CommandJobSignal};
 use crate::command::records::{self, ScopeKind};
-use crate::command::runtime::{get_runtime, start_task, start_thread};
+use crate::command::runtime::{SHELL_STACK, get_runtime, start_task, start_thread};
 use crate::command::shell::{ShellRun, run_shell};
 use crate::command::{CommandError, convert_exit_code, convert_output_error};
 
@@ -169,7 +169,7 @@ fn start_shell(
         Arc::clone(&job.scope),
         job.cancellation.clone(),
     );
-    let ended = start_task(job.cancellation.clone(), execution)?;
+    let ended = start_task(job.cancellation.clone(), SHELL_STACK, execution)?;
     let job = Arc::clone(job);
     // The shell can block its thread, so another thread applies the deadline and the cancellation.
     start_thread("ovid-command-job", move || {

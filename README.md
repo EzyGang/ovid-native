@@ -151,7 +151,7 @@ The file does not change `head`, `tail`, or `omitted_bytes`.
 When the runner cannot create or write the file, for example because a file already exists at `artifact_path`, it stops the file and the command runs to its end.
 The result then keeps `head`, `tail`, and `exit_code`, and `artifact_error` gives the reason without the path or the output. `artifact_bytes` counts the bytes written before the error.
 A command that recurses without an end, for example through a function, `eval` or a trap, ends with an error such as `f: recursion too deep`.
-A simple function can call itself 1,000 times. The variable `FUNCNEST` sets a lower limit.
+A simple function can call itself 1,000 times, and about 300 times in a pipeline or in `$(...)`. The variable `FUNCNEST` sets a lower limit.
 After the shell ends or the timeout expires and the scope stops, the command waits at most 250 ms for the end of its output.
 A process outside the scope can still hold the output. `output_open` is then true, and the result does not contain the output that the process writes later.
 Each run increases the workspace revision, also when the command fails, times out, or is cancelled.

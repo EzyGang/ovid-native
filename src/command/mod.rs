@@ -24,7 +24,7 @@ use tokio::time;
 
 use crate::command::output::{CapturedOutput, OutputCapture};
 use crate::command::records::ScopeKind;
-use crate::command::runtime::{get_runtime, start_task};
+use crate::command::runtime::{SHELL_STACK, get_runtime, start_task};
 use crate::command::shell::{ShellRun, run_shell};
 
 pub(crate) use python::register;
@@ -98,7 +98,7 @@ fn run(
     );
     let stop = CommandCancellation::new();
     let execution = run_shell(shell, request.command, Arc::clone(&scope), stop.clone());
-    let mut ended = start_task(stop.clone(), execution)?;
+    let mut ended = start_task(stop.clone(), SHELL_STACK, execution)?;
 
     let result = runtime.block_on(wait_for_shell(
         &mut ended,
