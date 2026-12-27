@@ -17,6 +17,12 @@ pub(super) const MAX_COMMAND_TASKS: usize = 256;
 /// leave 1,280 threads on such a Mac and 256 in such a container.
 pub(super) const MAX_PROCESS_TASKS: usize = 3 * MAX_COMMAND_TASKS;
 
+/// The stack of a thread that runs a complete shell.
+///
+/// Each level of a recursive function takes up to 20 KiB, and 75 KiB in a debug build. Both sizes
+/// allow more than 1,000 levels. The system adds memory only when the thread uses it.
+pub(super) const SHELL_STACK: usize = if cfg!(debug_assertions) { 96 } else { 32 } << 20;
+
 /// Returns the runtime that drives the timers and the process events of every command.
 ///
 /// One thread drives the runtime. No other work runs on this thread, so a blocked shell never
@@ -42,11 +48,12 @@ pub(super) fn get_runtime() -> Result<Handle, CommandError> {
     Ok(handle)
 }
 
-/// Runs `future`, which can block its thread, on a new thread until `stop`.
+/// Runs `future`, which can block its thread, on a new thread with `stack` bytes until `stop`.
 ///
 /// The receiver fails when the stop drops the future or when the future panics.
 pub(super) fn start_task<Fut>(
     stop: CommandCancellation,
+    stack: usize,
     future: Fut,
 ) -> Result<oneshot::Receiver<Fut::Output>, CommandError>
 where
@@ -55,7 +62,10 @@ where
 {
     let runtime = get_runtime()?;
     let (sender, receiver) = oneshot::channel();
-    start_thread("ovid-command", move || {
+    let builder = thread::Builder::new()
+        .name("ovid-command".to_owned())
+        .stack_size(stack);
+    spawn_thread(builder, move || {
         // The stop has priority. Otherwise the end of a stopped process could wake the shell, and
         // the shell would continue with its next command.
         let output = runtime.block_on(async {
@@ -84,8 +94,14 @@ pub(super) fn start_thread<F>(name: &str, work: F) -> Result<(), CommandError>
 where
     F: FnOnce() + Send + 'static,
 {
-    thread::Builder::new()
-        .name(name.to_owned())
+    spawn_thread(thread::Builder::new().name(name.to_owned()), work)
+}
+
+pub(super) fn spawn_thread<F>(builder: thread::Builder, work: F) -> Result<(), CommandError>
+where
+    F: FnOnce() + Send + 'static,
+{
+    builder
         .spawn(work)
         .map(drop)
         .map_err(|error| CommandError::Execution(format!("cannot start a thread: {error}")))
