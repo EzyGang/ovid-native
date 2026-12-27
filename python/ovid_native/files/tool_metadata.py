@@ -73,6 +73,18 @@ class WorkspaceMultiReadToolMetadata(TypedDict):
     observations: list[WorkspaceObservationToolMetadata]
 
 
+class WorkspaceDiffRowToolMetadata(TypedDict):
+    kind: Literal['removed', 'added']
+    line_number: int
+    text: str
+
+
+class WorkspaceFileDiffToolMetadata(TypedDict):
+    removed_lines: int
+    added_lines: int
+    rows: list[WorkspaceDiffRowToolMetadata]
+
+
 class WorkspaceFileChangeToolMetadata(TypedDict):
     path: str
     operation: Literal['create', 'update', 'delete', 'move']
@@ -82,6 +94,7 @@ class WorkspaceFileChangeToolMetadata(TypedDict):
     observation: JsonValue
     file_generation: int
     revision: int
+    diff: WorkspaceFileDiffToolMetadata | None
 
 
 class WorkspaceSourcePresentationToolMetadata(TypedDict):

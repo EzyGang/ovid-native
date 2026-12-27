@@ -7,7 +7,7 @@ use ovid_native_core::{
     resolve_contained_file, resolve_new_file,
 };
 
-use crate::workspace::WorkspaceError;
+use crate::workspace::{FileDiff, WorkspaceError};
 
 struct PreparedWrite {
     target: PathBuf,
@@ -24,6 +24,8 @@ pub(crate) struct FileChange {
     pub observation: Option<ObservationReceipt>,
     pub file_generation: u64,
     pub revision: u64,
+    /// `None` when the old file is not a text that Ovid can read.
+    pub diff: Option<FileDiff>,
 }
 
 #[derive(Debug)]

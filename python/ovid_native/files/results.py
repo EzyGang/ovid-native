@@ -4,8 +4,10 @@ from typing import Literal, cast
 
 from ovid_native import _native
 from ovid_native.files.models import (
+    WorkspaceDiffRow,
     WorkspaceEditResult,
     WorkspaceFileChange,
+    WorkspaceFileDiff,
     WorkspacePostEditSource,
     WorkspaceWriteResult,
 )
@@ -44,7 +46,7 @@ class WorkspaceEditResultMapper:
         return result
 
     def _convert_change(self, native: _native.NativeWorkspaceFileChange) -> WorkspaceFileChange:
-        path, operation, destination, before, after, receipt, generation, revision = native
+        path, operation, destination, before, after, receipt, generation, revision, diff = native
         return WorkspaceFileChange(
             path=path,
             operation=cast(Literal['create', 'update', 'delete', 'move'], operation),
@@ -54,6 +56,15 @@ class WorkspaceEditResultMapper:
             observation=None if receipt is None else self._convert_receipt(receipt),
             file_generation=generation,
             revision=revision,
+            diff=None if diff is None else self._convert_diff(diff),
+        )
+
+    def _convert_diff(self, native: _native.NativeWorkspaceFileDiff) -> WorkspaceFileDiff:
+        removed, added, rows = native
+        return WorkspaceFileDiff(
+            removed_lines=removed,
+            added_lines=added,
+            rows=tuple(WorkspaceDiffRow(kind=kind, line_number=line, text=text) for kind, line, text in rows),
         )
 
     def _convert_post_source(self, native: _native.NativeWorkspacePostEditSource) -> WorkspacePostEditSource:

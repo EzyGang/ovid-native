@@ -10,7 +10,7 @@ use crate::python_boundary::register_exports;
 use crate::workspace::python::NativeWorkspaceCancellation;
 use crate::workspace::python::errors::to_python_error;
 use crate::workspace::python::results::NativeEditResult;
-use crate::workspace::{EditResult, WorkspaceError};
+use crate::workspace::{EditResult, WorkspaceError, list_patch_paths};
 
 #[pyclass(frozen)]
 #[derive(Clone, Debug)]
@@ -96,8 +96,18 @@ impl NativeFilesState {
     }
 }
 
+#[pyfunction]
+fn list_workspace_patch_paths(py: Python<'_>, input: String) -> PyResult<Vec<String>> {
+    py.detach(move || list_patch_paths(&input))
+        .map_err(to_python_error)
+}
+
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    register_exports!(module, classes [NativeFilesState, NativeWorkspaceMutation], functions []);
+    register_exports!(
+        module,
+        classes [NativeFilesState, NativeWorkspaceMutation],
+        functions [list_workspace_patch_paths]
+    );
     lifecycle::register(module)?;
     mutations::register(module)
 }

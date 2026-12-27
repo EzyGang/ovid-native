@@ -1,9 +1,9 @@
 use ovid_native_core::{LineEnding, ObservationReceipt, RenderedLine};
 
 use crate::workspace::{
-    EditResult, FileChange, PostEditSource, WorkspaceDirectoryEntry, WorkspaceDirectoryRead,
-    WorkspaceDirectoryTreeLine, WorkspaceDirectoryTreeRead, WorkspaceFileRead,
-    WorkspaceTextSerialization,
+    DiffRow, DiffRowKind, EditResult, FileChange, FileDiff, PostEditSource,
+    WorkspaceDirectoryEntry, WorkspaceDirectoryRead, WorkspaceDirectoryTreeLine,
+    WorkspaceDirectoryTreeRead, WorkspaceFileRead, WorkspaceTextSerialization,
 };
 
 pub(super) type NativeObservationReceipt = (String, String, String, u64, Vec<(usize, usize)>, bool);
@@ -31,6 +31,8 @@ pub(super) type NativeDirectoryTreeRead = (
     usize,
     bool,
 );
+pub(super) type NativeDiffRow = (&'static str, usize, String);
+pub(super) type NativeFileDiff = (usize, usize, Vec<NativeDiffRow>);
 pub(super) type NativeFileChange = (
     String,
     String,
@@ -40,6 +42,7 @@ pub(super) type NativeFileChange = (
     Option<NativeObservationReceipt>,
     u64,
     u64,
+    Option<NativeFileDiff>,
 );
 pub(super) type NativePostEditSource = (
     String,
@@ -117,6 +120,22 @@ impl From<WorkspaceDirectoryTreeRead> for NativeDirectoryTreeRead {
     }
 }
 
+impl From<DiffRow> for NativeDiffRow {
+    fn from(row: DiffRow) -> Self {
+        let kind = match row.kind {
+            DiffRowKind::Removed => "removed",
+            DiffRowKind::Added => "added",
+        };
+        (kind, row.line, row.text)
+    }
+}
+
+impl From<FileDiff> for NativeFileDiff {
+    fn from(diff: FileDiff) -> Self {
+        (diff.removed, diff.added, convert_native_items(diff.rows))
+    }
+}
+
 impl From<FileChange> for NativeFileChange {
     fn from(change: FileChange) -> Self {
         (
@@ -128,6 +147,7 @@ impl From<FileChange> for NativeFileChange {
             change.observation.map(convert_native_receipt),
             change.file_generation,
             change.revision,
+            change.diff.map(Into::into),
         )
     }
 }

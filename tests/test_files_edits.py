@@ -201,6 +201,12 @@ def test_apply_patch_is_multi_file_ordered_and_fully_preflighted(tmp_path: Path)
     assert (tmp_path / 'added.txt').read_text() == 'added'
     assert not second.exists()
     assert (tmp_path / 'moved.txt').read_text() == 'moved\n'
+    diffs = [change.diff for change in result.changes]
+    assert [diff and [(row.kind, row.line_number, row.text) for row in diff.rows] for diff in diffs] == [
+        [('removed', 1, 'first'), ('added', 1, 'updated')],
+        [('added', 1, 'added')],
+        [('removed', 1, 'second'), ('added', 1, 'moved')],
+    ]
 
     invalid = """*** Begin Patch
 *** Add File: untouched.txt

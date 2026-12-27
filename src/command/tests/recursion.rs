@@ -20,7 +20,8 @@ const ENDLESS: &[(&str, &str)] = &[
     ("f() { builtin eval f; }; f", DEEP),
     ("f() { { ( f ); }; }; f", DEEP),
     ("f() { ! f; }; f", DEEP),
-    ("f() { f \"$1${a:-$((1 + 2))}\"; }; f a", DEEP),
+    // The function or the arithmetic in its argument can reach the end of the stack first.
+    ("f() { f \"$1${a:-$((1 + 2))}\"; }; f a", "recursion"),
     (
         "f() { if while until f; do :; done; do :; done; then :; fi; }; f",
         DEEP,

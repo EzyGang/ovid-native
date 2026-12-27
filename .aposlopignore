@@ -29,6 +29,6 @@ k-_mt
 # AST search/preview retain separate request/result types over the shared read_operation.
 lFaeX
 # Observation, directory-tree, and edit results preserve distinct fixed PyO3 tuple layouts.
-8zWEr
+2G_tC
 # AST search and basic glob each pass a different native function and mapper to the shared run_native_translated helper.
 pPL9H

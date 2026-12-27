@@ -67,6 +67,7 @@ type NativeWorkspaceDirectoryTreeRead = tuple[
     bool,
 ]
 type NativeNamedFileDiscoveryResult = tuple[list[str], Literal['complete', 'file_limit_reached', 'deadline_reached']]
+type NativeWorkspaceFileDiff = tuple[int, int, list[tuple[Literal['removed', 'added'], int, str]]]
 type NativeWorkspaceFileChange = tuple[
     str,
     str,
@@ -76,6 +77,7 @@ type NativeWorkspaceFileChange = tuple[
     NativeWorkspaceObservationReceipt | None,
     int,
     int,
+    NativeWorkspaceFileDiff | None,
 ]
 type NativeWorkspacePostEditSource = tuple[
     str,
@@ -577,6 +579,7 @@ def apply_workspace_patch(
     input: str,
     cancellation: NativeWorkspaceCancellation,
 ) -> NativeWorkspaceEditResult: ...
+def list_workspace_patch_paths(input: str) -> list[str]: ...
 def apply_workspace_hashline(
     files: NativeFilesState,
     mutation: NativeWorkspaceMutation,

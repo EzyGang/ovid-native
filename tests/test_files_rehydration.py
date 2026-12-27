@@ -4,6 +4,8 @@ from pathlib import Path
 from typing import cast
 
 import pytest
+from ovid_core.messages import AgentMessage, ToolReturnPart, UserPromptPart
+from ovid_core.runtime import ConversationId, RunId
 from ovid_core.runtime.context import RunContext
 from ovid_core.tools.base import ToolExecutionContext
 from ovid_core.tools.models import ToolResult
@@ -17,12 +19,12 @@ from ovid_native.fff.models import FffGrepToolRequest, FffMultiGrepToolRequest
 from ovid_native.fff.tools import FffGrepTool, FffMultiGrepTool
 from ovid_native.files.edit_tools import build_tool_edit_result
 from ovid_native.files.models import HashlineEditRequest
-from ovid_native.files.rehydration import collect_receipts_from_tool_results
+from ovid_native.files.rehydration import build_observation_rehydration, collect_receipts_from_tool_results
 from ovid_native.search.models import GrepToolRequest
 from ovid_native.search.tools import GrepTool
 from ovid_native.workspace.errors import WorkspaceObservationCollisionError
 from ovid_native.workspace.evidence import WorkspaceSourcePresenter, capture_source_presentation
-from ovid_native.workspace.models import WorkspaceSessionId
+from ovid_native.workspace.models import WorkspaceSession, WorkspaceSessionId
 from ovid_native.workspace.policy import WorkspacePolicy
 from ovid_native.workspace.provider_observations import ProviderWorkspaceObservationService
 from ovid_native.workspace.rehydration import WorkspaceRehydrationReport, WorkspaceRehydrationRequest
@@ -119,6 +121,48 @@ def test_extraction_ignores_old_and_malformed_metadata() -> None:
     assert request.complete_presentation is True
 
 
+def test_capability_restores_the_receipts_of_each_conversation_once_per_session(mocker: MockerFixture) -> None:
+    requests = {path: _build_request(path, path) for path in ('read.py', 'envelope.py', 'edit.py')}
+    stored = {path: {'observations': [request.model_dump(mode='json')]} for path, request in requests.items()}
+    first, second, empty = ConversationId.new(), ConversationId.new(), ConversationId.new()
+    first_history = (
+        _build_history(
+            ToolReturnPart(tool_name='read', content='', tool_call_id='1', metadata={'resource': stored['read.py']})
+        ),
+        _build_history(
+            ToolReturnPart(
+                tool_name='edit', content={'content': 'Edited.', 'metadata': stored['envelope.py']}, tool_call_id='2'
+            )
+        ),
+    )
+    second_history = (
+        _build_history(
+            ToolReturnPart(tool_name='edit', content='', tool_call_id='3', metadata=stored['edit.py']),
+            ToolReturnPart(tool_name='bash', content='plain', tool_call_id='4'),
+        ),
+    )
+    workspace = mocker.Mock()
+    workspace.observations.rehydrate = mocker.AsyncMock()
+
+    async def run() -> None:
+        capability = build_observation_rehydration(cast(WorkspaceSession, workspace))
+        for conversation_id, history in (
+            (first, first_history),
+            (first, first_history),
+            (second, second_history),
+            (empty, (_build_history(UserPromptPart(content='Continue.')),)),
+        ):
+            context = RunContext(deps=None, run_id=RunId.new(), conversation_id=conversation_id)
+            assert await capability.processor(context, history) is history
+
+    asyncio.run(run())
+
+    assert [awaited.args for awaited in workspace.observations.rehydrate.await_args_list] == [
+        ((requests['read.py'], requests['envelope.py']),),
+        ((requests['edit.py'],),),
+    ]
+
+
 def test_provider_rehydration_verifies_digests_and_retention(tmp_path: Path, mocker: MockerFixture) -> None:
     async def run() -> tuple[WorkspaceRehydrationReport, WorkspaceRehydrationReport]:
         for index in range(257):
@@ -144,6 +188,10 @@ def test_provider_rehydration_verifies_digests_and_retention(tmp_path: Path, moc
 
     assert retained == WorkspaceRehydrationReport(restored=257, stale=4, skipped=1)
     assert collided == WorkspaceRehydrationReport(restored=0, stale=1, skipped=0)
+
+
+def _build_history(*parts: ToolReturnPart | UserPromptPart) -> AgentMessage:
+    return AgentMessage(role='request', parts=parts)
 
 
 def _build_request(path: str, content: str, *, end: int = 1) -> WorkspaceRehydrationRequest:

@@ -3,6 +3,7 @@ mod directory_read;
 mod directory_tree;
 mod error;
 mod evidence;
+mod file_diff;
 mod file_mutations;
 mod file_read;
 mod hashline;
@@ -38,11 +39,14 @@ pub(crate) use directory_read::{list_directory, read_directory_tree};
 pub(crate) use directory_tree::{WorkspaceDirectoryTreeLine, WorkspaceDirectoryTreeRead};
 pub(crate) use error::WorkspaceError;
 pub(crate) use evidence::observe_source_lines;
+pub(crate) use file_diff::{DiffRow, DiffRowKind, FileDiff, compute_file_diff};
 pub(crate) use file_mutations::{delete_text_file, move_text_file, write_text_file};
 pub(crate) use file_read::{read_bytes, read_file};
 pub(crate) use hashline::apply_hashline;
 pub(crate) use journal::recover;
-pub(crate) use patch::{apply_patch_operations, parse_apply_patch, parse_structured_patch};
+pub(crate) use patch::{
+    apply_patch_operations, list_patch_paths, parse_apply_patch, parse_structured_patch,
+};
 pub(crate) use python::NativeWorkspace;
 pub(crate) use rehydration::{RehydrationStatus, rehydrate_observation};
 pub(crate) use replace::replace_text;
