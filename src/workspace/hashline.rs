@@ -14,7 +14,7 @@ use crate::workspace::journal::{
 };
 use crate::workspace::workflows::{build_edit_result, record_post_edit};
 use crate::workspace::{
-    EditResult, FileChange, PostEditSource, WorkspaceError, ensure_current_file,
+    EditResult, FileChange, PostEditSource, WorkspaceError, compute_file_diff, ensure_current_file,
     replace_path_atomically,
 };
 
@@ -187,6 +187,10 @@ fn build_file_change(
     file_generation: u64,
     revision: u64,
 ) -> FileChange {
+    let final_source = match file.remove {
+        true => "",
+        false => &file.final_source,
+    };
     FileChange {
         path: file.path.clone(),
         operation: operation.to_owned(),
@@ -196,5 +200,6 @@ fn build_file_change(
         observation,
         file_generation,
         revision,
+        diff: Some(compute_file_diff(&file.current.source, final_source)),
     }
 }

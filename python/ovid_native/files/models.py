@@ -149,12 +149,31 @@ class WorkspaceMoveRequest(BaseModel):
     destination: str = Field(min_length=1)
 
 
+class WorkspaceDiffRow(BaseModel):
+    """`line_number` counts in the old text for a removed row, and in the new text for an added row."""
+
+    kind: Literal['removed', 'added']
+    line_number: int = Field(ge=1)
+    text: str
+
+
+class WorkspaceFileDiff(BaseModel):
+    """`rows` holds at most 200 changed rows and 16 KiB of text. The counts include the rows above these limits."""
+
+    removed_lines: int = Field(ge=0)
+    added_lines: int = Field(ge=0)
+    rows: tuple[WorkspaceDiffRow, ...]
+
+
 class WorkspaceFileChange(WorkspacePathChange):
     operation: Literal['create', 'update', 'delete', 'move']
     before_sha256: str | None = None
     after_sha256: str | None = None
     observation: WorkspaceObservationReceipt | None = None
     file_generation: int = Field(ge=1)
+    diff: WorkspaceFileDiff | None = Field(
+        default=None, description='Null when the provider gives no diff, or when the old file is not a readable text.'
+    )
 
 
 class WorkspacePostEditSource(BaseModel):

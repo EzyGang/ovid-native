@@ -91,6 +91,17 @@ def test_edit_content_reports_fuzzy_matches_and_unrendered_changes(tmp_path: Pat
     )
     assert cast(str, patched.content).startswith('[source.txt]')
     assert cast(str, patched.content).endswith('\n\ndelete: old.txt')
+    assert [change['diff'] for change in patched.metadata['changes']] == [
+        {
+            'removed_lines': 1,
+            'added_lines': 1,
+            'rows': [
+                {'kind': 'removed', 'line_number': 2, 'text': 'return result'},
+                {'kind': 'added', 'line_number': 2, 'text': 'return 1'},
+            ],
+        },
+        {'removed_lines': 1, 'added_lines': 0, 'rows': [{'kind': 'removed', 'line_number': 1, 'text': 'old'}]},
+    ]
     asyncio.run(workspace.close())
 
 

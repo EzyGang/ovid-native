@@ -9,6 +9,7 @@ use crate::workspace::{
 };
 
 mod directory_tree;
+mod file_diff;
 mod hashline;
 mod hashline_rejection;
 mod journal;

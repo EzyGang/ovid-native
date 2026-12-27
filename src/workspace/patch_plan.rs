@@ -8,11 +8,11 @@ use ovid_native_core::{
 };
 
 use crate::files::MutationContext;
-use crate::workspace::WorkspaceError;
 use crate::workspace::journal::JournalEntry;
 use crate::workspace::patch::{PatchOperation, PatchOperationKind};
 use crate::workspace::unified_diff::apply_unified_diff;
 use crate::workspace::workflows::{find_edit_span, load_complete_file, load_current};
+use crate::workspace::{FileDiff, WorkspaceError, compute_file_diff};
 
 #[derive(Debug)]
 pub(super) enum PreparedOperation {
@@ -29,11 +29,13 @@ pub(super) enum PreparedOperation {
         bytes: Vec<u8>,
         changed: Option<LineRange>,
         carried: Option<Box<(Authorization, EditSpan)>>,
+        diff: FileDiff,
     },
     Delete {
         path: String,
         target: PathBuf,
         before: String,
+        diff: FileDiff,
     },
 }
 
@@ -83,6 +85,7 @@ impl PreparedOperation {
                 path,
                 target,
                 before,
+                ..
             } => (
                 JournalEntry::new("delete", path, None, Some(before.clone()), None),
                 Some(target),
@@ -183,6 +186,7 @@ impl PatchOperation {
             .transpose()?;
         let carried = find_edit_span(&current.source, &text.source)
             .map(|span| Box::new((authorization, span)));
+        let diff = compute_file_diff(&current.source, &text.source);
         Ok(PreparedOperation::Update {
             path: self.path.clone(),
             target,
@@ -192,6 +196,7 @@ impl PatchOperation {
             bytes,
             changed,
             carried,
+            diff,
         })
     }
 
@@ -206,11 +211,12 @@ impl PatchOperation {
                 self.path
             )));
         }
-        let (target, _, before) = load_complete_file(workspace, &self.path, &context.policy)?;
+        let (target, current, before) = load_complete_file(workspace, &self.path, &context.policy)?;
         Ok(PreparedOperation::Delete {
             path: self.path.clone(),
             target,
             before,
+            diff: compute_file_diff(&current.source, ""),
         })
     }
 }

@@ -7,8 +7,8 @@ use crate::workspace::journal::{MutationJournal, begin_mutation, finish_mutation
 use crate::workspace::patch_plan::PreparedOperation;
 use crate::workspace::workflows::{build_edit_result, record_edit};
 use crate::workspace::{
-    EditResult, FileChange, PostEditSource, WorkspaceError, create_file, move_file_noclobber,
-    replace_path_atomically,
+    EditResult, FileChange, PostEditSource, WorkspaceError, compute_file_diff, create_file,
+    move_file_noclobber, replace_path_atomically,
 };
 
 pub(super) fn commit_patch(
@@ -99,8 +99,9 @@ fn commit_patch_operation(
             context.ensure_active()?;
             create_file(workspace.root(), &path, &text.serialize(), create_parents)?;
             let after = compute_sha256(text.source.as_bytes());
+            let diff = compute_file_diff("", &text.source);
             let (change, post) = record_edit(workspace, &path, &text, None, None, &context.policy)?
-                .into_change(path.clone(), "create", None, None, after);
+                .into_change(path.clone(), "create", None, None, after, Some(diff));
             post_edit_sources.extend(post);
             changes.push(change);
             Ok(path)
@@ -114,6 +115,7 @@ fn commit_patch_operation(
             bytes,
             changed,
             carried,
+            diff,
         } => {
             context.ensure_active()?;
             replace_path_atomically(&target, &path, &before, &bytes)?;
@@ -143,6 +145,7 @@ fn commit_patch_operation(
                 destination_name,
                 Some(before),
                 after,
+                Some(diff),
             );
             post_edit_sources.extend(post);
             changes.push(change);
@@ -152,6 +155,7 @@ fn commit_patch_operation(
             path,
             target,
             before,
+            diff,
         } => {
             context.ensure_active()?;
             fs::remove_file(&target)
@@ -166,6 +170,7 @@ fn commit_patch_operation(
                 observation: None,
                 file_generation,
                 revision,
+                diff: Some(diff),
             });
             Ok(path)
         }

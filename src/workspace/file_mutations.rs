@@ -9,8 +9,8 @@ use crate::workspace::workflows::{
     build_edit_result, load_complete_file, load_current, record_edit,
 };
 use crate::workspace::{
-    EditResult, FileChange, PostEditSource, WorkspaceError, create_file, move_file_noclobber,
-    overwrite_path_atomically,
+    EditResult, FileChange, FileDiff, PostEditSource, WorkspaceError, compute_file_diff,
+    create_file, move_file_noclobber, overwrite_path_atomically,
 };
 
 pub(crate) fn write_text_file(
@@ -25,16 +25,16 @@ pub(crate) fn write_text_file(
     let _coordinator = workspace.acquire_write_guard()?;
     let mut text = NormalizedText::from_replacement(content);
     let exists = fs::symlink_metadata(workspace.root().join(&path)).is_ok();
-    let (operation, before) = if exists {
-        let before = overwrite_existing_file(workspace, &path, &mut text, context)?;
-        ("update", before)
+    let (operation, before, diff) = if exists {
+        let (before, diff) = overwrite_existing_file(workspace, &path, &mut text, context)?.unzip();
+        ("update", before, diff)
     } else {
         create_missing_file(workspace, &path, &text, context)?;
-        ("create", None)
+        ("create", None, Some(compute_file_diff("", &text.source)))
     };
     let after = compute_sha256(text.source.as_bytes());
     let change = record_edit(workspace, &path, &text, None, None, &context.policy)?
-        .into_change(path, operation, None, before, after);
+        .into_change(path, operation, None, before, after, diff);
     Ok(build_single_change_result(context, change))
 }
 
@@ -47,7 +47,7 @@ pub(crate) fn delete_text_file(
     let _coordinator = workspace.acquire_write_guard()?;
     context.ensure_active()?;
 
-    let (target, _, before) = load_complete_file(workspace, &path, &context.policy)?;
+    let (target, current, before) = load_complete_file(workspace, &path, &context.policy)?;
     context.ensure_active()?;
     fs::remove_file(&target)
         .map_err(|error| WorkspaceError::Write(format!("cannot delete {path}: {error}")))?;
@@ -64,6 +64,7 @@ pub(crate) fn delete_text_file(
             observation: None,
             file_generation,
             revision,
+            diff: Some(compute_file_diff(&current.source, "")),
         }],
         Vec::new(),
         None,
@@ -99,6 +100,7 @@ pub(crate) fn move_text_file(
         Some(destination),
         Some(before.clone()),
         before,
+        Some(FileDiff::default()),
     );
     Ok(build_single_change_result(context, change))
 }
@@ -108,7 +110,7 @@ fn overwrite_existing_file(
     path: &str,
     text: &mut NormalizedText,
     context: &MutationContext,
-) -> Result<Option<String>, WorkspaceError> {
+) -> Result<Option<(String, FileDiff)>, WorkspaceError> {
     let target = resolve_contained_file(workspace.root(), path)?;
     let before = match load_current(workspace, path, &context.policy) {
         Ok((_, current)) => {
@@ -117,7 +119,8 @@ fn overwrite_existing_file(
             if current.source.contains('\n') {
                 text.serialization.line_ending = current.serialization.line_ending;
             }
-            Some(compute_sha256(current.source.as_bytes()))
+            let diff = compute_file_diff(&current.source, &text.source);
+            Some((compute_sha256(current.source.as_bytes()), diff))
         }
         Err(WorkspaceError::Binary(_) | WorkspaceError::Encoding(_) | WorkspaceError::Limit(_)) => {
             None
