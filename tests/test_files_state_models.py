@@ -202,7 +202,7 @@ def test_partial_commit_publishes_landed_changes(tmp_path: Path, mocker: MockerF
     workspace = NativeWorkspaceSession(root=tmp_path)
     events: list[WorkspaceChangeEvent] = []
     subscription = workspace.change_events.subscribe(events.append)
-    native_change = ('landed.txt', 'create', None, None, None, None, 2, 2)
+    native_change = ('landed.txt', 'create', None, None, None, None, 2, 2, None)
     native_error = _native.NativeWorkspacePartialCommitError(
         'partial',
         ['landed.txt'],

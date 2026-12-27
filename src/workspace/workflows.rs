@@ -8,7 +8,7 @@ use ovid_native_core::{
 
 use crate::files::MutationContext;
 use crate::workspace::read_ranges::{ReadBudget, render_bounded};
-use crate::workspace::{EditResult, FileChange, PostEditSource, WorkspaceError};
+use crate::workspace::{EditResult, FileChange, FileDiff, PostEditSource, WorkspaceError};
 
 pub(crate) struct RecordedEdit {
     file_generation: u64,
@@ -219,6 +219,7 @@ impl RecordedEdit {
         destination: Option<String>,
         before_sha256: Option<String>,
         after_sha256: String,
+        diff: Option<FileDiff>,
     ) -> (FileChange, Option<PostEditSource>) {
         let change = FileChange {
             path,
@@ -229,6 +230,7 @@ impl RecordedEdit {
             observation: self.post.as_ref().map(|source| source.observation.clone()),
             file_generation: self.file_generation,
             revision: self.revision,
+            diff,
         };
         (change, self.post)
     }

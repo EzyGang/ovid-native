@@ -41,12 +41,12 @@ def test_write_creates_then_overwrites_and_applies_the_parent_policy(tmp_path: P
 
 
 @pytest.mark.parametrize(
-    ('old', 'has_old_digest'),
+    ('old', 'is_text'),
     ((b'unread\n', True), (b'\x00\xff', False), (b'\xff\n', False), (b'above the limit\n', False)),
     ids=('text', 'binary', 'invalid_utf8', 'above_the_limit'),
 )
 def test_write_overwrites_a_file_that_was_never_read_and_keeps_its_permissions(
-    tmp_path: Path, old: bytes, has_old_digest: bool
+    tmp_path: Path, old: bytes, is_text: bool
 ) -> None:
     async def run() -> None:
         source = tmp_path / 'source.sh'
@@ -61,7 +61,8 @@ def test_write_overwrites_a_file_that_was_never_read_and_keeps_its_permissions(
         change = written.changes[0]
         assert source.read_bytes() == b'new\n'
         assert source.stat().st_mode == mode
-        assert (change.operation, change.before_sha256 is not None) == ('update', has_old_digest)
+        assert (change.operation, change.before_sha256 is not None) == ('update', is_text)
+        assert (change.diff is not None) == is_text
         assert change.observation is not None
 
     asyncio.run(run())

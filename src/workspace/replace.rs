@@ -6,7 +6,7 @@ use ovid_native_core::{LineRange, NormalizedText, Workspace, compute_sha256};
 use crate::files::{EditPolicy, MutationContext};
 use crate::workspace::text_similarity::compute_similarity;
 use crate::workspace::workflows::{build_edit_result, find_edit_span, load_current, record_edit};
-use crate::workspace::{EditResult, WorkspaceError, replace_path_atomically};
+use crate::workspace::{EditResult, WorkspaceError, compute_file_diff, replace_path_atomically};
 
 pub(crate) fn replace_text(
     workspace: &Workspace,
@@ -78,6 +78,7 @@ pub(crate) fn replace_text(
     let changed_lines =
         find_changed_line_range(&current.source, selected, &new, replacement.count_lines());
     let span = find_edit_span(&current.source, &replacement.source);
+    let diff = compute_file_diff(&current.source, &replacement.source);
     let (change, post) = record_edit(
         workspace,
         &path,
@@ -86,7 +87,7 @@ pub(crate) fn replace_text(
         span.map(|span| (&authorization, span)),
         &context.policy,
     )?
-    .into_change(path, "update", None, Some(before), after);
+    .into_change(path, "update", None, Some(before), after, Some(diff));
 
     Ok(build_edit_result(
         context,
