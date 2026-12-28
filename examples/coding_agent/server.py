@@ -26,12 +26,9 @@ async def serve(root: Path, *, state: Path, config: OvidConfig, model_factory: M
     store = SqliteStore(state / 'conversations.db')
     snapshots = GitSnapshotStore(state / 'snapshots', excluded_folders=(state,))
     undo_hook = SnapshotHook[None](store=snapshots, root=root, record=store.record_snapshot)
-    store.run_ended = undo_hook.finish_run
     undo = UndoCommand(root=root, store=store, snapshots=snapshots)
     events = ServerEventHub()
-    background = BackgroundChildRuns(
-        history_store=store, store_for=lambda _: store, events=events, shutdown_grace_seconds=5
-    )
+    background = BackgroundChildRuns(history_store=store, events=events, shutdown_grace_seconds=5)
 
     workspace = NativeWorkspaceSession(root=root)
     try:
@@ -39,13 +36,18 @@ async def serve(root: Path, *, state: Path, config: OvidConfig, model_factory: M
             AgentFactory(config=config, model_factory=model_factory),
             root=root,
             workspace=workspace,
-            store=store,
             background=background,
             undo_hook=undo_hook,
         )
         server = create_stdio_server(
             agents=(
-                AgentRegistration(id='coding', description='Coding agent', agent=agent, dependencies=get_dependencies),
+                AgentRegistration(
+                    id='coding',
+                    description='Coding agent',
+                    agent=agent,
+                    dependencies=get_dependencies,
+                    session_hooks=(undo_hook,),
+                ),
             ),
             commands=(CommandRegistration(id='undo', description='Undo the last file changes', handler=undo),),
             authorize=allow_parent_process,

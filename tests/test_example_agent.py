@@ -9,7 +9,7 @@ import pytest
 from example_client import EXAMPLES, open_client, open_process
 from ovid_core.messages import AgentMessage, ToolReturnPart, UserPromptPart
 from ovid_core.testing import ScriptedModel
-from ovid_core.tools import ToolCallApproved, ToolCallDenied
+from ovid_core.tools import ToolCallApproved, ToolCallDenied, ToolCallReturned
 from pydantic import JsonValue
 from pytest_mock import MockerFixture
 
@@ -118,6 +118,25 @@ def test_denied_command_does_not_run(tmp_path: Path, project: Path, mocker: Mock
 
     assert get_tool_results(model.requests[-1]) == [('shell', 'denied', 'No marker.')]
     assert not (project / 'marker').exists()
+
+
+def test_question_waits_for_the_answer_of_the_user(tmp_path: Path, project: Path, mocker: MockerFixture) -> None:
+    del project
+    model = ScriptedModel(('ask_user', {'question': 'Which limit?'}, 'ask-1'), 'The limit becomes 5.')
+
+    async def scenario() -> None:
+        async with open_client(tmp_path, mocker, model) as client:
+            paused = await client.run('Change the limit.')
+            assert paused.requests is not None
+            assert [(call.tool_name, call.kind) for call in paused.requests.calls] == [('ask_user', 'question')]
+            answers = {'ask-1': ToolCallReturned(value='5')}
+            result = await client.run(answers=answers, conversation_id=paused.conversation_id)
+
+        assert result.output == 'The limit becomes 5.'
+
+    asyncio.run(scenario())
+
+    assert get_tool_results(model.requests[-1]) == [('ask_user', 'success', '5')]
 
 
 def test_shell_reports_the_exit_code_and_a_timeout(tmp_path: Path, project: Path, mocker: MockerFixture) -> None:
@@ -270,6 +289,26 @@ def test_conversation_continues_in_a_new_process(tmp_path: Path, project: Path) 
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize(
+    ('provider', 'missing', 'reason'),
+    (('openai', 'OPENAI_API_KEY', 'OPENAI_API_KEY'), ('opnai', '', "the provider 'opnai' is unknown")),
+)
+def test_command_line_names_the_reason_when_the_model_cannot_be_built(
+    tmp_path: Path, project: Path, provider: str, missing: str, reason: str
+) -> None:
+    environment = {name: value for name, value in os.environ.items() if name != missing}
+    refused = subprocess.run(
+        (sys.executable, '-m', 'coding_agent', provider, 'model', '--root', project, '--state', tmp_path / 'state'),
+        env={**environment, 'PYTHONPATH': str(EXAMPLES)},
+        capture_output=True,
+        text=True,
+    )
+
+    assert refused.returncode == 2
+    assert reason in refused.stderr
+    assert 'Traceback' not in refused.stderr
+
+
 def test_command_line_serves_the_agent_with_the_key_of_the_environment(
     tmp_path: Path, project: Path, mocker: MockerFixture
 ) -> None:
@@ -284,11 +323,3 @@ def test_command_line_serves_the_agent_with_the_key_of_the_environment(
         assert [command.id for command in initialized.commands] == ['undo']
 
     asyncio.run(scenario())
-
-    environment = {name: value for name, value in os.environ.items() if name != 'OPENAI_API_KEY'}
-    refused = subprocess.run(
-        (sys.executable, *arguments), env={**environment, 'PYTHONPATH': str(EXAMPLES)}, capture_output=True, text=True
-    )
-    assert refused.returncode == 2
-    assert 'OPENAI_API_KEY' in refused.stderr
-    assert 'Traceback' not in refused.stderr

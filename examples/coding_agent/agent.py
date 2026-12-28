@@ -3,10 +3,9 @@ import os
 from pathlib import Path
 
 from ovid_core.agents import AgentDefinition, AgentFactory, OvidAgent
-from ovid_core.capabilities import BaseCapability, CapabilityContributions
+from ovid_core.capabilities import AskUserCapability
 from ovid_core.child_runs import BackgroundChildRuns, ChildProfile, ChildRunCapability
 from ovid_core.compaction import CompactionCapability
-from ovid_core.credentials import SECRET_VARIABLES
 from ovid_core.hooks import BaseToolHook
 from ovid_core.policy import AgentUsageLimits
 from ovid_core.read import ReadCapability
@@ -15,7 +14,6 @@ from ovid_core.routing import ModelRef
 from ovid_core.services import AgentServices
 
 from coding_agent.shell import ShellTool
-from coding_agent.store import SqliteStore
 from ovid_native.discovery.operations import read_text_files
 from ovid_native.files import WorkspaceFilesCapability, WorkspaceFileSchemeHandler
 from ovid_native.search import SearchCapability
@@ -27,14 +25,13 @@ async def build_agent(
     *,
     root: Path,
     workspace: NativeWorkspaceSession,
-    store: SqliteStore,
     background: BackgroundChildRuns,
     undo_hook: BaseToolHook[None],
 ) -> OvidAgent[None, str]:
     """Build the agent. The `write`, `edit` and `shell` tools ask for approval, because each of them declares it."""
     project_rules = await read_project_rules(root)
     services = AgentServices((create_workspace_binding(workspace),))
-    redactor = SecretRedactor((name, os.environ[name]) for name in SECRET_VARIABLES & os.environ.keys())
+    redactor = SecretRedactor.from_environment(os.environ)
 
     explorer = await factory.build(
         AgentDefinition[None, str](
@@ -60,14 +57,13 @@ async def build_agent(
             instructions=('You are a coding agent. Run the tests of the project after a change.', *project_rules),
             capabilities=(
                 ReadCapability(),
+                AskUserCapability(),
                 SearchCapability(),
                 WorkspaceFilesCapability(),
-                BaseCapability(
-                    id='shell', contributions=CapabilityContributions(tools=(ShellTool(workspace.command),))
-                ),
-                ChildRunCapability(profiles=(profile,), store_for=lambda _: store, background=background),
+                ChildRunCapability(profiles=(profile,), background=background),
                 CompactionCapability(id='compaction', trigger_ratio=0.8, keep_tokens=20_000),
             ),
+            tools=(ShellTool(workspace.command),),
             hooks=(undo_hook,),
             services=services,
             redactor=redactor,
