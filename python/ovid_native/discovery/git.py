@@ -72,6 +72,33 @@ async def read_git_facts(
     )
 
 
+def render_git_facts(
+    facts: GitFacts,
+    *,
+    max_status: int = 20,
+    status_title: str = 'Git status at the start of this run (porcelain v1):',
+    withheld_text: str = (
+        'Git status: not read, because this folder is not trusted and its Git configuration can start programs.'
+    ),
+) -> str:
+    """Return the text for the model, or an empty text without facts. It shows the first `max_status` status lines."""
+    lines: list[str] = []
+    if facts.root:
+        lines.append(f'Git repository root: {facts.root}')
+    if facts.branch:
+        lines.append(f'Git branch: {facts.branch}')
+    if facts.status_withheld:
+        lines.append(withheld_text)
+    if facts.status:
+        lines += (status_title, *facts.status[:max_status])
+    if len(facts.status) > max_status:
+        lines.append(f'+{len(facts.status) - max_status} more')
+    if facts.recent_commits:
+        lines += ('Recent commits:', *facts.recent_commits)
+
+    return '\n'.join(lines)
+
+
 async def read_git_branch(folder: Path, *, timeout_seconds: float = 2.0) -> str | None:
     """Return the name of the current branch. This call starts no program of the repository."""
     return await _run_git(folder, 'rev-parse', '--abbrev-ref', 'HEAD', timeout_seconds=timeout_seconds)

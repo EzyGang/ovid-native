@@ -3,6 +3,7 @@ import logging
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from time import monotonic
+from typing import Self
 
 from ovid_core.artifacts import ArtifactStore
 from ovid_core.errors import ToolRetryError
@@ -30,6 +31,7 @@ class ShellJobs:
     The close of `workspace` kills its commands, so an application that builds its agents again gives the service a
     session of its own. `artifacts` saves the full output of each ended command, and a report shows the last
     `report_chars` of it. `publish` gets the events of the commands, for example `ServerEventHub.publish`.
+    The end of an `async with` block closes the service, and it must come before the close of `workspace`.
     """
 
     def __init__(
@@ -58,6 +60,12 @@ class ShellJobs:
         # Parallel tool calls start commands at the same time, and each start counts for the limit.
         self._start_lock = asyncio.Lock()
         self._is_closed = False
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        await self.aclose()
 
     def bind_report(self, report: ReportSink) -> None:
         self._report = report

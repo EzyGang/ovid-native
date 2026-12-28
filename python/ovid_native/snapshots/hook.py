@@ -37,8 +37,8 @@ class SnapshotHook[Deps](BaseToolHook[Deps], BaseSessionHook):
     run_end_has_time_limit = False
 
     def __init__(self, *, store: SnapshotStore, root: Path, record: Callable[[RunSnapshot], Awaitable[None]]) -> None:
-        self._store = store
-        self._root = root
+        self.store = store
+        self.root = root
         self._record = record
         self._snapshot_runs: dict[ConversationId, RunId] = {}
         self._unfinished: set[ConversationId] = set()
@@ -46,7 +46,7 @@ class SnapshotHook[Deps](BaseToolHook[Deps], BaseSessionHook):
 
     async def handle_tool_start(self, context: ToolExecutionContext[Deps], call: ToolCall) -> None:
         run = context.run
-        if can_change_files(call) and self._store.is_available(self._root):
+        if can_change_files(call) and self.store.is_available(self.root):
             async with self._lock:
                 if self._snapshot_runs.get(run.conversation_id) != run.run_id:
                     await self._take_snapshot(run.conversation_id, run.run_id, 'before')
@@ -75,7 +75,7 @@ class SnapshotHook[Deps](BaseToolHook[Deps], BaseSessionHook):
     async def _take_snapshot(
         self, conversation_id: ConversationId, run_id: RunId, stage: Literal['before', 'after']
     ) -> None:
-        snapshot_id = await self._store.snapshot(self._root)
+        snapshot_id = await self.store.snapshot(self.root)
         await self._record(
             RunSnapshot(conversation_id=conversation_id, run_id=run_id, stage=stage, snapshot_id=snapshot_id)
         )

@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import Any, cast
 
 from ovid_core.errors import ToolExecutionError
@@ -7,6 +8,7 @@ from ovid_core.tools.base import ToolExecutionContext
 from pydantic import JsonValue
 
 from ovid_native.files.byte_reads import WorkspaceBytesReadRequest
+from ovid_native.files.byte_sources import MissingFile, WorkspaceFileStream
 from ovid_native.files.edit_modes import EditModeState
 from ovid_native.files.models import ReadLineRange, WorkspaceDirectoryTreeReadRequest, WorkspaceFileReadRequest
 from ovid_native.files.read_results import (
@@ -24,8 +26,8 @@ from ovid_native.files.read_targets import (
     split_read_targets,
 )
 from ovid_native.files.tool_metadata import WorkspaceFilesToolMetadata
-from ovid_native.workspace.access import describe_paths
-from ovid_native.workspace.errors import WorkspaceError, WorkspaceLimitError, WorkspacePathError, WorkspaceReadError
+from ovid_native.workspace.access import describe_paths, is_outside_path
+from ovid_native.workspace.errors import WorkspaceError, WorkspacePathError, WorkspaceReadError
 from ovid_native.workspace.evidence import WorkspaceSourcePresentation, capture_source_presentation
 from ovid_native.workspace.models import WorkspaceFilesProvider
 
@@ -36,15 +38,25 @@ class WorkspaceFileSchemeHandler:
     The handler parses the native selectors itself. `:N` reads from line `N`, and `;` separates several targets.
     A text or directory read is a complete presentation within `limits.output_chars`, and it names its continuation.
     A text read records an observation receipt for the returned lines only. A format read records no receipt.
+    With `only_workspace`, no path outside `root` is opened. The provider refuses a symbolic link that leaves `root`.
     """
 
     id: str = 'ovid_native.files'
     scheme: str = 'file'
     spec: ResourceSpec = ResourceSpec(backing='file', selectors='opaque', immutable=False)
 
-    def __init__(self, *, provider: WorkspaceFilesProvider, state: EditModeState) -> None:
+    def __init__(
+        self,
+        *,
+        provider: WorkspaceFilesProvider,
+        state: EditModeState,
+        only_workspace: bool = False,
+        root: Path | None = None,
+    ) -> None:
         self._provider = provider
         self._state = state
+        self._only_workspace = only_workspace
+        self._root = root
 
     def get_prompt_doc(self) -> str | None:
         return None
@@ -82,11 +94,12 @@ class WorkspaceFileSchemeHandler:
     async def open_source(self, url: str, limits: ResourceLimits, context: ToolExecutionContext[Any]) -> ResourceSource:
         del context
         try:
+            self._check_path(url)
             file = await self._provider.read_bytes(WorkspaceBytesReadRequest(path=url, max_bytes=0, prefix=True))
         except WorkspacePathError as error:
-            return ResourceSource(name=url, size=0, data=_MissingFile(ResourceReadError('not_found', str(error))))
+            return ResourceSource(name=url, size=0, data=MissingFile(ResourceReadError('not_found', str(error))))
 
-        stream = _WorkspaceFileStream(provider=self._provider, path=file.path, max_bytes=limits.input_bytes)
+        stream = WorkspaceFileStream(provider=self._provider, path=file.path, max_bytes=limits.input_bytes)
         return ResourceSource(name=file.path, size=file.size, data=stream)
 
     async def _read_script_text(
@@ -99,6 +112,7 @@ class WorkspaceFileSchemeHandler:
         """Return the plain line text of one file, because a script needs the text without Hashline tags."""
         try:
             target = plan_read_target(parse_read_target(url, ranges), MAX_READ_LINES)
+            self._check_path(target.path)
             request = WorkspaceFileReadRequest(path=target.path, ranges=target.ranges, max_rendered_bytes=chars)
             result = await self._provider.read_file(request)
         except WorkspaceError as error:
@@ -157,6 +171,7 @@ class WorkspaceFileSchemeHandler:
         presentation: WorkspaceSourcePresentation,
         chars: int,
     ) -> RenderedReadTarget:
+        self._check_path(target.path)
         # The lines leave room for the `[path#TAG]` header and the notices, which name the path and the ranges.
         budget = max(0, chars - 3 * len(target.path) - 1200)
         request = WorkspaceFileReadRequest(path=target.path, ranges=target.ranges, max_rendered_bytes=budget)
@@ -174,42 +189,9 @@ class WorkspaceFileSchemeHandler:
 
         return render_file_read(result, presentation, target)
 
-
-class _WorkspaceFileStream:
-    def __init__(self, *, provider: WorkspaceFilesProvider, path: str, max_bytes: int) -> None:
-        self._provider = provider
-        self._path = path
-        self._max_bytes = max_bytes
-
-    async def read_head(self, size: int) -> bytes:
-        return await self._read_bytes(WorkspaceBytesReadRequest(path=self._path, max_bytes=size, prefix=True))
-
-    async def read(self) -> bytes:
-        return await self._read_bytes(WorkspaceBytesReadRequest(path=self._path, max_bytes=self._max_bytes))
-
-    async def _read_bytes(self, request: WorkspaceBytesReadRequest) -> bytes:
-        try:
-            result = await self._provider.read_bytes(request)
-        except WorkspaceLimitError as error:
-            raise ResourceReadError('too_large', str(error)) from error
-        except WorkspacePathError as error:
-            raise ResourceReadError('not_found', str(error)) from error
-
-        return result.data
-
-
-class _MissingFile:
-    """Give no head bytes, so the router reads the path as text, and fail a format read with `error`."""
-
-    def __init__(self, error: ResourceReadError) -> None:
-        self._error = error
-
-    async def read_head(self, size: int) -> bytes:
-        del size
-        return b''
-
-    async def read(self) -> bytes:
-        raise self._error
+    def _check_path(self, path: str) -> None:
+        if self._only_workspace and is_outside_path(path, self._root):
+            raise WorkspacePathError(f'this agent reads only files of the workspace, and {path} is outside of it')
 
 
 def _combine_targets(targets: tuple[RenderedReadTarget, ...]) -> tuple[str, WorkspaceFilesToolMetadata]:

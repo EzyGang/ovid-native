@@ -7,7 +7,8 @@ import pytest
 from ovid_core.adapters.pydantic_ai import PydanticAIToolsetAdapter
 from ovid_core.agents import AgentDefinition, AgentFactory
 from ovid_core.config.models import ModelConfig, OvidConfig
-from ovid_core.read import ReadCapability, ReadTool, ResourceLimits, ResourceRouter
+from ovid_core.errors import ToolExecutionError
+from ovid_core.read import ReadArguments, ReadCapability, ReadTool, ResourceLimits, ResourceReadError, ResourceRouter
 from ovid_core.routing.factory import ModelFactory
 from ovid_core.routing.models import ModelCapabilities, ModelHandle, ModelRef
 from ovid_core.services import AgentServices
@@ -19,6 +20,7 @@ from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
 from pytest_mock import MockerFixture
 from read_support import CoreRead
+from shell_support import build_context
 
 from ovid_native.files import (
     EditMode,
@@ -28,6 +30,7 @@ from ovid_native.files import (
     WorkspaceFileReadsCapability,
     WorkspaceFilesCapability,
 )
+from ovid_native.workspace.access import is_outside_path
 from ovid_native.workspace.operations import WorkspaceOperation
 from ovid_native.workspace.service import NativeWorkspaceSession, create_workspace_binding
 
@@ -99,6 +102,42 @@ def test_read_only_capability_serves_files_without_a_tool_or_a_change_operation(
 
     assert content == '[notes.txt]\n1:one'
     assert (contributions.tools, contributions.toolsets) == ((), ())
+
+
+def test_reads_of_the_workspace_only_open_nothing_outside_of_it(tmp_path: Path) -> None:
+    root, outside = tmp_path / 'root', tmp_path / 'outside'
+    for folder in (root, outside):
+        folder.mkdir()
+        (folder / 'notes.txt').write_text(f'{folder.name}\n')
+    (root / 'link').symlink_to(outside, target_is_directory=True)
+
+    async def run() -> None:
+        async with NativeWorkspaceSession(root=root) as workspace:
+            services = AgentServices((create_workspace_binding(workspace),))
+            capability = WorkspaceFileReadsCapability[None](only_workspace=True).bind(services)
+            [handler] = capability.contributions.resource_schemes
+            read = CoreRead(ReadTool[None](ResourceRouter(schemes=(handler,)), ResourceLimits()))
+
+            for path in ('notes.txt', f'{root.resolve().as_posix()}/notes.txt'):
+                assert (await read(path))[0] == '[notes.txt]\n1:root'
+            for path in (f'{outside}/notes.txt', str(outside), '../outside/notes.txt', 'link/notes.txt'):
+                with pytest.raises(ToolExecutionError, match='Could not read'):
+                    await read(path)
+            mixed, _ = await read(f'notes.txt; {outside}/notes.txt')
+            assert ('1:root' in mixed, '1:outside' in mixed) == (True, False)
+
+            source = await handler.open_source(f'{outside}/notes.txt', ResourceLimits(), build_context())
+            with pytest.raises(ResourceReadError, match='outside of it'):
+                await source.read()
+            script = build_context(script_call=True)
+            with pytest.raises(ToolExecutionError, match='outside of it'):
+                await read.tool.execute(script, ReadArguments(path=f'{outside}/notes.txt'))
+
+    asyncio.run(run())
+
+
+def test_a_path_is_outside_of_a_workspace_without_a_root_only_when_it_is_absolute() -> None:
+    assert [is_outside_path(path, None) for path in ('notes.txt', '/notes.txt', '\\notes.txt')] == [False, True, True]
 
 
 def test_bound_edit_call_keeps_captured_mode_and_policy_generation(tmp_path: Path) -> None:

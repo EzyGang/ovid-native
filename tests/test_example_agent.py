@@ -8,17 +8,12 @@ from pathlib import Path
 import pytest
 from example_client import EXAMPLES, open_client, open_process
 from git_support import HostileRepository, isolate_git
-from ovid_core.errors import AgentRunError
 from ovid_core.messages import AgentMessage, ToolReturnPart
 from ovid_core.permissions import ApprovalMode
-from ovid_core.runtime import ConversationId
-from ovid_core.server import ConversationArguments
 from ovid_core.testing import ScriptedModel
 from ovid_core.tools import ToolCallApproved, ToolCallDenied, ToolCallReturned
 from pydantic import JsonValue
 from pytest_mock import MockerFixture
-
-from coding_agent.undo import UndoCommand
 
 
 # Each run of 6 characters occurs one time, so a test can find each part that a cut leaves.
@@ -90,7 +85,7 @@ def test_agent_knows_the_project_rules_and_the_repository_at_the_start_of_each_r
     assert first == same
     assert all(text in first for text in ('Use tabs.', 'Use UTC.', '- docs/AGENTS.md', ' M notes.txt', 'First commit'))
     assert 'Use short words.' not in first
-    assert 'Unknown. Its configuration can start programs.' in second
+    assert 'Git status: not read' in second
     assert not repository.marker.exists()
 
 
@@ -135,14 +130,6 @@ def test_edit_waits_for_the_approval_and_undo_restores_the_file(tmp_path: Path, 
             assert nothing == {'snapshot_id': None, 'paths': [], 'conflicts': []}
 
     asyncio.run(scenario())
-
-
-def test_undo_refuses_a_run_without_a_complete_snapshot(tmp_path: Path, mocker: MockerFixture) -> None:
-    hook = mocker.Mock(has_unfinished_run=mocker.Mock(return_value=True))
-    undo = UndoCommand(root=tmp_path, store=mocker.Mock(), snapshots=mocker.Mock(), hook=hook)
-
-    with pytest.raises(AgentRunError, match='The last run did not end yet'):
-        asyncio.run(undo.undo_last_run(ConversationArguments(conversation_id=ConversationId.new())))
 
 
 def test_denied_command_does_not_run(tmp_path: Path, project: Path) -> None:

@@ -11,7 +11,6 @@ from ovid_core.child_runs import ChildProfile, ChildRunCapability
 from ovid_core.messages import AgentMessage, UserPromptPart
 from ovid_core.permissions import BlockedCommand, CommandBlocklist, PermissionPolicy
 from ovid_core.persistence import InMemoryConversationStore
-from ovid_core.policy import AgentUsageLimits
 from ovid_core.routing.models import ModelRef
 from ovid_core.server import (
     AgentRegistration,
@@ -71,7 +70,7 @@ def test_a_blocked_command_stays_blocked_in_each_place_that_can_run_it(tmp_path:
         child = await build_shell_agent(
             child_model, workspace, model=ModelRef(name='child'), capabilities=(shell,), permissions=policy
         )
-        profile = ChildProfile(name='worker', description='Works.', agent=child, limits=AgentUsageLimits())
+        profile = ChildProfile(name='worker', description='Works.', agent=child)
         capabilities = (
             shell,
             ShellJobsCapability[None](jobs=jobs, approval=NEVER),

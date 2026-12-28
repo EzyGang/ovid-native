@@ -83,7 +83,7 @@ format-and-lint = "task ruff && task ty-lint && task rust && task rust-lint && t
 ruff = "ruff format ./python/ovid_native ./tests ./benchmarks ./examples && ruff check ./python/ovid_native ./tests ./benchmarks ./examples --fix --unsafe-fixes"
 tests = "pytest ./tests -v"
 ruff-lint = "ruff check ./python/ovid_native ./tests ./benchmarks ./examples"
-ty-lint = "ty check ./python/ovid_native ./examples/coding_agent --extra-search-path ./examples"
+ty-lint = "ty check ./python/ovid_native ./examples/coding_agent ./examples/document_assistant --extra-search-path ./examples"
 
 rust = "cargo fmt --all"
 rust-lint = "cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings"
@@ -134,7 +134,7 @@ max-complexity = 6
 [tool.ruff.lint.isort]
 split-on-trailing-comma = false
 lines-after-imports = 2
-known-first-party = ["ovid_native", "coding_agent"]
+known-first-party = ["ovid_native", "coding_agent", "document_assistant"]
 
 [tool.ruff.lint.pyupgrade]
 # Preserve types, even if a file imports `from __future__ import annotations`.
