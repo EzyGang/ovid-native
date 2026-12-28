@@ -4,6 +4,7 @@ from typing import Unpack
 
 from ovid_core.artifacts import Artifact, ArtifactStore
 from ovid_core.errors import ToolExecutionError
+from ovid_core.tools.access import CallAccess
 from ovid_core.tools.base import ToolExecutionContext, ToolPresentation
 from ovid_core.tools.models import ToolApproval, ToolEffect, ToolResult
 from pydantic import Field, create_model
@@ -18,6 +19,7 @@ from ovid_native.shell._results import (
     list_notices,
     redact_execution,
 )
+from ovid_native.shell.access import describe_shell_call
 from ovid_native.shell.models import ShellArguments, ShellEnvironment, ShellLimits, ShellScriptResult
 from ovid_native.workspace.models import WorkspaceCommandProvider
 from ovid_native.workspace.toolsets import ToolText, WorkspaceTool
@@ -56,6 +58,10 @@ class ShellTool[Deps](WorkspaceTool[Deps, ShellArguments, ToolResult]):
         self.args_type = create_model('ShellArguments', __base__=ShellArguments, timeout_seconds=(int, timeout))
         self.description = self._build_description()
         super().__init__(**text)
+
+    async def describe_access(self, context: ToolExecutionContext[Deps], arguments: ShellArguments) -> CallAccess:
+        del context
+        return await describe_shell_call(arguments)
 
     async def execute(self, context: ToolExecutionContext[Deps], arguments: ShellArguments) -> ToolResult:
         artifact = (

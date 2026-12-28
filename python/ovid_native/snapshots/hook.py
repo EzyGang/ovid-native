@@ -3,7 +3,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Literal
 
-from ovid_core.hooks import BaseToolHook, ToolCall, ToolDecision
+from ovid_core.hooks import BaseToolHook, ToolCall
 from ovid_core.runtime import ConversationId, RunId
 from ovid_core.sessions import BaseSessionHook, RunEnd, SessionContext
 from ovid_core.tools import ToolExecutionContext
@@ -44,7 +44,7 @@ class SnapshotHook[Deps](BaseToolHook[Deps], BaseSessionHook):
         self._unfinished: set[ConversationId] = set()
         self._lock = asyncio.Lock()
 
-    async def handle_before_tool(self, context: ToolExecutionContext[Deps], call: ToolCall) -> ToolDecision | None:
+    async def handle_tool_start(self, context: ToolExecutionContext[Deps], call: ToolCall) -> None:
         run = context.run
         if can_change_files(call) and self._store.is_available(self._root):
             async with self._lock:
@@ -52,7 +52,6 @@ class SnapshotHook[Deps](BaseToolHook[Deps], BaseSessionHook):
                     await self._take_snapshot(run.conversation_id, run.run_id, 'before')
                     self._snapshot_runs[run.conversation_id] = run.run_id
                     self._unfinished.add(run.conversation_id)
-        return None
 
     async def handle_run_end(self, context: SessionContext, end: RunEnd) -> None:
         await self.finish_run(context.conversation_id, end.run_id)

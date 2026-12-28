@@ -1,8 +1,10 @@
 import asyncio
 
+from ovid_core.tools.access import CallAccess
 from ovid_core.tools.base import ToolExecutionContext, ToolPresentation
 from ovid_core.tools.models import ToolApproval, ToolEffect
 
+from ovid_native.ast.errors import AstProposalNotFoundError
 from ovid_native.ast.models import (
     AstMatch,
     AstRewriteApplyRequest,
@@ -16,6 +18,7 @@ from ovid_native.ast.models import (
     AstSearchToolContent,
     AstSearchToolResult,
 )
+from ovid_native.workspace.access import describe_paths, describe_search
 from ovid_native.workspace.evidence import (
     EditableSourceGroup,
     WorkspaceSourcePresenter,
@@ -57,6 +60,10 @@ class AstGrepTool[Deps](WorkspaceSourceTool[Deps, WorkspaceAstProvider, AstSearc
     script_result_type = AstSearchToolContent
     timeout_seconds = 30.0
 
+    async def describe_access(self, context: ToolExecutionContext[Deps], arguments: AstSearchRequest) -> CallAccess:
+        del context
+        return describe_search(arguments.scan.paths)
+
     async def execute(
         self,
         context: ToolExecutionContext[Deps],
@@ -84,6 +91,12 @@ class AstEditPreviewTool[Deps](
     effect = ToolEffect(kind='read', replay='safe')
     timeout_seconds = 30.0
 
+    async def describe_access(
+        self, context: ToolExecutionContext[Deps], arguments: AstRewritePreviewRequest
+    ) -> CallAccess:
+        del context
+        return describe_search(arguments.scan.paths)
+
     async def _build_content(self, arguments: AstRewritePreviewRequest) -> AstRewritePreviewToolContent:
         return AstRewritePreviewToolContent(preview=await self._provider.preview_rewrite(arguments))
 
@@ -100,6 +113,16 @@ class AstEditApplyTool[Deps](
     approval = ToolApproval(required=True, reason='Apply a staged structural rewrite to workspace files')
     effect = ToolEffect(kind='workspace_write', replay='unsafe')
     timeout_seconds = 30.0
+
+    async def describe_access(
+        self, context: ToolExecutionContext[Deps], arguments: AstRewriteApplyRequest
+    ) -> CallAccess:
+        del context
+        try:
+            paths = await self._provider.list_rewrite_paths(arguments.proposal_id)
+        except AstProposalNotFoundError:
+            return CallAccess()
+        return describe_paths(paths, 'write')
 
     async def execute(
         self, context: ToolExecutionContext[Deps], arguments: AstRewriteApplyRequest

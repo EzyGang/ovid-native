@@ -19,9 +19,9 @@ wIOTa
 # FFF and basic search limits describe different engine ceilings and defaults.
 nXyje
 # AST preview, FFF find and basic glob declare different tool operations, schemas, and effects; WorkspaceResultTool owns common execution.
-0-i3B
+H1paT
 # Replace/patch are distinct typed mutation dispatchers; _WorkspaceEditTool owns common execution.
-DAA88
+pN3lN
 # Glob/grep retain separate typed PyO3 exports over the shared request_operation.
 YrSBx
 # FFF/basic search register different export catalogues through the shared registration macro.

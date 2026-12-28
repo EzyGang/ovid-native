@@ -6,10 +6,11 @@ from ovid_core.errors import ToolExecutionError
 from ovid_core.messages import BinaryContent, TextContent
 from ovid_core.models import BaseModel
 from ovid_core.runtime import DeferredRunResult
-from ovid_core.tools import ToolEffect, ToolExecutionContext, ToolPresentation, ToolResult
+from ovid_core.tools import CallAccess, ToolEffect, ToolExecutionContext, ToolPresentation, ToolResult
 from pydantic import Field
 
 from ovid_native.files.byte_reads import WorkspaceBytesReadRequest
+from ovid_native.workspace.access import describe_paths
 from ovid_native.workspace.errors import WorkspaceError
 from ovid_native.workspace.models import WorkspaceFilesProvider
 from ovid_native.workspace.toolsets import ToolText, WorkspaceTool
@@ -52,6 +53,10 @@ class ViewImageTool[Deps](WorkspaceTool[Deps, ViewImageArguments, ToolResult]):
         self._agent = agent
         self._model = model
         self._max_bytes = max_bytes
+
+    async def describe_access(self, context: ToolExecutionContext[Deps], arguments: ViewImageArguments) -> CallAccess:
+        del context
+        return describe_paths((arguments.path,), 'read')
 
     async def execute(self, context: ToolExecutionContext[Deps], arguments: ViewImageArguments) -> ToolResult:
         del context

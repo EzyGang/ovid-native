@@ -6,6 +6,7 @@ from ovid_core.capabilities import AskUserCapability
 from ovid_core.child_runs import BackgroundChildRuns, ChildProfile, ChildRunCapability
 from ovid_core.compaction import CompactionCapability
 from ovid_core.hooks import BaseToolHook
+from ovid_core.permissions import ApprovalMode, PermissionPolicy, PermissionRule
 from ovid_core.policy import AgentUsageLimits
 from ovid_core.read import ReadCapability
 from ovid_core.redaction import SecretRedactor
@@ -22,6 +23,13 @@ from ovid_native.shell.jobs_capability import ShellJobsCapability
 from ovid_native.workspace.service import NativeWorkspaceSession, create_workspace_binding
 
 
+RULES = (
+    PermissionRule(tool='shell', match='git push*', verdict='deny'),
+    PermissionRule(tool='shell', match='git status*', verdict='allow'),
+    PermissionRule(path='docs/**', verdict='allow'),
+)
+
+
 async def build_agent(
     factory: AgentFactory,
     *,
@@ -30,11 +38,18 @@ async def build_agent(
     background: BackgroundChildRuns,
     jobs: ShellJobs,
     undo_hook: BaseToolHook[None],
+    mode: ApprovalMode,
 ) -> OvidAgent[None, str]:
-    """Build the agent. The tools that change a file or start a command ask for approval, because they declare it."""
     project_context = await build_project_context(root)
     services = AgentServices((create_workspace_binding(workspace),))
     redactor = SecretRedactor.from_environment(os.environ)
+    permissions = PermissionPolicy(
+        workspace=root,
+        mode=mode,
+        rules=RULES,
+        rule_names={'shell_start': 'shell'},
+        restricted_folders=('~/.ssh', '~/.aws'),
+    )
 
     explorer = await factory.build(
         AgentDefinition[None, str](
@@ -43,6 +58,7 @@ async def build_agent(
             output_type=str,
             instructions=('Find the answer in the files of the project. You cannot change files.', *project_context),
             capabilities=(ReadCapability(), SearchCapability(), WorkspaceFileReadsCapability()),
+            permissions=permissions,
             services=services,
             redactor=redactor,
         )
@@ -73,6 +89,7 @@ async def build_agent(
                 ),
             ),
             hooks=(undo_hook,),
+            permissions=permissions,
             services=services,
             redactor=redactor,
         )

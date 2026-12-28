@@ -1,6 +1,6 @@
 import pytest
+from ovid_core.tools.commands import CommandReading, PossibleCommand
 
-from ovid_native.command.models import CommandReading, PossibleCommand
 from ovid_native.command.reading import read_command
 
 
@@ -181,6 +181,8 @@ def test_the_command_that_another_program_runs_is_possible(command: str) -> None
         ('cd && rm x', 'rm', ('~/x',)),
         ('cd /tmp; pushd ../usr; sudo rm ./*', 'rm', ('/tmp/../usr/./*',)),
         ('cd /tmp; rm -r /etc', 'rm', ('-r', '/etc')),
+        ('cd /dev && cat x > sda', 'cat', ('/dev/x', '>', '/dev/sda')),
+        ('cd /dev; > sda', '', ('>', '/dev/sda')),
         ('{ x; } > /dev/sda', '', ('>', '/dev/sda')),
         ('A=1 x 2> log', 'x', ('>', 'log')),
     ),

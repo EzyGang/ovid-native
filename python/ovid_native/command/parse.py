@@ -1,3 +1,5 @@
+from ovid_core.tools.commands import FileRedirect, ShellWord
+
 from ovid_native import _native
 from ovid_native.command.errors import (
     CommandConfigurationError,
@@ -5,7 +7,7 @@ from ovid_native.command.errors import (
     CommandParseLimitError,
     CommandSyntaxError,
 )
-from ovid_native.command.models import CompoundCommand, FileRedirect, ParsedCommand, ShellWord, SimpleCommand
+from ovid_native.command.models import CompoundCommand, ParsedCommand, SimpleCommand
 from ovid_native.execution import NativeErrorTranslator
 from ovid_native.runtime import ensure_native_compatibility
 

@@ -3,6 +3,7 @@ from pathlib import Path
 from ovid_core.agents import AgentFactory
 from ovid_core.child_runs import BackgroundChildRuns
 from ovid_core.config import OvidConfig
+from ovid_core.permissions import ApprovalMode
 from ovid_core.routing import ModelFactory
 from ovid_core.server import (
     AgentRegistration,
@@ -24,7 +25,14 @@ from ovid_native.snapshots.hook import SnapshotHook
 from ovid_native.workspace.service import NativeWorkspaceSession
 
 
-async def serve(root: Path, *, state: Path, config: OvidConfig, model_factory: ModelFactory | None = None) -> None:
+async def serve(
+    root: Path,
+    *,
+    state: Path,
+    config: OvidConfig,
+    mode: ApprovalMode = 'ask',
+    model_factory: ModelFactory | None = None,
+) -> None:
     """Serve the agent for the project in `root` on stdin and stdout. `state` keeps what must survive a restart."""
     store = SqliteStore(state / 'conversations.db')
     snapshots = GitSnapshotStore(state / 'snapshots', excluded_folders=(state,))
@@ -43,6 +51,7 @@ async def serve(root: Path, *, state: Path, config: OvidConfig, model_factory: M
             background=background,
             jobs=jobs,
             undo_hook=undo_hook,
+            mode=mode,
         )
         undo_command = register_command(
             command_id='undo',

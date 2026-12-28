@@ -226,6 +226,8 @@ On Linux, `PR_SET_PDEATHSIG` stops the direct children of the host. macOS relies
 `ShellCapability` gives a model the tool `shell`. `ShellJobsCapability` gives it tools to start, read and stop commands in the background.
 The tools ask for approval by default. They remove the API keys of the model providers from the environment, and known secrets from the output.
 
+Each tool of Ovid Native tells the [permission policy](https://github.com/EzyGang/ovid-core/blob/main/docs/content/guides/control-permissions.md) of `ovid-core` which paths and commands its call reaches.
+
 `ShellJobs` keeps the background commands of all conversations. It reports the end of each command to its conversation, and it stops all commands when the server ends.
 
 [Read the shell guide](https://github.com/EzyGang/ovid-core/blob/main/docs/content/native/shell.md)

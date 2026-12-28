@@ -1,3 +1,4 @@
+from ovid_core.tools.access import CallAccess
 from ovid_core.tools.base import ToolExecutionContext, ToolPresentation
 from ovid_core.tools.models import ToolEffect
 
@@ -14,6 +15,7 @@ from ovid_native.search.models import (
     GrepToolRequest,
     GrepToolResult,
 )
+from ovid_native.workspace.access import describe_search
 from ovid_native.workspace.evidence import (
     EditableSourceGroup,
     WorkspaceSourcePresenter,
@@ -57,6 +59,10 @@ class GlobTool[Deps](WorkspaceResultTool[Deps, WorkspaceSearchProvider, GlobRequ
     effect = ToolEffect(kind='read', replay='safe')
     timeout_seconds = 5.0
 
+    async def describe_access(self, context: ToolExecutionContext[Deps], arguments: GlobRequest) -> CallAccess:
+        del context
+        return describe_search(arguments.patterns)
+
     async def _build_content(self, arguments: GlobRequest) -> GlobToolContent:
         return GlobToolContent(result=await self._provider.glob(arguments))
 
@@ -73,6 +79,10 @@ class GrepTool[Deps](WorkspaceSourceTool[Deps, WorkspaceSearchProvider, GrepTool
         'To search the full text of saved tool output, put its `artifact://<id>` addresses in scan.paths, without '
         'workspace paths.'
     )
+
+    async def describe_access(self, context: ToolExecutionContext[Deps], arguments: GrepToolRequest) -> CallAccess:
+        del context
+        return describe_search(arguments.scan.paths)
 
     async def execute(
         self,

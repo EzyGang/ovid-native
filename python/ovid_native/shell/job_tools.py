@@ -2,11 +2,13 @@ import asyncio
 from time import monotonic
 from typing import Unpack
 
+from ovid_core.tools.access import CallAccess
 from ovid_core.tools.base import ToolExecutionContext, ToolPresentation
 from ovid_core.tools.models import ToolApproval, ToolEffect, ToolResult
 
 from ovid_native.command.models import WorkspaceCommandJobRequest, WorkspaceCommandJobSnapshot
 from ovid_native.shell._results import cut_output, describe_limit
+from ovid_native.shell.access import describe_shell_call
 from ovid_native.shell.job import ShellJob, describe_saved_output, describe_state
 from ovid_native.shell.jobs import ShellJobs
 from ovid_native.shell.models import (
@@ -51,6 +53,10 @@ class ShellStartTool[Deps](WorkspaceTool[Deps, ShellStartArguments, ToolResult])
         )
         super().__init__(**text)
 
+    async def describe_access(self, context: ToolExecutionContext[Deps], arguments: ShellStartArguments) -> CallAccess:
+        del context
+        return await describe_shell_call(arguments, platform_shell=arguments.pty)
+
     async def execute(self, context: ToolExecutionContext[Deps], arguments: ShellStartArguments) -> ToolResult:
         job = await self._jobs.start(
             context,
@@ -86,6 +92,7 @@ class ShellStatusTool[Deps](WorkspaceTool[Deps, ShellStatusArguments, ToolResult
     args_type = ShellStatusArguments
     result_type = ToolResult
     effect = ToolEffect(kind='read', replay='safe')
+    access = CallAccess(complete=True)
 
     def __init__(self, *, jobs: ShellJobs, **text: Unpack[ToolText]) -> None:
         super().__init__(**text)
@@ -111,6 +118,7 @@ class ShellOutputTool[Deps](WorkspaceTool[Deps, ShellOutputArguments, ToolResult
     args_type = ShellOutputArguments
     result_type = ToolResult
     effect = ToolEffect(kind='read', replay='safe')
+    access = CallAccess(complete=True)
 
     def __init__(self, *, jobs: ShellJobs, limit: OutputLimit, max_wait_seconds: int, **text: Unpack[ToolText]) -> None:
         self._jobs = jobs
@@ -144,6 +152,8 @@ class ShellCancelTool[Deps](WorkspaceTool[Deps, ShellCancelArguments, ToolResult
     args_type = ShellCancelArguments
     result_type = ToolResult
     effect = ToolEffect(kind='external', replay='safe')
+    # The user approved the command when it started, and the end of it reaches nothing new.
+    access = CallAccess(complete=True)
 
     def __init__(self, *, jobs: ShellJobs, **text: Unpack[ToolText]) -> None:
         super().__init__(**text)
