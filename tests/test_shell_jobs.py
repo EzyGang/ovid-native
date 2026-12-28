@@ -216,9 +216,12 @@ def test_no_command_survives_the_service_and_no_new_one_starts(tmp_path: Path, k
     run_in_workspace(tmp_path, scenario)
 
 
-def test_a_service_without_commands_closes(tmp_path: Path) -> None:
+def test_the_end_of_a_block_closes_a_service_without_commands(tmp_path: Path) -> None:
     async def scenario(workspace: NativeWorkspaceSession) -> None:
-        await ShellJobs(workspace=workspace).aclose()
+        async with ShellJobs(workspace=workspace) as jobs:
+            pass
+        with pytest.raises(ShellJobError, match='no new background command can start'):
+            await start(jobs, 'exit 0')
 
     run_in_workspace(tmp_path, scenario)
 

@@ -249,7 +249,7 @@ It ignores the relative entries of `PATH` and each program in the folder `outsid
 
 `load_instruction_files()` from `ovid_native.discovery.instruction_files` finds and reads the rule files of a project, for example `AGENTS.md`, from the repository root down to a folder. `render_instruction_files()` makes one text for the model.
 
-`read_git_facts()` from `ovid_native.discovery.git` returns the branch, the changed files and the last commits. With `trusted=False`, Git starts no program that the repository configures.
+`read_git_facts()` from `ovid_native.discovery.git` returns the branch, the changed files and the last commits. With `trusted=False`, Git starts no program that the repository configures. `render_git_facts()` makes a text for the model.
 
 [Read the guide for project rules and Git facts](https://github.com/EzyGang/ovid-core/blob/main/docs/content/native/project.md)
 
@@ -291,7 +291,7 @@ Use ast-grep patterns to find code by structure. Preview each rewrite before app
 
 `GitSnapshotStore` from `ovid_native.snapshots.git` keeps the files of a workspace as commits in its own bare Git repository. It needs `git` on the `PATH` and never writes to the repository of the project.
 
-`SnapshotHook` takes a snapshot before the first tool call of a run that can change files, and one after the run. `plan_undo` takes these records, and finds the paths that the runs changed and the conflicts with later changes. Your application keeps the records and owns the undo command.
+`SnapshotHook` takes a snapshot before the first tool call of a run that can change files, and one after the run. Your application keeps these records. `undo_last_run` restores the files of the last run and refuses when somebody changed them later, and `build_undo_command` makes a server command of it. `plan_undo` finds the paths and the conflicts for an undo of your own.
 
 The store ignores the Git configuration of the project and the user, and each `GIT_*` variable. It runs no hooks and starts no Git process in a nested repository.
 
@@ -332,7 +332,7 @@ definition = AgentDefinition[None, str](
 )
 ```
 
-Pass the definition to an Ovid Core `AgentFactory`. Call `await workspace.close()` when the agent lifetime ends.
+Pass the definition to an Ovid Core `AgentFactory`. Call `await workspace.close()` when the agent lifetime ends, or open the session with `async with`.
 
 | Capability | ID | Agent tools |
 | --- | --- | --- |
@@ -342,6 +342,8 @@ Pass the definition to an Ovid Core `AgentFactory`. Call `await workspace.close(
 | `FffCapability` | `ovid_native.fff` | `find_files`, indexed `grep`, `multi_grep`, and optional `glob` |
 | `AstCapability` | `ovid_native.ast` | `ast_grep`, `ast_edit_preview`, and `ast_edit_apply` |
 | `ViewImageCapability` | `ovid_native.images` | `view_image` |
+| `ShellCapability` | `ovid_native.shell` | `shell` |
+| `ShellJobsCapability` | `ovid_native.shell_jobs` | `shell_start`, `shell_status`, `shell_output`, and `shell_cancel` |
 
 Capabilities share the workspace root, native handle, observations, and lifecycle. Agent construction fails when a required service is missing.
 
@@ -369,7 +371,9 @@ factory = AgentFactory(
 )
 ```
 
-[`examples/coding_agent`](examples/coding_agent/README.md) is a complete coding agent that uses only `ovid-core` and `ovid-native`. It has approvals, undo, a background agent, a SQLite store, and a stdio server.
+[`examples/coding_agent`](examples/coding_agent/README.md) is a complete coding agent that uses only `ovid-core` and `ovid-native`. It has approvals, undo, a background agent, a SQLite store, and a stdio server. [Build a coding agent](https://github.com/EzyGang/ovid-core/blob/main/docs/content/guides/build-a-coding-agent.md) builds it in small steps.
+
+[`examples/document_assistant`](examples/document_assistant/README.md) is an agent that writes no code. It answers questions about a folder of documents over HTTP, with the sources of each answer.
 
 ## Write your own capability
 

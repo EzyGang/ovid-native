@@ -2,6 +2,7 @@ import asyncio
 import secrets
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import Self
 
 from ovid_core.services import AgentServiceBinding
 
@@ -48,9 +49,7 @@ from ovid_native.workspace.policy import WorkspacePolicy, WorkspacePolicyState
 
 
 def create_workspace_binding(
-    session: WorkspaceSession,
-    *,
-    name: str = 'default',
+    session: WorkspaceSession, *, name: str = 'default'
 ) -> AgentServiceBinding[WorkspaceSession]:
     return AgentServiceBinding(
         ref=create_workspace_ref(name),
@@ -85,11 +84,8 @@ class NativeWorkspaceSession:
         rootless: bool = False,
         extensions: Sequence[WorkspaceExtensionFactory] = (),
     ) -> None:
-        self._operations = (
-            enabled_operations
-            if enabled_operations is not None
-            else WorkspaceOperation.get_native_defaults(has_view=view_provider is not None)
-        )
+        defaults = WorkspaceOperation.get_native_defaults(has_view=view_provider is not None)
+        self._operations = defaults if enabled_operations is None else enabled_operations
         providers = validate_edit_mode_providers(edit_mode_providers)
 
         self._native = create_native_workspace(root, error=WorkspaceConfigurationError, state_dir=state_dir)
@@ -110,13 +106,11 @@ class NativeWorkspaceSession:
             fff=fff_provider,
             view=view_provider,
         )
+        identity = NativeWorkspaceIdentity(
+            workspace=self._native, root=resolved_root, session_id=self._id, change_events=self._change_events
+        )
         self._services = NativeWorkspaceServices(
-            identity=NativeWorkspaceIdentity(
-                workspace=self._native,
-                root=resolved_root,
-                session_id=self._id,
-                change_events=self._change_events,
-            ),
+            identity=identity,
             operations=self._operations,
             overrides=overrides,
             ast_limits=ast_limits,
@@ -129,6 +123,12 @@ class NativeWorkspaceSession:
         self._close_lock = asyncio.Lock()
         self._extensions = NativeWorkspaceExtensions(self._operations)
         self._extensions.register(self, factories=extensions, edit_mode_providers=providers)
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        await self.close()
 
     @property
     def id(self) -> WorkspaceSessionId:

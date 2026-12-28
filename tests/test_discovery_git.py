@@ -8,7 +8,7 @@ import pytest
 from git_support import HostileRepository, isolate_git
 from pytest_mock import MockerFixture
 
-from ovid_native.discovery.git import GitFacts, read_git_facts
+from ovid_native.discovery.git import GitFacts, read_git_facts, render_git_facts
 
 
 PROGRAM = '<program>'
@@ -154,6 +154,26 @@ def test_a_usual_repository_without_trust_gives_all_facts(repository: HostileRep
     assert facts.status == ('## main', ' M notes.txt')
     assert [commit.partition(' ')[2] for commit in facts.recent_commits] == ['Second commit', 'First commit']
     assert latest.recent_commits == facts.recent_commits[:1]
+
+
+def test_rendered_facts_name_what_is_missing_and_limit_the_status() -> None:
+    facts = GitFacts(
+        root='/work', branch='main', status=('## main', ' M a.txt', ' M b.txt'), recent_commits=('1a2b First commit',)
+    )
+    withheld = GitFacts(root='/work', branch='main', status_withheld=True)
+
+    assert render_git_facts(facts, max_status=2, status_title='Status:').splitlines() == [
+        'Git repository root: /work',
+        'Git branch: main',
+        'Status:',
+        '## main',
+        ' M a.txt',
+        '+1 more',
+        'Recent commits:',
+        '1a2b First commit',
+    ]
+    assert render_git_facts(withheld, withheld_text='Not known.').splitlines()[2:] == ['Not known.']
+    assert render_git_facts(GitFacts()) == ''
 
 
 def test_a_trusted_folder_gives_all_facts_through_its_own_filter(repository: HostileRepository) -> None:

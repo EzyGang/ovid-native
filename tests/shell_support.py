@@ -48,10 +48,7 @@ def get_tool_returns(messages: tuple[AgentMessage, ...]) -> list[ToolReturnPart]
 
 def run_in_workspace[Result](folder: Path, scenario: Callable[[NativeWorkspaceSession], Awaitable[Result]]) -> Result:
     async def run() -> Result:
-        workspace = NativeWorkspaceSession(root=folder)
-        try:
+        async with NativeWorkspaceSession(root=folder) as workspace:
             return await scenario(workspace)
-        finally:
-            await workspace.close()
 
     return asyncio.run(run())

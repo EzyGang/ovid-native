@@ -1,5 +1,7 @@
+import os
 import re
 from collections.abc import Iterable
+from pathlib import Path
 from typing import Literal
 
 from ovid_core.tools.access import CallAccess, PathAccess, normalize_path_text
@@ -23,3 +25,11 @@ def get_literal_root(pattern: str, special: str) -> str:
     if literal == pattern:
         return pattern
     return literal[: literal.rfind('/') + 1] or '.'
+
+
+def is_outside_path(path: str, root: Path | None) -> bool:
+    """Tell whether an absolute path is not in `root`. The files provider keeps each relative path in the workspace."""
+    text = path.replace('\\', '/')
+    if not text.startswith('/') and not Path(text).is_absolute():
+        return False
+    return root is None or not Path(os.path.abspath(text)).is_relative_to(root)

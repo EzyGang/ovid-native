@@ -15,8 +15,13 @@ from ovid_native.workspace.operations import WorkspaceOperation
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class WorkspaceFileReadsCapability[Deps](WorkspaceCapability[Deps]):
-    """The `file` scheme of the `read` tool alone. No argument of this class can add a tool that changes a file."""
+    """The `file` scheme of the `read` tool alone. No argument of this class can add a tool that changes a file.
 
+    `only_workspace` refuses each path outside the workspace. Without it, the agent can read each file that the user
+    account can read, so set it when somebody else than this user talks to the agent.
+    """
+
+    only_workspace: bool = False
     id: str = field(default='ovid_native.file_reads', init=False)
     description: str = field(default='Workspace file reads for the read tool', init=False)
 
@@ -28,7 +33,9 @@ class WorkspaceFileReadsCapability[Deps](WorkspaceCapability[Deps]):
         return frozenset((WorkspaceOperation.FILES, WorkspaceOperation.OBSERVATIONS))
 
     def _contribute(self, session: WorkspaceSession) -> CapabilityContributions[Deps]:
-        handler = WorkspaceFileSchemeHandler(provider=session.files, state=session.edit_mode)
+        handler = WorkspaceFileSchemeHandler(
+            provider=session.files, state=session.edit_mode, only_workspace=self.only_workspace, root=session.root
+        )
         return CapabilityContributions(resource_schemes=(handler,))
 
 

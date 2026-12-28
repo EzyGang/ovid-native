@@ -1,7 +1,7 @@
 # Coding agent
 
 This example is a small coding agent that uses only `ovid-core` and `ovid-native`.
-Copy the folder and change it.
+Copy the folder and change it, or [build it in small steps](https://github.com/EzyGang/ovid-core/blob/main/docs/content/guides/build-a-coding-agent.md) with an explanation of each part.
 
 The agent can do these tasks:
 
@@ -66,17 +66,16 @@ The [server guide](https://github.com/EzyGang/ovid-core/blob/main/docs/content/a
 
 | File | Content |
 | --- | --- |
-| `agent.py` | The instructions, the tools and the capabilities of the two agents |
+| `agent.py` | The instructions, the tools, the capabilities and the permissions of the two agents |
 | `project.py` | The rules of the project and the Git facts for the instructions |
 | `server.py` | The parts that live as long as the process, and the stdio server |
-| `undo.py` | The `undo` command |
 | `store.py` | The conversations and the snapshot records in one SQLite file |
 | `__main__.py` | The command line |
 
 ## Choices that you make
 
 - **Tools:** `capabilities` in `agent.py` lists each tool group. Remove a line to remove its tools.
-- **Approvals:** `--approval` selects the mode: `ask` asks before each file change and each command, `write` asks only before the commands, and `yolo` asks for neither. `RULES` in `agent.py` denies `git push`, and allows `git status` and the changes in `docs`. A restricted folder asks in each mode. [Control permissions](https://github.com/EzyGang/ovid-core/blob/main/docs/content/guides/control-permissions.md) describes the policy and its limits.
+- **Approvals:** `--approval` selects the mode: `ask` asks before each file change and each command, `write` asks only before the commands, and `yolo` asks for neither. `build_permissions` in `agent.py` denies `git push`, and allows `git status` and the changes in `docs`. A restricted folder asks in each mode. [Control permissions](https://github.com/EzyGang/ovid-core/blob/main/docs/content/guides/control-permissions.md) describes the policy and its limits.
 - **Models:** The model `main` answers the user, and the model `explorer` works in the background. `__main__.py` gives both the same model. Select a cheaper one for `explorer`.
 - **Project rules:** `InstructionFilesRequest` in `project.py` lists the names of the rule files. Add the names that your users have.
 - **Summary:** `trigger_ratio` and `keep_tokens` of `CompactionCapability` tell when a summary replaces old messages, and how much stays.
@@ -90,7 +89,7 @@ The [server guide](https://github.com/EzyGang/ovid-core/blob/main/docs/content/a
 - A sandbox. A command that you approve can do everything that your user account can do.
 - Background commands after a restart. The server stops each of them when it ends.
 - An undo of the file changes that a background command makes after its run.
-- A limit for reads. The `read` tool can read each file that your user account can read. Only a restricted folder needs an answer.
+- A limit for reads. The `read` tool can read each file that your user account can read. Only a restricted folder needs an answer. `WorkspaceFileReadsCapability(only_workspace=True)` limits an agent that only reads.
 - A check whether you trust the project. The rules in its files go to the model. The Git facts are safe without trust: Git starts no program that the project configures.
 - Stored approvals. A `GrantStore` in the policy adds them.
 - A change of the conversation after an undo. The model still sees the messages about the changes.
