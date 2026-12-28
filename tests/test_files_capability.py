@@ -7,7 +7,7 @@ import pytest
 from ovid_core.adapters.pydantic_ai import PydanticAIToolsetAdapter
 from ovid_core.agents import AgentDefinition, AgentFactory
 from ovid_core.config.models import ModelConfig, OvidConfig
-from ovid_core.read import ReadCapability
+from ovid_core.read import ReadCapability, ReadTool, ResourceLimits, ResourceRouter
 from ovid_core.routing.factory import ModelFactory
 from ovid_core.routing.models import ModelCapabilities, ModelHandle, ModelRef
 from ovid_core.services import AgentServices
@@ -18,12 +18,14 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
 from pytest_mock import MockerFixture
+from read_support import CoreRead
 
 from ovid_native.files import (
     EditMode,
     EditModeToolset,
     ReadLineRange,
     WorkspaceFileReadRequest,
+    WorkspaceFileReadsCapability,
     WorkspaceFilesCapability,
 )
 from ovid_native.workspace.operations import WorkspaceOperation
@@ -80,6 +82,23 @@ def test_capability_binds_only_to_complete_workspace_and_requires_approval(tmp_p
         ToolApproval(required=True, reason='Modify workspace files'),
     )
     asyncio.run(workspace.close())
+
+
+def test_read_only_capability_serves_files_without_a_tool_or_a_change_operation(tmp_path: Path) -> None:
+    (tmp_path / 'notes.txt').write_text('one\n')
+    workspace = NativeWorkspaceSession(
+        root=tmp_path, enabled_operations=frozenset((WorkspaceOperation.FILES, WorkspaceOperation.OBSERVATIONS))
+    )
+    capability = WorkspaceFileReadsCapability[None]().bind(AgentServices((create_workspace_binding(workspace),)))
+    contributions = capability.contributions
+
+    [handler] = contributions.resource_schemes
+    read = CoreRead(ReadTool[None](ResourceRouter(schemes=(handler,)), ResourceLimits()))
+    content, _ = asyncio.run(read('notes.txt'))
+    asyncio.run(workspace.close())
+
+    assert content == '[notes.txt]\n1:one'
+    assert (contributions.tools, contributions.toolsets) == ((), ())
 
 
 def test_bound_edit_call_keeps_captured_mode_and_policy_generation(tmp_path: Path) -> None:

@@ -2,6 +2,7 @@ import asyncio
 import importlib
 import inspect
 import pkgutil
+from dataclasses import fields
 from pathlib import Path
 from typing import Any, cast
 
@@ -44,7 +45,12 @@ def test_every_concrete_native_tool_declares_its_effect_and_namespaced_ids() -> 
 
     tools = {(tool.id, tool.__name__, tool.effect) for tool in collect_native_subclasses(BaseTool)}
     toolsets = {toolset.id for toolset in collect_native_subclasses(BaseToolset) if 'id' in vars(toolset)}
-    capabilities = {cast('Any', capability)().id for capability in collect_native_subclasses(BaseCapability)}
+    capabilities = {
+        field.default
+        for capability in collect_native_subclasses(BaseCapability)
+        for field in fields(cast('Any', capability))
+        if field.name == 'id'
+    }
 
     assert tools == {
         ('ovid_native.search.glob', 'GlobTool', READ_SAFE),
@@ -61,6 +67,7 @@ def test_every_concrete_native_tool_declares_its_effect_and_namespaced_ids() -> 
         ('ovid_native.files.edit.apply_patch', 'ApplyPatchEditTool', WRITE_UNSAFE),
         ('ovid_native.files.edit.hashline', 'HashlineEditTool', WRITE_UNSAFE),
         ('ovid_native.ast.edit_apply', 'AstEditApplyTool', WRITE_UNSAFE),
+        ('ovid_native.images.view', 'ViewImageTool', READ_SAFE),
     }
     assert toolsets == {
         'ovid_native.files.edit_mode',
@@ -68,7 +75,14 @@ def test_every_concrete_native_tool_declares_its_effect_and_namespaced_ids() -> 
         'ovid_native.fff.source',
         'ovid_native.ast.source',
     }
-    assert capabilities == {'ovid_native.files', 'ovid_native.search', 'ovid_native.fff', 'ovid_native.ast'}
+    assert capabilities == {
+        'ovid_native.files',
+        'ovid_native.file_reads',
+        'ovid_native.search',
+        'ovid_native.fff',
+        'ovid_native.ast',
+        'ovid_native.images',
+    }
 
 
 def test_real_agent_tool_definitions_resolve_native_effects(tmp_path: Path, mocker: MockerFixture) -> None:

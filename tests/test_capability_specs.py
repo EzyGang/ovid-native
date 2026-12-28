@@ -16,13 +16,14 @@ from pytest_mock import MockerFixture
 
 from ovid_native.ast import AstCapability
 from ovid_native.fff import FffCapability
-from ovid_native.files import WorkspaceFilesCapability
+from ovid_native.files import WorkspaceFileReadsCapability, WorkspaceFilesCapability
 from ovid_native.search import SearchCapability
 from ovid_native.workspace.service import NativeWorkspaceSession, create_workspace_binding
 
 
 NATIVE_TYPES: tuple[type[BaseCapability[Any]], ...] = (
     WorkspaceFilesCapability,
+    WorkspaceFileReadsCapability,
     SearchCapability,
     FffCapability,
     AstCapability,
@@ -75,7 +76,9 @@ def run_agent(agent_factory: AgentFactory, root: Path) -> tuple[tuple[str, str],
     return asyncio.run(run())
 
 
-@pytest.mark.parametrize('name', ['ovid_native.files', 'ovid_native.search', 'ovid_native.fff', 'ovid_native.ast'])
+@pytest.mark.parametrize(
+    'name', ['ovid_native.files', 'ovid_native.file_reads', 'ovid_native.search', 'ovid_native.fff', 'ovid_native.ast']
+)
 def test_configuration_builds_native_capability(tmp_path: Path, mocker: MockerFixture, name: str) -> None:
     specs = (CapabilitySpecConfig(type=name),)
 

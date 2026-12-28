@@ -32,13 +32,12 @@ class UndoCommand:
     async def _undo(self, conversation_id: ConversationId) -> UndoPlan:
         recorded = await self._store.load_snapshots(conversation_id)
         for run_id in reversed(dict.fromkeys(snapshot.run_id for snapshot in recorded)):
-            stages = {snapshot.stage: snapshot.snapshot_id for snapshot in recorded if snapshot.run_id == run_id}
-            before = stages['before']
-            plan = await plan_undo(self._snapshots, root=self._root, runs=((before, stages.get('after')),))
-            if plan.conflicts:
+            run = [snapshot for snapshot in recorded if snapshot.run_id == run_id]
+            plan = await plan_undo(self._snapshots, root=self._root, snapshots=run)
+            if plan.snapshot_id is None or plan.conflicts:
                 return plan
 
-            await self._snapshots.restore(self._root, before, plan.paths)
+            await self._snapshots.restore(self._root, plan.snapshot_id, plan.paths)
             await self._store.remove_snapshots(run_id)
             if plan.paths:
                 return plan

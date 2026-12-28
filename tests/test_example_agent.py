@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from example_client import EXAMPLES, open_client, open_process
+from git_support import HostileRepository, isolate_git
 from ovid_core.messages import AgentMessage, ToolReturnPart, UserPromptPart
 from ovid_core.testing import ScriptedModel
 from ovid_core.tools import ToolCallApproved, ToolCallDenied
@@ -58,6 +59,33 @@ def test_agent_answers_a_question_about_a_file(tmp_path: Path, project: Path, mo
     assert 'app.py' in str(searched[2])
     assert 'limit = 1' in str(read[2])
     assert 'Use tabs.' in (model.instructions[0] or '')
+
+
+def test_agent_knows_the_project_rules_and_the_repository_at_the_start_of_each_run(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    isolate_git(mocker)
+    repository = HostileRepository(tmp_path / 'project')
+    for name, rule in (('AGENTS.md', 'Use tabs.'), ('CLAUDE.md', 'Use UTC.'), ('docs/AGENTS.md', 'Use short words.')):
+        path = repository.folder / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(rule)
+    model = ScriptedModel(('read', {'path': 'notes.txt'}), 'One.', 'Two.')
+
+    async def scenario() -> None:
+        async with open_client(tmp_path, mocker, model) as client:
+            await client.run('Read the notes.')
+            repository.configure({'filter.evil.clean': repository.program.as_posix()})
+            await client.run('Read them again.')
+
+    asyncio.run(scenario())
+
+    first, same, second = (instructions or '' for instructions in model.instructions)
+    assert first == same
+    assert all(text in first for text in ('Use tabs.', 'Use UTC.', '- docs/AGENTS.md', ' M notes.txt', 'First commit'))
+    assert 'Use short words.' not in first
+    assert 'Unknown. Its configuration can start programs.' in second
+    assert not repository.marker.exists()
 
 
 def test_edit_waits_for_the_approval_and_undo_restores_the_file(
@@ -183,7 +211,7 @@ def test_known_secret_never_reaches_the_model_or_the_client(
 
 
 def test_long_conversation_continues_with_a_summary(tmp_path: Path, project: Path, mocker: MockerFixture) -> None:
-    model = ScriptedModel('First.', 'SUMMARY', 'Second.', 'Third.')
+    model = ScriptedModel(('read', {'path': 'app.py'}), 'First.', 'SUMMARY', 'Second.', 'Third.')
     first = 'alpha ' * 60_000
 
     async def scenario() -> None:
@@ -196,8 +224,9 @@ def test_long_conversation_continues_with_a_summary(tmp_path: Path, project: Pat
 
     asyncio.run(scenario())
 
-    assert len(model.requests) == 4
-    for request in model.requests[2:]:
+    assert len(model.requests) == 5
+    for request in model.requests[3:]:
+        assert r'<read-files>\napp.py\n</read-files>' in str(request)
         assert 'SUMMARY' in str(request)
         assert first not in str(request)
 

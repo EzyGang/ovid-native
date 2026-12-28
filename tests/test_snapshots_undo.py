@@ -70,17 +70,20 @@ def test_hook_records_each_changing_run_once_and_the_plan_undoes_the_runs(tmp_pa
         ]
 
         ids = [item.snapshot_id for item in recorded]
-        runs = ((ids[0], ids[1]), (ids[2], ids[3]))
         (project / 'user.txt').write_text('three\n')
-        assert await plan_undo(store, root=project, runs=runs) == UndoPlan(snapshot_id=ids[0], paths=('a.txt', 'b.txt'))
+        plan = await plan_undo(store, root=project, snapshots=recorded)
+        assert plan == UndoPlan(snapshot_id=ids[0], paths=('a.txt', 'b.txt'))
 
         (project / 'b.txt').write_text('user\n')
-        plan = await plan_undo(store, root=project, runs=runs)
+        plan = await plan_undo(store, root=project, snapshots=recorded)
         assert plan == UndoPlan(snapshot_id=ids[0], paths=('a.txt', 'b.txt'), conflicts=('b.txt',))
-        assert await plan_undo(store, root=project, runs=((ids[2], None),)) == UndoPlan(
+        assert await plan_undo(store, root=project, snapshots=recorded[2:3]) == UndoPlan(
             snapshot_id=ids[2], paths=('b.txt', 'user.txt')
         )
-        assert await plan_undo(store, root=project, runs=()) == UndoPlan()
+        later = recorded[3].model_copy(update={'run_id': first})
+        plan = await plan_undo(store, root=project, snapshots=(*recorded[:2], later))
+        assert (plan.snapshot_id, plan.paths) == (ids[0], ('a.txt', 'b.txt', 'user.txt'))
+        assert await plan_undo(store, root=project, snapshots=()) == UndoPlan()
 
     asyncio.run(run())
 
