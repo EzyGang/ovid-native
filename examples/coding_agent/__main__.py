@@ -3,7 +3,7 @@ import asyncio
 from pathlib import Path
 
 from ovid_core.config import ModelConfig, OvidConfig
-from ovid_core.errors import CredentialError
+from ovid_core.errors import CredentialError, ModelResolutionError
 
 from coding_agent.server import serve
 
@@ -20,7 +20,7 @@ def main() -> None:
     config = OvidConfig(models={'main': model, 'explorer': model})
     try:
         asyncio.run(serve(arguments.root, state=arguments.state, config=config))
-    except CredentialError as error:
+    except (CredentialError, ModelResolutionError) as error:
         parser.error(str(error))
 
 

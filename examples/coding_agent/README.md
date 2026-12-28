@@ -8,6 +8,7 @@ The agent can do these tasks:
 - Read, search, edit and write the files of a project.
 - Run commands.
 - Ask for approval before each file change and each command.
+- Ask you a question when it cannot decide something.
 - Undo the last file changes.
 - Give a question about the code to a second agent that works in the background.
 - Follow the rules in the `AGENTS.md` files and the `CLAUDE.md` file of the project.
@@ -42,6 +43,8 @@ Send the answers with the `conversation_id` of that result:
 {"version": 1, "type": "run", "request_id": "2", "agent_id": "coding", "request": {"conversation_id": "<id>", "answers": {"<tool_call_id>": {"kind": "approved"}}}}
 ```
 
+A question of the agent also ends with `requests`. Its answer has the form `{"kind": "returned", "value": "<text>"}`.
+
 Send this line to undo the last file changes of a conversation:
 
 ```json
@@ -67,13 +70,13 @@ The [server guide](https://github.com/EzyGang/ovid-core/blob/main/docs/content/a
 
 ## Choices that you make
 
-- **Tools:** `capabilities` in `agent.py` lists each tool group. Remove a line to remove its tools.
+- **Tools:** `capabilities` in `agent.py` lists each tool group, and `tools` lists the single tools. Remove a line to remove its tools.
 - **Approvals:** The `write`, `edit` and `shell` tools ask by default. Set `AgentDefinition.tool_approval` to change this for all tools, or add a tool hook for a rule of your own.
 - **Models:** The model `main` answers the user, and the model `explorer` works in the background. `__main__.py` gives both the same model. Select a cheaper one for `explorer`.
 - **Project rules:** `InstructionFilesRequest` in `project.py` lists the names of the rule files. Add the names that your users have.
 - **Summary:** `trigger_ratio` and `keep_tokens` of `CompactionCapability` tell when a summary replaces old messages, and how much stays.
-- **Secrets:** The redactor knows the API keys of the model providers in the environment. Add your own secrets to it.
-- **Storage:** `SqliteStore` implements the store protocols of `ovid_core.persistence`. Write another class to use another database.
+- **Secrets:** The redactor knows the API keys of the model providers in the environment. Give the names of more variables to `extra_names`.
+- **Storage:** `SqliteStore` implements the store protocols of `ovid_core.persistence` with `ConversationLog`. Write another class to use another database.
 - **Interface:** `create_stdio_server` serves one parent process. `create_agent_app` from `ovid_core.server` serves HTTP.
 
 ## Not included

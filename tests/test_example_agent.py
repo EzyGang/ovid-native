@@ -8,11 +8,16 @@ from pathlib import Path
 import pytest
 from example_client import EXAMPLES, open_client, open_process
 from git_support import HostileRepository, isolate_git
+from ovid_core.errors import AgentRunError
 from ovid_core.messages import AgentMessage, ToolReturnPart
+from ovid_core.runtime import ConversationId
+from ovid_core.server import ConversationArguments
 from ovid_core.testing import ScriptedModel
-from ovid_core.tools import ToolCallApproved, ToolCallDenied
+from ovid_core.tools import ToolCallApproved, ToolCallDenied, ToolCallReturned
 from pydantic import JsonValue
 from pytest_mock import MockerFixture
+
+from coding_agent.undo import UndoCommand
 
 
 # Each run of 6 characters occurs one time, so a test can find each part that a cut leaves.
@@ -131,6 +136,14 @@ def test_edit_waits_for_the_approval_and_undo_restores_the_file(tmp_path: Path, 
     asyncio.run(scenario())
 
 
+def test_undo_refuses_a_run_without_a_complete_snapshot(tmp_path: Path, mocker: MockerFixture) -> None:
+    hook = mocker.Mock(has_unfinished_run=mocker.Mock(return_value=True))
+    undo = UndoCommand(root=tmp_path, store=mocker.Mock(), snapshots=mocker.Mock(), hook=hook)
+
+    with pytest.raises(AgentRunError, match='The last run did not end yet'):
+        asyncio.run(undo.undo_last_run(ConversationArguments(conversation_id=ConversationId.new())))
+
+
 def test_denied_command_does_not_run(tmp_path: Path, project: Path) -> None:
     model = ScriptedModel(('shell', {'command': 'echo x > marker'}, 'shell-1'), 'Understood.')
 
@@ -146,6 +159,25 @@ def test_denied_command_does_not_run(tmp_path: Path, project: Path) -> None:
 
     assert get_tool_results(model.requests[-1]) == [('shell', 'denied', 'No marker.')]
     assert not (project / 'marker').exists()
+
+
+def test_question_waits_for_the_answer_of_the_user(tmp_path: Path, project: Path) -> None:
+    del project
+    model = ScriptedModel(('ask_user', {'question': 'Which limit?'}, 'ask-1'), 'The limit becomes 5.')
+
+    async def scenario() -> None:
+        async with open_client(tmp_path, model) as client:
+            paused = await client.run('coding', 'Change the limit.')
+            assert paused.requests is not None
+            assert [(call.tool_name, call.kind) for call in paused.requests.calls] == [('ask_user', 'question')]
+            answers = {'ask-1': ToolCallReturned(value='5')}
+            result = await client.run('coding', answers=answers, conversation_id=paused.conversation_id)
+
+        assert result.output == 'The limit becomes 5.'
+
+    asyncio.run(scenario())
+
+    assert get_tool_results(model.requests[-1]) == [('ask_user', 'success', '5')]
 
 
 def test_shell_reports_the_exit_code_and_a_timeout(tmp_path: Path, project: Path) -> None:
@@ -291,6 +323,26 @@ def test_conversation_continues_in_a_new_process(tmp_path: Path, project: Path) 
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize(
+    ('provider', 'missing', 'reason'),
+    (('openai', 'OPENAI_API_KEY', 'OPENAI_API_KEY'), ('opnai', '', "the provider 'opnai' is unknown")),
+)
+def test_command_line_names_the_reason_when_the_model_cannot_be_built(
+    tmp_path: Path, project: Path, provider: str, missing: str, reason: str
+) -> None:
+    environment = {name: value for name, value in os.environ.items() if name != missing}
+    refused = subprocess.run(
+        (sys.executable, '-m', 'coding_agent', provider, 'model', '--root', project, '--state', tmp_path / 'state'),
+        env={**environment, 'PYTHONPATH': str(EXAMPLES)},
+        capture_output=True,
+        text=True,
+    )
+
+    assert refused.returncode == 2
+    assert reason in refused.stderr
+    assert 'Traceback' not in refused.stderr
+
+
 def test_command_line_serves_the_agent_with_the_key_of_the_environment(
     tmp_path: Path, project: Path, mocker: MockerFixture
 ) -> None:
@@ -305,11 +357,3 @@ def test_command_line_serves_the_agent_with_the_key_of_the_environment(
         assert [command.id for command in initialized.commands] == ['undo']
 
     asyncio.run(scenario())
-
-    environment = {name: value for name, value in os.environ.items() if name != 'OPENAI_API_KEY'}
-    refused = subprocess.run(
-        (sys.executable, *arguments), env={**environment, 'PYTHONPATH': str(EXAMPLES)}, capture_output=True, text=True
-    )
-    assert refused.returncode == 2
-    assert 'OPENAI_API_KEY' in refused.stderr
-    assert 'Traceback' not in refused.stderr

@@ -1,126 +1,105 @@
 import asyncio
 import sqlite3
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Callable, Sequence
 from contextlib import closing
 from pathlib import Path
 
 from ovid_core.errors import PersistenceError
-from ovid_core.journal import ConversationJournal, JournalEntry, RunEndedEntry, StepCommittedEntry
+from ovid_core.journal import ConversationJournal, JournalEntry
 from ovid_core.messages import AgentMessage
+from ovid_core.persistence import ConversationLog, ConversationRecord, decode_record, encode_record
 from ovid_core.runtime import ConversationId, RunId
 from ovid_core.tools import DeferredToolRequests
-from pydantic import TypeAdapter, ValidationError
 
 from ovid_native.snapshots.models import RunSnapshot
 
 
-_MESSAGES = TypeAdapter(tuple[AgentMessage, ...])
-_ENTRY = TypeAdapter(JournalEntry)
-_REQUESTS = TypeAdapter(DeferredToolRequests | None)
-
-
 class SqliteStore:
-    """Keep each conversation as an append-only list of records in one SQLite file.
+    """Keep the records of each conversation and the snapshots of its runs in one SQLite file.
 
-    `messages` adds to the history, `history` replaces it, `entry` is a journal entry, and the last `requests` holds
-    the calls that wait for an answer. SQLite syncs the file before each write returns.
+    `ConversationLog` of Ovid Core knows what the records mean. SQLite syncs the file before each write returns.
     """
 
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         self._path = path
-        self.run_ended: Callable[[ConversationId, RunId], Awaitable[None]] | None = None
-        with closing(sqlite3.connect(path)) as connection, connection:
-            connection.execute(
-                'CREATE TABLE IF NOT EXISTS records (id INTEGER PRIMARY KEY, conversation TEXT, kind TEXT, value TEXT)'
+        with closing(sqlite3.connect(path)) as connection:
+            connection.executescript(
+                'CREATE TABLE IF NOT EXISTS records (id INTEGER PRIMARY KEY, conversation TEXT, value TEXT);'
+                'CREATE INDEX IF NOT EXISTS by_conversation ON records (conversation, id);'
+                'CREATE TABLE IF NOT EXISTS snapshots (id INTEGER PRIMARY KEY, conversation TEXT, run TEXT, value TEXT)'
             )
-            connection.execute('CREATE INDEX IF NOT EXISTS by_conversation ON records (conversation, id)')
 
     async def load(self, conversation_id: ConversationId) -> tuple[AgentMessage, ...]:
-        return (await self.load_journal(conversation_id)).messages
+        return (await self._read(conversation_id)).history
 
     async def append(self, conversation_id: ConversationId, messages: tuple[AgentMessage, ...]) -> None:
-        if messages:
-            await self._write(conversation_id, ('messages', _MESSAGES.dump_json(messages)))
+        await self._change(conversation_id, lambda log: log.append_messages(messages))
 
     async def commit(
         self, conversation_id: ConversationId, messages: tuple[AgentMessage, ...], history: tuple[AgentMessage, ...]
     ) -> None:
-        records = [('messages', _MESSAGES.dump_json(messages))] if messages else []
-        if (*await self.load(conversation_id), *messages) != history:
-            records.append(('history', _MESSAGES.dump_json(history)))
-        await self._write(conversation_id, *records)
+        await self._change(conversation_id, lambda log: log.commit(messages, history))
 
     async def append_entries(self, conversation_id: ConversationId, entries: Sequence[JournalEntry]) -> None:
-        await self._write(conversation_id, *(('entry', _ENTRY.dump_json(entry)) for entry in entries))
-        for entry in entries:
-            if isinstance(entry, RunEndedEntry) and self.run_ended is not None:
-                await self.run_ended(conversation_id, entry.run_id)
+        await self._change(conversation_id, lambda log: log.append_entries(entries))
 
     async def load_journal(self, conversation_id: ConversationId) -> ConversationJournal:
-        rows = await self._read(conversation_id, 'messages', 'history', 'entry')
-
-        return await asyncio.to_thread(_build_journal, rows)
+        return (await self._read(conversation_id)).build_journal()
 
     async def load_deferred_requests(self, conversation_id: ConversationId) -> DeferredToolRequests | None:
-        rows = await self._read(conversation_id, 'requests')
-
-        return _REQUESTS.validate_json(rows[-1][1]) if rows else None
+        return (await self._read(conversation_id)).pending
 
     async def save_deferred_requests(self, conversation_id: ConversationId, requests: DeferredToolRequests) -> None:
-        await self._write(conversation_id, ('requests', _REQUESTS.dump_json(requests)))
+        await self._change(conversation_id, lambda log: log.set_pending(requests))
 
     async def clear_deferred_requests(self, conversation_id: ConversationId) -> None:
-        await self._write(conversation_id, ('requests', _REQUESTS.dump_json(None)))
+        await self._change(conversation_id, lambda log: log.set_pending(None))
 
     async def record_snapshot(self, snapshot: RunSnapshot) -> None:
-        await self._write(snapshot.conversation_id, ('snapshot', snapshot.model_dump_json().encode()))
+        values = (str(snapshot.conversation_id), str(snapshot.run_id), snapshot.model_dump_json())
+        await self._execute('INSERT INTO snapshots (conversation, run, value) VALUES (?, ?, ?)', values)
 
     async def load_snapshots(self, conversation_id: ConversationId) -> tuple[RunSnapshot, ...]:
-        rows = await self._read(conversation_id, 'snapshot')
+        query = 'SELECT value FROM snapshots WHERE conversation = ? ORDER BY id'
 
-        return tuple(RunSnapshot.model_validate_json(value) for _, value in rows)
+        return tuple(
+            RunSnapshot.model_validate_json(value) for (value,) in await self._execute(query, (str(conversation_id),))
+        )
 
     async def remove_snapshots(self, run_id: RunId) -> None:
-        await self._execute("DELETE FROM records WHERE kind = 'snapshot' AND value ->> 'run_id' = ?", [(str(run_id),)])
+        await self._execute('DELETE FROM snapshots WHERE run = ?', (str(run_id),))
 
-    async def _read(self, conversation_id: ConversationId, *kinds: str) -> list[tuple[str, str]]:
-        marks = ', '.join('?' for _ in kinds)
-        query = f'SELECT kind, value FROM records WHERE conversation = ? AND kind IN ({marks}) ORDER BY id'
+    async def _read(self, conversation_id: ConversationId) -> ConversationLog:
+        return await self._change(conversation_id, lambda log: ())
 
-        return await self._execute(query, [(str(conversation_id), *kinds)])
+    async def _change(
+        self, conversation_id: ConversationId, change: Callable[[ConversationLog], tuple[ConversationRecord, ...]]
+    ) -> ConversationLog:
+        def run(connection: sqlite3.Connection) -> ConversationLog:
+            key = str(conversation_id)
+            # The lock keeps another writer from adding a record between the read and the write.
+            connection.execute('BEGIN IMMEDIATE')
+            rows = connection.execute('SELECT value FROM records WHERE conversation = ? ORDER BY id', (key,))
+            log = ConversationLog(conversation_id, [decode_record(value) for (value,) in rows])
+            added = [(key, encode_record(record).decode()) for record in change(log)]
+            connection.executemany('INSERT INTO records (conversation, value) VALUES (?, ?)', added)
 
-    async def _write(self, conversation_id: ConversationId, *records: tuple[str, bytes]) -> None:
-        rows = [(str(conversation_id), kind, value.decode()) for kind, value in records]
-        await self._execute('INSERT INTO records (conversation, kind, value) VALUES (?, ?, ?)', rows)
+            return log
 
-    async def _execute(self, query: str, rows: Sequence[tuple[str, ...]]) -> list[tuple[str, str]]:
-        """Run the query for each row in one transaction, so a failure stores nothing."""
+        return await self._run(run)
 
-        def execute() -> list[tuple[str, str]]:
+    async def _execute(self, query: str, values: tuple[str, ...]) -> list[tuple[str, ...]]:
+        return await self._run(lambda connection: connection.execute(query, values).fetchall())
+
+    async def _run[Result](self, operation: Callable[[sqlite3.Connection], Result]) -> Result:
+        """Run the operation in one transaction, so a failure stores nothing."""
+
+        def run() -> Result:
             with closing(sqlite3.connect(self._path)) as connection, connection:
-                return [found for row in rows for found in connection.execute(query, row)]
+                return operation(connection)
 
         try:
-            return await asyncio.to_thread(execute)
+            return await asyncio.to_thread(run)
         except sqlite3.Error as error:
             raise PersistenceError('The conversation store is not accessible') from error
-
-
-def _build_journal(rows: list[tuple[str, str]]) -> ConversationJournal:
-    messages: tuple[AgentMessage, ...] = ()
-    entries: list[JournalEntry] = []
-    try:
-        for kind, value in rows:
-            if kind == 'history':
-                messages = _MESSAGES.validate_json(value)
-            elif kind == 'messages':
-                messages = (*messages, *_MESSAGES.validate_json(value))
-            else:
-                entry = _ENTRY.validate_json(value)
-                entries.append(entry)
-                messages = (*messages, *entry.messages) if isinstance(entry, StepCommittedEntry) else messages
-    except ValidationError as error:
-        raise PersistenceError('A record of the conversation is not valid') from error
-
-    return ConversationJournal.from_entries(messages, entries)
