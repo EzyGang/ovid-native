@@ -38,7 +38,7 @@ async def build_agent(
 
     explorer = await factory.build(
         AgentDefinition[None, str](
-            model=ModelRef(name='main'),
+            model=ModelRef(name='explorer'),
             deps_type=type(None),
             output_type=str,
             instructions=('Find the answer in the files of the project. You cannot change files.', *project_rules),

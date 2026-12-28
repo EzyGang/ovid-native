@@ -16,7 +16,8 @@ def main() -> None:
     parser.add_argument('--state', type=Path, default=Path.home() / '.coding-agent', help='conversations and snapshots')
     arguments = parser.parse_args()
 
-    config = OvidConfig(models={'main': ModelConfig(provider=arguments.provider, model=arguments.model)})
+    model = ModelConfig(provider=arguments.provider, model=arguments.model)
+    config = OvidConfig(models={'main': model, 'explorer': model})
     try:
         asyncio.run(serve(arguments.root, state=arguments.state, config=config))
     except CredentialError as error:

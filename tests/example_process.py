@@ -4,7 +4,7 @@ import asyncio
 import sys
 from pathlib import Path
 
-from ovid_core.config import ModelConfig, OvidConfig
+from example_client import CONFIG
 from ovid_core.messages import AgentMessage, UserPromptPart
 from ovid_core.testing import ScriptedModel
 
@@ -19,10 +19,5 @@ def list_prompts(messages: tuple[AgentMessage, ...]) -> str:
 
 if __name__ == '__main__':
     asyncio.run(
-        serve(
-            Path(sys.argv[1]),
-            state=Path(sys.argv[2]),
-            config=OvidConfig(models={'main': ModelConfig(provider='openai', model='scripted')}),
-            model_factory=ScriptedModel(list_prompts),
-        )
+        serve(Path(sys.argv[1]), state=Path(sys.argv[2]), config=CONFIG, model_factory=ScriptedModel(list_prompts))
     )

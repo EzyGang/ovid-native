@@ -67,7 +67,7 @@ The [server guide](https://github.com/EzyGang/ovid-core/blob/main/docs/content/a
 
 - **Tools:** `capabilities` in `agent.py` lists each tool group. Remove a line to remove its tools.
 - **Approvals:** The `write`, `edit` and `shell` tools ask by default. Set `AgentDefinition.tool_approval` to change this for all tools, or add a tool hook for a rule of your own.
-- **Models:** Both agents use the model `main`. Add a model to `OvidConfig` to give the background agent a cheaper one.
+- **Models:** The model `main` answers the user, and the model `explorer` works in the background. `__main__.py` gives both the same model. Select a cheaper one for `explorer`.
 - **Summary:** `trigger_ratio` and `keep_tokens` of `CompactionCapability` tell when a summary replaces old messages, and how much stays.
 - **Secrets:** The redactor knows the API keys of the model providers in the environment. Add your own secrets to it.
 - **Storage:** `SqliteStore` implements the store protocols of `ovid_core.persistence`. Write another class to use another database.
