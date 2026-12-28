@@ -50,6 +50,12 @@ fn get_workspace_revision(workspace: PyRef<'_, NativeWorkspace>) -> u64 {
     workspace.inner.revision()
 }
 
+/// Records a change that another workspace on the same files reported, and returns the new revision.
+#[pyfunction]
+fn mark_workspace_changed(workspace: PyRef<'_, NativeWorkspace>) -> u64 {
+    workspace.inner.mark_changed()
+}
+
 #[pyfunction]
 fn get_workspace_policy(workspace: PyRef<'_, NativeWorkspace>) -> PyResult<NativePolicy> {
     workspace
@@ -96,7 +102,7 @@ fn convert_policy_to_native(generation: PolicyGeneration<WorkspacePolicy>) -> Na
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     register_exports!(module, classes [], functions [
         create_workspace, close_workspace, is_workspace_closed, get_workspace_revision,
-        get_workspace_policy, set_workspace_policy, recover_workspace,
+        mark_workspace_changed, get_workspace_policy, set_workspace_policy, recover_workspace,
     ]);
     Ok(())
 }

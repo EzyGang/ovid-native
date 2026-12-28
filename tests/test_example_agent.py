@@ -202,9 +202,35 @@ def test_shell_reports_the_exit_code_and_a_timeout(tmp_path: Path, project: Path
     asyncio.run(scenario())
 
     assert get_tool_results(model.requests[-1]) == [
-        ('shell', 'success', 'out\nerr\n\n[exit code 3]'),
-        ('shell', 'success', '\n[timed out]'),
+        ('shell', 'success', 'out\nerr\nCommand exited with code 3.'),
+        ('shell', 'success', '(no output)\nCommand timed out after 1 seconds.'),
     ]
+
+
+def test_background_command_waits_for_the_approval_and_reports(tmp_path: Path, project: Path) -> None:
+    command = build_python_command('import time; print("up", flush=True); time.sleep(1); open("built", "w")')
+    model = ScriptedModel(
+        ('shell_start', {'command': command, 'wait_seconds': 10}, 'start-1'), 'It builds.', 'The build ended.'
+    )
+
+    async def scenario() -> None:
+        async with open_client(tmp_path, model) as client:
+            paused = await client.run('coding', 'Build it.')
+            assert paused.requests is not None
+            assert [(call.tool_name, call.kind) for call in paused.requests.calls] == [('shell_start', 'approval')]
+            conversation_id = paused.conversation_id
+            started = await client.run(
+                'coding', answers={'start-1': ToolCallApproved()}, conversation_id=conversation_id
+            )
+            await client.wait_for_event('shell_job.report_queued')
+            reported = await client.run('coding', conversation_id=conversation_id, continue_pending=True)
+
+        assert (started.output, reported.output) == ('It builds.', 'The build ended.')
+
+    asyncio.run(scenario())
+
+    assert (project / 'built').exists()
+    assert 'ended: exited, exit code 0' in str(model.requests[-1])
 
 
 def test_known_secret_never_reaches_the_model_or_the_client(
@@ -238,7 +264,7 @@ def test_known_secret_never_reaches_the_model_or_the_client(
     text = '\n'.join(str(content) for _, _, content in get_tool_results(model.requests[-1]))
     assert '[secret: OPENAI_API_KEY]' in text
     assert '<>' in text
-    assert 'bytes omitted]' in text
+    assert 'bytes omitted …]' in text
     assert not [SECRET[start : start + 6] for start in range(len(SECRET) - 5) if SECRET[start : start + 6] in text]
 
 
@@ -354,6 +380,11 @@ def test_command_line_serves_the_agent_with_the_key_of_the_environment(
             initialized = await client.initialize()
 
         assert [agent.id for agent in initialized.agents] == ['coding']
-        assert [command.id for command in initialized.commands] == ['undo']
+        assert [command.id for command in initialized.commands] == [
+            'undo',
+            'shell-jobs-list',
+            'shell-jobs-cancel',
+            'shell-jobs-wait',
+        ]
 
     asyncio.run(scenario())

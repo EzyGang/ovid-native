@@ -199,6 +199,10 @@ class NativeWorkspaceSession:
     def view(self) -> WorkspaceViewProvider:
         return self._require_service(WorkspaceOperation.VIEW, self._services.view)
 
+    def follow_changes(self, source: WorkspaceSession) -> None:
+        """Report each change of `source` as an `invalidate` change of this session, until this session closes."""
+        self._services.follow_changes(source)
+
     async def recover(self) -> tuple[WorkspaceRecoveryReport, ...]:
         """Roll back the mutations that a lost process left in the state directory. Call it once at open."""
         return await self._services.recover()
