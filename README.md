@@ -335,6 +335,8 @@ factory = AgentFactory(
 )
 ```
 
+[`examples/coding_agent`](examples/coding_agent/README.md) is a complete coding agent that uses only `ovid-core` and `ovid-native`. It has approvals, undo, a background agent, a SQLite store, and a stdio server.
+
 ## Write your own capability
 
 Subclass `WorkspaceCapability` from `ovid_native.workspace.capability` to add your own workspace tools. `WorkspaceCapability` is a `ServiceCapability` from `ovid_core.plugins` for the workspace service key: `bind` resolves the session that the `workspace` field names and gives it to `_contribute`. Base your tools on the classes in `ovid_native.workspace.toolsets`. Use `run_native` and `run_native_translated` from `ovid_native.execution` to run blocking work off the event loop. `session.root` gives the canonical workspace root, or `None` for a rootless session.

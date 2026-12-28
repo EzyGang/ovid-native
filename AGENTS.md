@@ -30,7 +30,10 @@ Place code according to ownership:
 
 - Put algorithms, native resources, platform behavior, concurrency, and cancellation in Rust.
 - Put validation, public models, tool contracts, approvals, timeouts, and error translation in Python.
-- Put prompts, permissions, tool selection, rendering, config discovery, and fallback policy in the application.
+- Put a mechanism for files, shells or workspaces that another agent builder could use here, also when only one application uses it now.
+- Take each choice of an application as a parameter. A default must not weaken safety.
+- Declare which paths and commands a tool call touches. `ovid-core` owns the decision about the permission.
+- Put prompts, tool selection, approval modes, rule contents, rendering, config discovery, and fallback policy in the application.
 - Never import `pydantic_ai` or provider SDK runtime types from `ovid-native`.
 - Never add an `ovid-native` dependency to `ovid-core`.
 
