@@ -49,9 +49,10 @@ Every wheel contains the full native API. The same package supports direct Pytho
 | Structural code work | ast-grep search and staged rewrites |
 | Guarded file changes | Bounded reads, observations, writes, and patches |
 | Workspace commands | Embedded Bash-compatible execution with bounded output, cancellation, and process-tree cleanup |
+| Undo | Workspace snapshots in a separate Git repository, a tool hook, and an undo plan with conflicts |
 | Typed Python API | Pydantic request and result models |
 | Agent tools | Explicit Ovid capabilities with approval metadata |
-| Custom storage | Ovid-owned protocols for commands, files, search, AST, and views |
+| Custom storage | Ovid-owned protocols for commands, files, search, AST, views, and snapshots |
 
 Rust owns native algorithms, resources, cancellation, and platform behavior. Python owns validation, tool contracts, approvals, timeouts, and error translation.
 
@@ -217,11 +218,18 @@ On Linux, `PR_SET_PDEATHSIG` stops the direct children of the host. macOS relies
 
 Import `find_ancestor_entry()`, `read_text_files()`, and `discover_named_files()` from `ovid_native.discovery.operations`.
 These functions do not require a workspace session or agent service binding.
+`read_text_files()` returns the files that it read in `TextFileBatch.files`, and it leaves out a missing file.
+It returns each file that it cannot read in `TextFileBatch.skipped` with the path and the reason. A file with more than `max_bytes` is also there. The default limit is 1 MiB.
 Named discovery respects repository ignore rules, skips hidden directories, and does not follow directory symlinks.
 It skips the directory names in `NamedFileDiscoveryRequest.exclude_directories`. The default is no names. Pass `DEVELOPMENT_DIRECTORY_EXCLUSIONS` from `ovid_native.discovery.models` to skip common build and cache directories.
 It bounds depth, results, and run time.
 It checks the name directly in each traversed directory, so a file-level ignore rule cannot hide it.
 Ignored directories remain excluded.
+
+Import `find_program()` from `ovid_native.discovery.programs` to find an installed program that a project folder cannot replace.
+It ignores the relative entries of `PATH` and each program in the folder `outside`.
+
+[Read the discovery guide](https://github.com/EzyGang/ovid-core/blob/main/docs/content/native/discovery.md)
 
 ### Workspace search
 
@@ -252,6 +260,16 @@ After a command or another unreported change, the next query waits a short settl
 Use ast-grep patterns to find code by structure. Preview each rewrite before applying it. Apply checks the proposal, workspace revision, and source files again before writing.
 
 [Read the AST guide](https://github.com/EzyGang/ovid-core/blob/main/docs/content/native/ast.md)
+
+### Workspace snapshots and undo
+
+`GitSnapshotStore` from `ovid_native.snapshots.git` keeps the files of a workspace as commits in its own bare Git repository. It needs `git` on the `PATH` and never writes to the repository of the project.
+
+`SnapshotHook` takes a snapshot before the first tool call of a run that can change files, and one after the run. `plan_undo` finds the paths that the runs changed and the conflicts with later changes. Your application keeps the snapshot IDs and owns the undo command.
+
+The store ignores the Git configuration of the project and the user, and each `GIT_*` variable. It runs no hooks and starts no Git process in a nested repository.
+
+[Read the snapshot guide](https://github.com/EzyGang/ovid-core/blob/main/docs/content/native/snapshots.md)
 
 ## Add tools to an agent
 

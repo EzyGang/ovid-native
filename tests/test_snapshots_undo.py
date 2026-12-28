@@ -1,0 +1,101 @@
+import asyncio
+from pathlib import Path
+
+import pytest
+from ovid_core.hooks import ToolCall
+from ovid_core.hooks.models import ToolCallSource
+from ovid_core.runtime import ConversationId, RunContext, RunId
+from ovid_core.tools import ToolEffect, ToolExecutionContext
+from pytest_mock import MockerFixture
+
+from ovid_native.snapshots.git import GitSnapshotStore
+from ovid_native.snapshots.hook import SnapshotHook, can_change_files
+from ovid_native.snapshots.models import RunSnapshot
+from ovid_native.snapshots.undo import UndoPlan, plan_undo
+
+
+def create_call(source: ToolCallSource = 'ovid', name: str = 'write', effect: ToolEffect | None = None) -> ToolCall:
+    return ToolCall(tool_name=name, tool_call_id='call', arguments={}, source=source, effect=effect or ToolEffect())
+
+
+@pytest.mark.parametrize(
+    ('call', 'expected'),
+    [
+        (create_call(), True),
+        (create_call(effect=ToolEffect(kind='read', replay='unsafe')), False),
+        (create_call(effect=ToolEffect(kind='workspace_write', replay='safe')), False),
+        (create_call('mcp', effect=ToolEffect(kind='read', replay='safe')), True),
+        (create_call('external', 'run_code'), False),
+        (create_call('mcp', 'run_code'), True),
+    ],
+)
+def test_unsafe_calls_and_mcp_calls_can_change_files(call: ToolCall, expected: bool) -> None:
+    assert can_change_files(call) is expected
+
+
+async def call_tool(hook: SnapshotHook[None], conversation_id: ConversationId, run_id: RunId, call: ToolCall) -> None:
+    run = RunContext(deps=None, run_id=run_id, conversation_id=conversation_id)
+    assert await hook.handle_before_tool(ToolExecutionContext(run=run, tool_call_id='call'), call) is None
+
+
+def test_hook_records_each_changing_run_once_and_the_plan_undoes_the_runs(tmp_path: Path) -> None:
+    project = tmp_path / 'project'
+    project.mkdir()
+    (project / 'a.txt').write_text('one\n')
+    (project / 'user.txt').write_text('one\n')
+    store = GitSnapshotStore(tmp_path / 'store')
+    recorded: list[RunSnapshot] = []
+
+    async def record(snapshot: RunSnapshot) -> None:
+        recorded.append(snapshot)
+
+    async def run() -> None:
+        hook = SnapshotHook[None](store=store, root=project, record=record)
+        conversation_id, first, reading, second = ConversationId.new(), RunId.new(), RunId.new(), RunId.new()
+        await call_tool(hook, conversation_id, first, create_call())
+        (project / 'a.txt').write_text('two\n')
+        await call_tool(hook, conversation_id, first, create_call())
+        await hook.finish_run(conversation_id, first)
+        await call_tool(hook, conversation_id, reading, create_call(effect=ToolEffect(kind='read', replay='safe')))
+        await hook.finish_run(conversation_id, reading)
+        (project / 'user.txt').write_text('two\n')
+        await call_tool(hook, conversation_id, second, create_call())
+        (project / 'b.txt').write_text('new\n')
+        await hook.finish_run(conversation_id, second)
+        assert [(item.conversation_id, item.run_id, item.stage) for item in recorded] == [
+            (conversation_id, first, 'before'),
+            (conversation_id, first, 'after'),
+            (conversation_id, second, 'before'),
+            (conversation_id, second, 'after'),
+        ]
+
+        ids = [item.snapshot_id for item in recorded]
+        runs = ((ids[0], ids[1]), (ids[2], ids[3]))
+        (project / 'user.txt').write_text('three\n')
+        assert await plan_undo(store, root=project, runs=runs) == UndoPlan(snapshot_id=ids[0], paths=('a.txt', 'b.txt'))
+
+        (project / 'b.txt').write_text('user\n')
+        plan = await plan_undo(store, root=project, runs=runs)
+        assert plan == UndoPlan(snapshot_id=ids[0], paths=('a.txt', 'b.txt'), conflicts=('b.txt',))
+        assert await plan_undo(store, root=project, runs=((ids[2], None),)) == UndoPlan(
+            snapshot_id=ids[2], paths=('b.txt', 'user.txt')
+        )
+        assert await plan_undo(store, root=project, runs=()) == UndoPlan()
+
+    asyncio.run(run())
+
+
+def test_hook_records_nothing_without_git(tmp_path: Path, mocker: MockerFixture) -> None:
+    mocker.patch('ovid_native.snapshots.git.find_program', return_value=None)
+    record = mocker.AsyncMock()
+    hook = SnapshotHook[None](store=GitSnapshotStore(tmp_path / 'store'), root=tmp_path, record=record)
+
+    async def run() -> None:
+        conversation_id, run_id = ConversationId.new(), RunId.new()
+        await call_tool(hook, conversation_id, run_id, create_call())
+        await hook.finish_run(conversation_id, run_id)
+
+    asyncio.run(run())
+
+    record.assert_not_awaited()
+    assert not (tmp_path / 'store').exists()

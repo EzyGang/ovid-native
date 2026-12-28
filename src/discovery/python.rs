@@ -20,12 +20,9 @@ create_exception!(
 );
 create_exception!(_native, NativeDiscoveryPathError, NativeDiscoveryError);
 create_exception!(_native, NativeDiscoveryReadError, NativeDiscoveryError);
-create_exception!(
-    _native,
-    NativeDiscoveryEncodingError,
-    NativeDiscoveryReadError
-);
 create_exception!(_native, NativeDiscoveryCancelledError, NativeDiscoveryError);
+
+type NativeTextFileBatch = (Vec<(String, String)>, Vec<(String, String)>);
 
 #[pyclass]
 struct NativeDiscoveryCancellation {
@@ -66,10 +63,12 @@ fn find_discovery_ancestor_entry(
 fn read_discovery_text_files(
     py: Python<'_>,
     paths: Vec<String>,
+    max_bytes: u64,
     cancellation: PyRef<'_, NativeDiscoveryCancellation>,
-) -> PyResult<Vec<(String, String)>> {
+) -> PyResult<NativeTextFileBatch> {
     let control = WorkControl::new(cancellation.inner.clone(), None);
-    py.detach(move || read_text_files(paths, &control))
+    py.detach(move || read_text_files(paths, max_bytes, &control))
+        .map(|batch| (batch.files, batch.skipped))
         .map_err(to_python_error)
 }
 
@@ -112,7 +111,6 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
             module.py().get_type::<NativeDiscoveryConfigurationError>(),
             module.py().get_type::<NativeDiscoveryPathError>(),
             module.py().get_type::<NativeDiscoveryReadError>(),
-            module.py().get_type::<NativeDiscoveryEncodingError>(),
             module.py().get_type::<NativeDiscoveryCancelledError>(),
         ],
     )?;
@@ -138,7 +136,6 @@ fn to_python_error(error: DiscoveryError) -> PyErr {
         }
         DiscoveryError::Path(message) => NativeDiscoveryPathError::new_err(message),
         DiscoveryError::Read(message) => NativeDiscoveryReadError::new_err(message),
-        DiscoveryError::Encoding(message) => NativeDiscoveryEncodingError::new_err(message),
         DiscoveryError::Cancelled => {
             NativeDiscoveryCancelledError::new_err("file discovery was cancelled")
         }
