@@ -6,11 +6,12 @@ from ovid_core.config import OvidConfig
 from ovid_core.routing import ModelFactory
 from ovid_core.server import (
     AgentRegistration,
-    AuthorizationResult,
-    CommandRegistration,
-    RequestContext,
+    ConversationArguments,
     ServerEventHub,
+    allow_parent_process,
+    build_command_handler,
     create_stdio_server,
+    register_command,
 )
 
 from coding_agent.agent import build_agent
@@ -26,12 +27,9 @@ async def serve(root: Path, *, state: Path, config: OvidConfig, model_factory: M
     store = SqliteStore(state / 'conversations.db')
     snapshots = GitSnapshotStore(state / 'snapshots', excluded_folders=(state,))
     undo_hook = SnapshotHook[None](store=snapshots, root=root, record=store.record_snapshot)
-    store.run_ended = undo_hook.finish_run
-    undo = UndoCommand(root=root, store=store, snapshots=snapshots)
+    undo = UndoCommand(root=root, store=store, snapshots=snapshots, hook=undo_hook)
     events = ServerEventHub()
-    background = BackgroundChildRuns(
-        history_store=store, store_for=lambda _: store, events=events, shutdown_grace_seconds=5
-    )
+    background = BackgroundChildRuns(history_store=store, events=events, shutdown_grace_seconds=5)
 
     workspace = NativeWorkspaceSession(root=root)
     try:
@@ -39,15 +37,19 @@ async def serve(root: Path, *, state: Path, config: OvidConfig, model_factory: M
             AgentFactory(config=config, model_factory=model_factory),
             root=root,
             workspace=workspace,
-            store=store,
             background=background,
             undo_hook=undo_hook,
         )
+        undo_command = register_command(
+            command_id='undo',
+            description='Undo the last file changes',
+            handler=build_command_handler(ConversationArguments, undo.undo_last_run),
+        )
         server = create_stdio_server(
             agents=(
-                AgentRegistration(id='coding', description='Coding agent', agent=agent, dependencies=get_dependencies),
+                AgentRegistration(id='coding', description='Coding agent', agent=agent, session_hooks=(undo_hook,)),
             ),
-            commands=(CommandRegistration(id='undo', description='Undo the last file changes', handler=undo),),
+            commands=(undo_command,),
             authorize=allow_parent_process,
             store=store,
             events=events,
@@ -57,11 +59,3 @@ async def serve(root: Path, *, state: Path, config: OvidConfig, model_factory: M
     finally:
         await background.aclose()
         await workspace.close()
-
-
-async def allow_parent_process(_context: RequestContext, _resource_id: str) -> AuthorizationResult:
-    return AuthorizationResult(allowed=True)
-
-
-async def get_dependencies(context: RequestContext, authorization: AuthorizationResult) -> None:
-    return None

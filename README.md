@@ -84,7 +84,7 @@ Use the full profile when the application needs every native integration:
 uv add 'ovid-native[all]'
 ```
 
-These profiles currently install the same wheel. They record the application contract and may add Python-only dependencies later.
+The `images` extra installs Pillow for the image tool, and the full profile includes it. The other profiles install the same wheel as the base package. They record the application contract and may add Python-only dependencies later.
 
 ## Quick start
 
@@ -127,6 +127,10 @@ Read text with stable line observations. Write, edit, delete, move, and patch fi
 A relative path starts at the workspace root and cannot leave it. An absolute path can point outside the workspace root. A file outside the root follows the same rules, but its changes publish no change event. The application approval policy decides which of these writes run.
 
 `WorkspaceFilesCapability` has no `read` tool. It registers the `file` scheme handler of the Ovid Core `read` tool. Add `ReadCapability` from `ovid_core.read` to the agent to read workspace files.
+
+`WorkspaceFileReadsCapability` registers the same handler without the `write` and `edit` tools. Use it for an agent that must not change files.
+
+`collect_file_use(messages)` from `ovid_native.files.file_use` lists the files that the tools of a conversation read and changed, for example for a summary.
 
 In a `run_code` script, `edit` and `write` return an `EditScriptResult` instead of text. It lists each changed file with its operation, path, destination, new tag, and the lines around the change. A script read returns the plain text and the tag of the file. The script can give each tag to the next `edit` without another read. An edit can change only lines that a read or an earlier result returned.
 
@@ -229,6 +233,12 @@ Ignored directories remain excluded.
 Import `find_program()` from `ovid_native.discovery.programs` to find an installed program that a project folder cannot replace.
 It ignores the relative entries of `PATH` and each program in the folder `outside`.
 
+`load_instruction_files()` from `ovid_native.discovery.instruction_files` finds and reads the rule files of a project, for example `AGENTS.md`, from the repository root down to a folder. `render_instruction_files()` makes one text for the model.
+
+`read_git_facts()` from `ovid_native.discovery.git` returns the branch, the changed files and the last commits. With `trusted=False`, Git starts no program that the repository configures.
+
+[Read the guide for project rules and Git facts](https://github.com/EzyGang/ovid-core/blob/main/docs/content/native/project.md)
+
 [Read the discovery guide](https://github.com/EzyGang/ovid-core/blob/main/docs/content/native/discovery.md)
 
 ### Workspace search
@@ -253,6 +263,8 @@ Keep one workspace index for repeated path and content searches. FFF supports fu
 In the default `watch` refresh mode, the index applies the file changes of native edits before the next query, without a full rescan.
 After a command or another unreported change, the next query waits a short settle time for the file watcher.
 
+`complete_path()` finds the files and folders for a text that a user types in an input field.
+
 [Read the FFF guide](https://github.com/EzyGang/ovid-core/blob/main/docs/content/native/fff.md)
 
 ### AST search and rewrites
@@ -265,11 +277,17 @@ Use ast-grep patterns to find code by structure. Preview each rewrite before app
 
 `GitSnapshotStore` from `ovid_native.snapshots.git` keeps the files of a workspace as commits in its own bare Git repository. It needs `git` on the `PATH` and never writes to the repository of the project.
 
-`SnapshotHook` takes a snapshot before the first tool call of a run that can change files, and one after the run. `plan_undo` finds the paths that the runs changed and the conflicts with later changes. Your application keeps the snapshot IDs and owns the undo command.
+`SnapshotHook` takes a snapshot before the first tool call of a run that can change files, and one after the run. `plan_undo` takes these records, and finds the paths that the runs changed and the conflicts with later changes. Your application keeps the records and owns the undo command.
 
 The store ignores the Git configuration of the project and the user, and each `GIT_*` variable. It runs no hooks and starts no Git process in a nested repository.
 
 [Read the snapshot guide](https://github.com/EzyGang/ovid-core/blob/main/docs/content/native/snapshots.md)
+
+### Questions about images
+
+`ViewImageCapability` from `ovid_native.images.capability` adds the tool `view_image` to a model that cannot read images. The tool sends an image file and a question to a second agent and returns its answer. It needs the `images` extra.
+
+[Read the image guide](https://github.com/EzyGang/ovid-core/blob/main/docs/content/native/images.md)
 
 ## Add tools to an agent
 
@@ -305,9 +323,11 @@ Pass the definition to an Ovid Core `AgentFactory`. Call `await workspace.close(
 | Capability | ID | Agent tools |
 | --- | --- | --- |
 | `WorkspaceFilesCapability` | `ovid_native.files` | `write`, one selected edit mode, and the `file` handler of the Ovid Core `read` tool |
+| `WorkspaceFileReadsCapability` | `ovid_native.file_reads` | none, only the `file` handler of the `read` tool |
 | `SearchCapability` | `ovid_native.search` | `glob` and `grep` |
 | `FffCapability` | `ovid_native.fff` | `find_files`, indexed `grep`, `multi_grep`, and optional `glob` |
 | `AstCapability` | `ovid_native.ast` | `ast_grep`, `ast_edit_preview`, and `ast_edit_apply` |
+| `ViewImageCapability` | `ovid_native.images` | `view_image` |
 
 Capabilities share the workspace root, native handle, observations, and lifecycle. Agent construction fails when a required service is missing.
 

@@ -8,10 +8,12 @@ The agent can do these tasks:
 - Read, search, edit and write the files of a project.
 - Run commands.
 - Ask for approval before each file change and each command.
+- Ask you a question when it cannot decide something.
 - Undo the last file changes.
 - Give a question about the code to a second agent that works in the background.
-- Follow the rules in the `AGENTS.md` file of the project.
-- Replace old messages with a summary when the conversation becomes too long.
+- Follow the rules in the `AGENTS.md` files and the `CLAUDE.md` file of the project.
+- Know the Git branch, the changed files and the last commits at the start of each run.
+- Replace old messages with a summary when the conversation becomes too long, and keep the list of the read and changed files.
 - Hide known API keys from the model and from the client.
 - Continue a conversation after a restart.
 
@@ -41,6 +43,8 @@ Send the answers with the `conversation_id` of that result:
 {"version": 1, "type": "run", "request_id": "2", "agent_id": "coding", "request": {"conversation_id": "<id>", "answers": {"<tool_call_id>": {"kind": "approved"}}}}
 ```
 
+A question of the agent also ends with `requests`. Its answer has the form `{"kind": "returned", "value": "<text>"}`.
+
 Send this line to undo the last file changes of a conversation:
 
 ```json
@@ -57,6 +61,7 @@ The [server guide](https://github.com/EzyGang/ovid-core/blob/main/docs/content/a
 | File | Content |
 | --- | --- |
 | `agent.py` | The instructions, the tools and the capabilities of the two agents |
+| `project.py` | The rules of the project and the Git facts for the instructions |
 | `server.py` | The parts that live as long as the process, and the stdio server |
 | `shell.py` | The `shell` tool. Ovid Native has a command engine, but no shell tool for the model. |
 | `undo.py` | The `undo` command |
@@ -65,12 +70,13 @@ The [server guide](https://github.com/EzyGang/ovid-core/blob/main/docs/content/a
 
 ## Choices that you make
 
-- **Tools:** `capabilities` in `agent.py` lists each tool group. Remove a line to remove its tools.
+- **Tools:** `capabilities` in `agent.py` lists each tool group, and `tools` lists the single tools. Remove a line to remove its tools.
 - **Approvals:** The `write`, `edit` and `shell` tools ask by default. Set `AgentDefinition.tool_approval` to change this for all tools, or add a tool hook for a rule of your own.
-- **Models:** Both agents use the model `main`. Add a model to `OvidConfig` to give the background agent a cheaper one.
+- **Models:** The model `main` answers the user, and the model `explorer` works in the background. `__main__.py` gives both the same model. Select a cheaper one for `explorer`.
+- **Project rules:** `InstructionFilesRequest` in `project.py` lists the names of the rule files. Add the names that your users have.
 - **Summary:** `trigger_ratio` and `keep_tokens` of `CompactionCapability` tell when a summary replaces old messages, and how much stays.
-- **Secrets:** The redactor knows the API keys of the model providers in the environment. Add your own secrets to it.
-- **Storage:** `SqliteStore` implements the store protocols of `ovid_core.persistence`. Write another class to use another database.
+- **Secrets:** The redactor knows the API keys of the model providers in the environment. Give the names of more variables to `extra_names`.
+- **Storage:** `SqliteStore` implements the store protocols of `ovid_core.persistence` with `ConversationLog`. Write another class to use another database.
 - **Interface:** `create_stdio_server` serves one parent process. `create_agent_app` from `ovid_core.server` serves HTTP.
 
 ## Not included
@@ -78,7 +84,7 @@ The [server guide](https://github.com/EzyGang/ovid-core/blob/main/docs/content/a
 - A terminal or another user interface.
 - A sandbox. A command that you approve can do everything that your user account can do.
 - A limit for reads. The `read` tool can read each file that your user account can read, without a question.
-- A check whether you trust the project. The rules in its `AGENTS.md` go to the model.
+- A check whether you trust the project. The rules in its files go to the model. The Git facts are safe without trust: Git starts no program that the project configures.
 - Stored approvals. Each file change and each command asks again.
 - Commands in the background.
 - A change of the conversation after an undo. The model still sees the messages about the changes.

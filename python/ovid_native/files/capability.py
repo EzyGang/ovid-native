@@ -8,9 +8,28 @@ from ovid_native.files.edit_tools import EDIT_MODE_TOOLS
 from ovid_native.files.resources import WorkspaceFileSchemeHandler
 from ovid_native.files.tools import FILES_TOOL_INSTRUCTIONS, WriteTool
 from ovid_native.files.toolset import EditModeToolset
-from ovid_native.workspace.capability import WorkspaceToolCapability
+from ovid_native.workspace.capability import WorkspaceCapability, WorkspaceToolCapability
 from ovid_native.workspace.models import WorkspaceSession
 from ovid_native.workspace.operations import WorkspaceOperation
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class WorkspaceFileReadsCapability[Deps](WorkspaceCapability[Deps]):
+    """The `file` scheme of the `read` tool alone. No argument of this class can add a tool that changes a file."""
+
+    id: str = field(default='ovid_native.file_reads', init=False)
+    description: str = field(default='Workspace file reads for the read tool', init=False)
+
+    @classmethod
+    def get_serialization_name(cls) -> str:
+        return 'ovid_native.file_reads'
+
+    def _get_required_operations(self) -> frozenset[WorkspaceOperation]:
+        return frozenset((WorkspaceOperation.FILES, WorkspaceOperation.OBSERVATIONS))
+
+    def _contribute(self, session: WorkspaceSession) -> CapabilityContributions[Deps]:
+        handler = WorkspaceFileSchemeHandler(provider=session.files, state=session.edit_mode)
+        return CapabilityContributions(resource_schemes=(handler,))
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

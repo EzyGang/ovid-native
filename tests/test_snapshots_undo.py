@@ -5,6 +5,8 @@ import pytest
 from ovid_core.hooks import ToolCall
 from ovid_core.hooks.models import ToolCallSource
 from ovid_core.runtime import ConversationId, RunContext, RunId
+from ovid_core.services import AgentServices
+from ovid_core.sessions import RunEnd, SessionContext, SessionHookRunner
 from ovid_core.tools import ToolEffect, ToolExecutionContext
 from pytest_mock import MockerFixture
 
@@ -38,6 +40,11 @@ async def call_tool(hook: SnapshotHook[None], conversation_id: ConversationId, r
     assert await hook.handle_before_tool(ToolExecutionContext(run=run, tool_call_id='call'), call) is None
 
 
+async def end_run(hook: SnapshotHook[None], conversation_id: ConversationId, run_id: RunId) -> None:
+    context = SessionContext(agent_id='coding', conversation_id=conversation_id, messages=(), services=AgentServices())
+    await hook.handle_run_end(context, RunEnd(run_id=run_id, outcome='failed'))
+
+
 def test_hook_records_each_changing_run_once_and_the_plan_undoes_the_runs(tmp_path: Path) -> None:
     project = tmp_path / 'project'
     project.mkdir()
@@ -55,13 +62,13 @@ def test_hook_records_each_changing_run_once_and_the_plan_undoes_the_runs(tmp_pa
         await call_tool(hook, conversation_id, first, create_call())
         (project / 'a.txt').write_text('two\n')
         await call_tool(hook, conversation_id, first, create_call())
-        await hook.finish_run(conversation_id, first)
+        await end_run(hook, conversation_id, first)
         await call_tool(hook, conversation_id, reading, create_call(effect=ToolEffect(kind='read', replay='safe')))
-        await hook.finish_run(conversation_id, reading)
+        await end_run(hook, conversation_id, reading)
         (project / 'user.txt').write_text('two\n')
         await call_tool(hook, conversation_id, second, create_call())
         (project / 'b.txt').write_text('new\n')
-        await hook.finish_run(conversation_id, second)
+        await end_run(hook, conversation_id, second)
         assert [(item.conversation_id, item.run_id, item.stage) for item in recorded] == [
             (conversation_id, first, 'before'),
             (conversation_id, first, 'after'),
@@ -70,19 +77,57 @@ def test_hook_records_each_changing_run_once_and_the_plan_undoes_the_runs(tmp_pa
         ]
 
         ids = [item.snapshot_id for item in recorded]
-        runs = ((ids[0], ids[1]), (ids[2], ids[3]))
         (project / 'user.txt').write_text('three\n')
-        assert await plan_undo(store, root=project, runs=runs) == UndoPlan(snapshot_id=ids[0], paths=('a.txt', 'b.txt'))
+        plan = await plan_undo(store, root=project, snapshots=recorded)
+        assert plan == UndoPlan(snapshot_id=ids[0], paths=('a.txt', 'b.txt'))
 
         (project / 'b.txt').write_text('user\n')
-        plan = await plan_undo(store, root=project, runs=runs)
+        plan = await plan_undo(store, root=project, snapshots=recorded)
         assert plan == UndoPlan(snapshot_id=ids[0], paths=('a.txt', 'b.txt'), conflicts=('b.txt',))
-        assert await plan_undo(store, root=project, runs=((ids[2], None),)) == UndoPlan(
+        assert await plan_undo(store, root=project, snapshots=recorded[2:3]) == UndoPlan(
             snapshot_id=ids[2], paths=('b.txt', 'user.txt')
         )
-        assert await plan_undo(store, root=project, runs=()) == UndoPlan()
+        later = recorded[3].model_copy(update={'run_id': first})
+        plan = await plan_undo(store, root=project, snapshots=(*recorded[:2], later))
+        assert (plan.snapshot_id, plan.paths) == (ids[0], ('a.txt', 'b.txt', 'user.txt'))
+        assert await plan_undo(store, root=project, snapshots=()) == UndoPlan()
 
     asyncio.run(run())
+
+
+def test_run_end_waits_for_a_slow_snapshot_and_the_run_stays_unfinished(tmp_path: Path, mocker: MockerFixture) -> None:
+    waiting, release = asyncio.Event(), asyncio.Event()
+
+    async def take_slowly(root: Path) -> str:
+        del root
+        waiting.set()
+        await release.wait()
+        return 'after'
+
+    store = mocker.Mock(snapshot=mocker.AsyncMock(return_value='before'))
+    record = mocker.AsyncMock()
+    hook = SnapshotHook[None](store=store, root=tmp_path, record=record)
+    runner = SessionHookRunner((hook,), timeout_seconds=0.01)
+    conversation_id, run_id = ConversationId.new(), RunId.new()
+    context = SessionContext(agent_id='coding', conversation_id=conversation_id, messages=(), services=AgentServices())
+
+    async def run() -> None:
+        assert not hook.has_unfinished_run(conversation_id)
+        await call_tool(hook, conversation_id, run_id, create_call())
+        assert hook.has_unfinished_run(conversation_id)
+
+        store.snapshot = take_slowly
+        end = asyncio.create_task(runner.handle_run_end(context, RunEnd(run_id=run_id, outcome='completed')))
+        await waiting.wait()
+        await asyncio.sleep(0.05)
+        assert hook.has_unfinished_run(conversation_id)
+        release.set()
+        await end
+        assert not hook.has_unfinished_run(conversation_id)
+
+    asyncio.run(run())
+
+    assert [call.args[0].snapshot_id for call in record.await_args_list] == ['before', 'after']
 
 
 def test_hook_records_nothing_without_git(tmp_path: Path, mocker: MockerFixture) -> None:
@@ -93,7 +138,7 @@ def test_hook_records_nothing_without_git(tmp_path: Path, mocker: MockerFixture)
     async def run() -> None:
         conversation_id, run_id = ConversationId.new(), RunId.new()
         await call_tool(hook, conversation_id, run_id, create_call())
-        await hook.finish_run(conversation_id, run_id)
+        await end_run(hook, conversation_id, run_id)
 
     asyncio.run(run())
 
