@@ -14,9 +14,5 @@ class FileDiscoveryReadError(FileDiscoveryError):
     pass
 
 
-class FileDiscoveryEncodingError(FileDiscoveryReadError):
-    pass
-
-
 class FileDiscoveryCancelledError(FileDiscoveryError):
     pass

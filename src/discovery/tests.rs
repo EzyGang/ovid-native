@@ -37,34 +37,40 @@ fn finds_ancestor_entry_for_directory_and_file_markers() {
 }
 
 #[test]
-fn reads_optional_utf8_files_in_input_order() {
+fn reads_optional_utf8_files_in_input_order_and_reports_each_skipped_file() {
     let root = tempfile::tempdir().expect("root");
-    let first = root.path().join("first.txt");
-    let missing = root.path().join("missing.txt");
-    let second = root.path().join("second.txt");
-    fs::write(&first, "first\r\nline\rending").expect("first file");
-    fs::write(&second, "second").expect("second file");
-    let paths = vec![
-        first.to_string_lossy().into_owned(),
-        missing.to_string_lossy().into_owned(),
-        second.to_string_lossy().into_owned(),
-    ];
+    let build_path = |name: &str| root.path().join(name).to_string_lossy().into_owned();
+    let read = |names: &[&str]| {
+        read_text_files(
+            names.iter().copied().map(build_path).collect(),
+            16,
+            &WorkControl::new(Cancellation::new(), None),
+        )
+        .expect("text files")
+    };
+    fs::write(build_path("first"), "first\r\nline\rend").expect("first file");
+    fs::write(build_path("latin"), [0xff]).expect("invalid UTF-8 file");
+    fs::write(build_path("large"), "seventeen bytes..").expect("large file");
+    fs::create_dir(build_path("folder")).expect("folder");
+    fs::write(build_path("last"), "last").expect("last file");
 
-    let files = read_text_files(paths.clone(), &WorkControl::new(Cancellation::new(), None))
-        .expect("text files");
+    let batch = read(&["first", "missing", "latin", "large", "folder", "last"]);
+
     assert_eq!(
-        files,
+        batch.files,
         [
-            (paths[0].clone(), "first\nline\nending".to_owned()),
-            (paths[2].clone(), "second".to_owned())
+            (build_path("first"), "first\nline\nend".to_owned()),
+            (build_path("last"), "last".to_owned())
         ]
     );
-
-    fs::write(&second, [0xff]).expect("invalid UTF-8 file");
-    assert!(matches!(
-        read_text_files(paths, &WorkControl::new(Cancellation::new(), None)),
-        Err(DiscoveryError::Encoding(_))
-    ));
+    assert_eq!(
+        batch.skipped,
+        [
+            (build_path("latin"), "not valid UTF-8 text".to_owned()),
+            (build_path("large"), "larger than 16 bytes".to_owned()),
+            (build_path("folder"), "not a regular file".to_owned()),
+        ]
+    );
 }
 
 #[test]

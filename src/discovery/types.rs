@@ -9,7 +9,6 @@ pub(crate) enum DiscoveryError {
     Configuration(String),
     Path(String),
     Read(String),
-    Encoding(String),
     Cancelled,
 }
 
@@ -25,6 +24,12 @@ pub(crate) struct NamedFileRequest {
 pub(crate) struct NamedFileResult {
     pub paths: Vec<String>,
     pub completion: WorkCompletion,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct TextFileBatch {
+    pub files: Vec<(String, String)>,
+    pub skipped: Vec<(String, String)>,
 }
 
 pub(crate) fn validate_entry_name(name: &str) -> Result<(), DiscoveryError> {

@@ -42,3 +42,13 @@ class NamedFileDiscoveryResult(BaseModel):
 class TextFile(BaseModel):
     path: Path
     content: str
+
+
+class SkippedTextFile(BaseModel):
+    path: Path
+    reason: str
+
+
+class TextFileBatch(BaseModel):
+    files: tuple[TextFile, ...] = ()
+    skipped: tuple[SkippedTextFile, ...] = ()

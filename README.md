@@ -217,11 +217,18 @@ On Linux, `PR_SET_PDEATHSIG` stops the direct children of the host. macOS relies
 
 Import `find_ancestor_entry()`, `read_text_files()`, and `discover_named_files()` from `ovid_native.discovery.operations`.
 These functions do not require a workspace session or agent service binding.
+`read_text_files()` returns the files that it read in `TextFileBatch.files`, and it leaves out a missing file.
+It returns each file that it cannot read in `TextFileBatch.skipped` with the path and the reason. A file with more than `max_bytes` is also there. The default limit is 1 MiB.
 Named discovery respects repository ignore rules, skips hidden directories, and does not follow directory symlinks.
 It skips the directory names in `NamedFileDiscoveryRequest.exclude_directories`. The default is no names. Pass `DEVELOPMENT_DIRECTORY_EXCLUSIONS` from `ovid_native.discovery.models` to skip common build and cache directories.
 It bounds depth, results, and run time.
 It checks the name directly in each traversed directory, so a file-level ignore rule cannot hide it.
 Ignored directories remain excluded.
+
+Import `find_program()` from `ovid_native.discovery.programs` to find an installed program that a project folder cannot replace.
+It ignores the relative entries of `PATH` and each program in the folder `outside`.
+
+[Read the discovery guide](https://github.com/EzyGang/ovid-core/blob/main/docs/content/native/discovery.md)
 
 ### Workspace search
 

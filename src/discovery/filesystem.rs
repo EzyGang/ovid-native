@@ -1,10 +1,10 @@
-use std::fs;
-use std::io::ErrorKind;
+use std::fs::{self, File};
+use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
 use ovid_native_core::{WorkControl, WorkStopped};
 
-use crate::discovery::types::{DiscoveryError, MAX_TEXT_FILES, validate_entry_name};
+use crate::discovery::types::{DiscoveryError, MAX_TEXT_FILES, TextFileBatch, validate_entry_name};
 
 pub(crate) fn find_ancestor_entry(
     start: &Path,
@@ -31,38 +31,48 @@ pub(crate) fn find_ancestor_entry(
 
 pub(crate) fn read_text_files(
     paths: Vec<String>,
+    max_bytes: u64,
     control: &WorkControl,
-) -> Result<Vec<(String, String)>, DiscoveryError> {
+) -> Result<TextFileBatch, DiscoveryError> {
     if paths.len() > MAX_TEXT_FILES {
         return Err(DiscoveryError::Configuration(format!(
             "text file batch must contain at most {MAX_TEXT_FILES} paths"
         )));
     }
 
-    let mut files = Vec::with_capacity(paths.len());
+    let mut batch = TextFileBatch::default();
     for path in paths {
         control.check_stopped().map_err(convert_stopped_to_error)?;
-        let bytes = match fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == ErrorKind::NotFound => continue,
-            Err(error) => {
-                return Err(DiscoveryError::Read(format!(
-                    "could not read text file {path}: {error}"
-                )));
-            }
-        };
-        let content = String::from_utf8(bytes).map_err(|error| {
-            DiscoveryError::Encoding(format!("text file is not valid UTF-8: {path}: {error}"))
-        })?;
-        let content = if content.contains('\r') {
-            content.replace("\r\n", "\n").replace('\r', "\n")
-        } else {
-            content
-        };
-        files.push((path, content));
+        match read_text_file(&path, max_bytes) {
+            Ok(content) => batch.files.push((path, content)),
+            Err(error) if error.kind() == ErrorKind::NotFound => (),
+            Err(error) => batch.skipped.push((path, error.to_string())),
+        }
     }
 
-    Ok(files)
+    Ok(batch)
+}
+
+fn read_text_file(path: &str, max_bytes: u64) -> io::Result<String> {
+    // The open of a named pipe without a writer never returns.
+    if !fs::metadata(path)?.is_file() {
+        return Err(io::Error::other("not a regular file"));
+    }
+
+    let mut bytes = Vec::new();
+    File::open(path)?
+        .take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(io::Error::other(format!("larger than {max_bytes} bytes")));
+    }
+
+    let content = String::from_utf8(bytes).map_err(|_| io::Error::other("not valid UTF-8 text"))?;
+    if content.contains('\r') {
+        return Ok(content.replace("\r\n", "\n").replace('\r', "\n"));
+    }
+
+    Ok(content)
 }
 
 fn convert_stopped_to_error(stopped: WorkStopped) -> DiscoveryError {
