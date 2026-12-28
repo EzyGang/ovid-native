@@ -149,6 +149,9 @@ addopts = [
     "--cov-fail-under=100",
 ]
 testpaths = ["tests"]
+# A test that hangs ends the run with the stack of each thread. Otherwise the CI job ends without a log.
+faulthandler_timeout = 180
+faulthandler_exit_on_timeout = true
 pythonpath = ["examples"]
 python_files = ["test*.py"]
 

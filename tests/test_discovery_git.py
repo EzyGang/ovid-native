@@ -121,6 +121,8 @@ def test_a_partial_clone_starts_no_fetch_program(repository: HostileRepository, 
     )
     objects = repository.folder / '.git' / 'objects'
     for path in [path for path in objects.glob('??/*') if path.is_file()]:
+        # Git makes its object files read-only, and Windows removes no read-only file.
+        path.chmod(0o600)
         path.unlink()
 
     facts = asyncio.run(read_git_facts(repository.folder, trusted=trusted))
