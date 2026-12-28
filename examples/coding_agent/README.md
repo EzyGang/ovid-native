@@ -7,7 +7,7 @@ The agent can do these tasks:
 
 - Read, search, edit and write the files of a project.
 - Run commands, and start commands that continue in the background, such as a development server.
-- Ask for approval before each file change and each command.
+- Ask for approval before file changes and commands, with approval modes, rules and restricted folders.
 - Ask you a question when it cannot decide something.
 - Undo the last file changes.
 - Give a question about the code to a second agent that works in the background.
@@ -76,7 +76,7 @@ The [server guide](https://github.com/EzyGang/ovid-core/blob/main/docs/content/a
 ## Choices that you make
 
 - **Tools:** `capabilities` in `agent.py` lists each tool group. Remove a line to remove its tools.
-- **Approvals:** The `write`, `edit`, `shell` and `shell_start` tools ask by default. Set `AgentDefinition.tool_approval` to change this for all tools, or add a tool hook for a rule of your own. The [shell guide](https://github.com/EzyGang/ovid-core/blob/main/docs/content/native/shell.md) shows such a rule.
+- **Approvals:** `--approval` selects the mode: `ask` asks before each file change and each command, `write` asks only before the commands, and `yolo` asks for neither. `RULES` in `agent.py` denies `git push`, and allows `git status` and the changes in `docs`. A restricted folder asks in each mode. [Control permissions](https://github.com/EzyGang/ovid-core/blob/main/docs/content/guides/control-permissions.md) describes the policy and its limits.
 - **Models:** The model `main` answers the user, and the model `explorer` works in the background. `__main__.py` gives both the same model. Select a cheaper one for `explorer`.
 - **Project rules:** `InstructionFilesRequest` in `project.py` lists the names of the rule files. Add the names that your users have.
 - **Summary:** `trigger_ratio` and `keep_tokens` of `CompactionCapability` tell when a summary replaces old messages, and how much stays.
@@ -90,8 +90,8 @@ The [server guide](https://github.com/EzyGang/ovid-core/blob/main/docs/content/a
 - A sandbox. A command that you approve can do everything that your user account can do.
 - Background commands after a restart. The server stops each of them when it ends.
 - An undo of the file changes that a background command makes after its run.
-- A limit for reads. The `read` tool can read each file that your user account can read, without a question.
+- A limit for reads. The `read` tool can read each file that your user account can read. Only a restricted folder needs an answer.
 - A check whether you trust the project. The rules in its files go to the model. The Git facts are safe without trust: Git starts no program that the project configures.
-- Stored approvals. Each file change and each command asks again.
+- Stored approvals. A `GrantStore` in the policy adds them.
 - A change of the conversation after an undo. The model still sees the messages about the changes.
 - Encryption of the stored conversations. The SQLite file contains the text of the tool arguments and of your prompts.

@@ -2,6 +2,8 @@ import re
 from collections.abc import Iterator, Sequence
 from itertools import dropwhile, takewhile
 
+from ovid_core.tools.commands import FileRedirect, PossibleCommand, ShellWord, get_program
+
 from ovid_native.command._launchers import (
     FIND_COMMANDS,
     find_launched_words,
@@ -11,9 +13,8 @@ from ovid_native.command._launchers import (
     is_find,
     is_shell,
 )
-from ovid_native.command._programs import get_program
 from ovid_native.command.errors import CommandConfigurationError, CommandParseLimitError, CommandSyntaxError
-from ovid_native.command.models import FileRedirect, ParsedCommand, PossibleCommand, ShellWord, SimpleCommand
+from ovid_native.command.models import ParsedCommand, SimpleCommand
 from ovid_native.command.parse import parse_command
 
 
@@ -74,9 +75,16 @@ def _build_commands(commands: Sequence[SimpleCommand], starts: list[list[_Words]
         if inputs := _list_inputs(simple, commands[max(index - 1, 0) : index], programs):
             yield from (_build_command(words, start) for start in _list_starts((*simple.words, *inputs)))
         if folder:
-            for start in programs:
-                arguments = tuple(_join_path(folder, word.text) for word in start[1:])
-                yield PossibleCommand(texts=(), program=get_program(start[0].text), arguments=arguments)
+            targets = [
+                part
+                for redirect in simple.redirects
+                for part in (redirect.operator, _join_path(folder, redirect.target.text))
+            ]
+            for start in programs or [()]:
+                arguments = (*(_join_path(folder, word.text) for word in start[1:]), *targets)
+                yield PossibleCommand(
+                    texts=(), program=get_program(start[0].text) if start else '', arguments=arguments
+                )
         change = next((start for start in programs if get_program(start[0].text) in ('cd', 'pushd')), None)
         if change is not None:
             target = next((word.text for word in change[1:] if not word.text.startswith('-')), None)

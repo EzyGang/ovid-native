@@ -2,6 +2,7 @@ from typing import Any, cast
 
 from ovid_core.errors import ToolExecutionError
 from ovid_core.read import Resource, ResourceLimits, ResourceReadError, ResourceRequest, ResourceSource, ResourceSpec
+from ovid_core.tools.access import CallAccess
 from ovid_core.tools.base import ToolExecutionContext
 from pydantic import JsonValue
 
@@ -17,11 +18,13 @@ from ovid_native.files.read_results import (
 from ovid_native.files.read_targets import (
     MAX_READ_LINES,
     PlannedReadTarget,
+    list_read_paths,
     parse_read_target,
     plan_read_target,
     split_read_targets,
 )
 from ovid_native.files.tool_metadata import WorkspaceFilesToolMetadata
+from ovid_native.workspace.access import describe_paths
 from ovid_native.workspace.errors import WorkspaceError, WorkspaceLimitError, WorkspacePathError, WorkspaceReadError
 from ovid_native.workspace.evidence import WorkspaceSourcePresentation, capture_source_presentation
 from ovid_native.workspace.models import WorkspaceFilesProvider
@@ -45,6 +48,9 @@ class WorkspaceFileSchemeHandler:
 
     def get_prompt_doc(self) -> str | None:
         return None
+
+    def describe_access(self, url: str) -> CallAccess:
+        return describe_paths(list_read_paths(url), 'read')
 
     async def resolve(
         self, url: str, request: ResourceRequest, limits: ResourceLimits, context: ToolExecutionContext[Any]

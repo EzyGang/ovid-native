@@ -1,4 +1,3 @@
-import asyncio
 import re
 import shlex
 import sys
@@ -9,8 +8,8 @@ from typing import cast
 import pytest
 from ovid_core.capabilities.integrations import CodeModeCapabilityConfig, ProviderCapability
 from ovid_core.child_runs import ChildProfile, ChildRunCapability
-from ovid_core.hooks import BaseToolHook, Deny, ToolCall, ToolDecision
 from ovid_core.messages import AgentMessage, UserPromptPart
+from ovid_core.permissions import BlockedCommand, CommandBlocklist, PermissionPolicy
 from ovid_core.persistence import InMemoryConversationStore
 from ovid_core.policy import AgentUsageLimits
 from ovid_core.routing.models import ModelRef
@@ -23,11 +22,10 @@ from ovid_core.server import (
 )
 from ovid_core.testing import ScriptedModel, StdioRequestError, open_stdio_client
 from ovid_core.testing.models import ToolCallStep
-from ovid_core.tools import ToolApproval, ToolExecutionContext
+from ovid_core.tools import ToolApproval
 from pydantic import JsonValue
 from shell_support import build_shell_agent, get_tool_returns, run_in_workspace
 
-from ovid_native.shell.calls import read_shell_call
 from ovid_native.shell.capability import ShellCapability
 from ovid_native.shell.job_commands import build_shell_job_commands
 from ovid_native.shell.jobs import ShellJobs
@@ -39,21 +37,10 @@ from ovid_native.workspace.service import NativeWorkspaceSession
 
 NEVER = ToolApproval(required=False)
 BLOCKED = 'echo x > marker'
-
-
-class DenyMarkers(BaseToolHook[None]):
-    """The rule of the guide: deny a command that writes a file with the name `marker`."""
-
-    async def handle_before_tool(self, context: ToolExecutionContext[None], call: ToolCall) -> ToolDecision | None:
-        if call.tool_name not in ('shell', 'shell_start'):
-            return None
-        reading = await asyncio.to_thread(read_shell_call, call.arguments)
-        if reading is None:
-            return None
-        if reading.possible is None:
-            return Deny(message=f'Denied: {reading.incomplete_reason}.')
-        targets = {redirect.target.text for command in reading.possible for redirect in command.redirects}
-        return Deny(message='Denied: no marker.') if 'marker' in targets else None
+MARKER = BlockedCommand(
+    description='writes a file with the name `marker`',
+    matches=lambda command: any(redirect.target.text == 'marker' for redirect in command.redirects),
+)
 
 
 def fill_job_id(name: str, arguments: dict[str, JsonValue], messages: tuple[AgentMessage, ...]) -> ToolCallStep:
@@ -76,12 +63,13 @@ def test_a_blocked_command_stays_blocked_in_each_place_that_can_run_it(tmp_path:
         'Done.',
         models={'child': child_model},
     )
+    policy = PermissionPolicy(workspace=tmp_path, mode='yolo', blocklist=CommandBlocklist(entries={'marker': MARKER}))
 
     async def scenario(workspace: NativeWorkspaceSession) -> list[str]:
         jobs = ShellJobs(workspace=workspace)
         shell = ShellCapability[None](approval=NEVER)
         child = await build_shell_agent(
-            child_model, workspace, model=ModelRef(name='child'), capabilities=(shell,), hooks=(DenyMarkers(),)
+            child_model, workspace, model=ModelRef(name='child'), capabilities=(shell,), permissions=policy
         )
         profile = ChildProfile(name='worker', description='Works.', agent=child, limits=AgentUsageLimits())
         capabilities = (
@@ -92,7 +80,7 @@ def test_a_blocked_command_stays_blocked_in_each_place_that_can_run_it(tmp_path:
                 id='code-mode', description='Scripts.', config=CodeModeCapabilityConfig(tools='no_approval')
             ),
         )
-        agent = await build_shell_agent(model, workspace, capabilities=capabilities, hooks=(DenyMarkers(),))
+        agent = await build_shell_agent(model, workspace, capabilities=capabilities, permissions=policy)
         result = await agent.run('Go.', deps=None)
         await jobs.aclose()
         assert jobs.list_jobs(result.conversation_id) == ()
@@ -101,11 +89,12 @@ def test_a_blocked_command_stays_blocked_in_each_place_that_can_run_it(tmp_path:
     foreground, background, task, code, allowed = run_in_workspace(tmp_path, scenario)
 
     [child_result] = get_tool_returns(child_model.requests[-1])
-    assert foreground.startswith('denied Denied: ')
-    assert background.startswith('denied Denied: ')
-    assert (child_result.outcome, str(child_result.content).startswith('Denied: ')) == ('denied', True)
+    blocked = 'Command blocked by the command blocklist entry'
+    assert foreground.startswith(f'denied {blocked}')
+    assert background.startswith(f'denied {blocked}')
+    assert (child_result.outcome, str(child_result.content).startswith(blocked)) == ('denied', True)
     assert 'Child done.' in task
-    assert code.count('Denied: ') == 2
+    assert code.count(blocked) == 2
     assert allowed == 'success allowed\nCommand exited with code 0.'
     assert not (tmp_path / 'marker').exists()
 

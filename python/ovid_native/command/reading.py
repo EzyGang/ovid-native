@@ -1,9 +1,11 @@
 import re
 
+from ovid_core.tools.commands import CertainCommand, CommandReading
+
 from ovid_native.command._launchers import can_run_unknown_text, get_payloads, is_shell, runs_other_program
 from ovid_native.command._possible import list_possible_commands, parse_accepted_text
 from ovid_native.command.errors import CommandError
-from ovid_native.command.models import CertainCommand, CommandReading, ParsedCommand, SimpleCommand
+from ovid_native.command.models import ParsedCommand, SimpleCommand
 
 
 def read_command(text: str, *, platform_shell: bool = False) -> CommandReading:

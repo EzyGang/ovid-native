@@ -10,6 +10,7 @@ from example_client import EXAMPLES, open_client, open_process
 from git_support import HostileRepository, isolate_git
 from ovid_core.errors import AgentRunError
 from ovid_core.messages import AgentMessage, ToolReturnPart
+from ovid_core.permissions import ApprovalMode
 from ovid_core.runtime import ConversationId
 from ovid_core.server import ConversationArguments
 from ovid_core.testing import ScriptedModel
@@ -159,6 +160,41 @@ def test_denied_command_does_not_run(tmp_path: Path, project: Path) -> None:
 
     assert get_tool_results(model.requests[-1]) == [('shell', 'denied', 'No marker.')]
     assert not (project / 'marker').exists()
+
+
+@pytest.mark.parametrize(
+    ('mode', 'asked', 'text'),
+    (
+        ('ask', {'edit', 'echo', 'restricted'}, 'limit = 1\n'),
+        ('write', {'echo', 'restricted'}, 'limit = 2\n'),
+    ),
+)
+def test_mode_and_rules_select_the_calls_that_ask(
+    tmp_path: Path, project: Path, mode: ApprovalMode, asked: set[str], text: str
+) -> None:
+    model = ScriptedModel(
+        ('read', {'path': 'app.py'}),
+        [
+            ('edit', {'input': EDIT}, 'edit'),
+            ('write', {'path': 'docs/a.md', 'content': 'x'}, 'docs'),
+            ('shell', {'command': 'git status --short'}, 'status'),
+            ('shell', {'command': 'git push --dry-run'}, 'push'),
+            ('shell', {'command': 'echo x'}, 'echo'),
+            ('read', {'path': '~/.ssh/config'}, 'restricted'),
+        ],
+    )
+
+    async def scenario() -> None:
+        async with open_client(tmp_path, model, mode) as client:
+            paused = await client.run('coding', 'Go.')
+
+        assert paused.requests is not None
+        assert {call.tool_call_id for call in paused.requests.calls} == asked
+
+    asyncio.run(scenario())
+
+    assert (project / 'app.py').read_text() == text
+    assert (project / 'docs/a.md').read_text() == 'x'
 
 
 def test_question_waits_for_the_answer_of_the_user(tmp_path: Path, project: Path) -> None:

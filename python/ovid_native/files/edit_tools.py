@@ -1,11 +1,12 @@
 from abc import abstractmethod
 from collections.abc import Awaitable
-from typing import Any, Literal, Unpack
+from typing import Any, Unpack
 
 from ovid_core.models import BaseModel
+from ovid_core.tools.access import CallAccess
 from ovid_core.tools.base import ToolExecutionContext, ToolGrammar, ToolPresentation
 from ovid_core.tools.models import ToolApproval, ToolEffect
-from pydantic import Field, TypeAdapter
+from pydantic import TypeAdapter
 
 from ovid_native import _native
 from ovid_native.files.edit_modes import EditMode
@@ -19,7 +20,9 @@ from ovid_native.files.models import (
     WorkspaceFilesToolResult,
     WorkspacePostEditSource,
 )
+from ovid_native.files.script_results import EditScriptFile, EditScriptResult
 from ovid_native.files.tool_metadata import WorkspaceEditToolMetadata
+from ovid_native.files.written_paths import describe_written_files
 from ovid_native.workspace.evidence import (
     WorkspaceSourceLineClaim,
     WorkspaceSourcePresentation,
@@ -72,25 +75,6 @@ HASHLINE_DESCRIPTION = (
 )
 
 
-class EditScriptFile(BaseModel):
-    operation: Literal['create', 'update', 'delete', 'move']
-    path: str = Field(description='The path before the change.')
-    destination: str | None = Field(description='The new path after a move.')
-    tag: str | None = Field(
-        description='The new tag for the next `edit` of the file. Null after a delete, '
-        'or when the file is too large to edit.'
-    )
-    lines: tuple[WorkspaceSourceLineClaim, ...] = Field(
-        description='The lines around the change, with their new line numbers. The next edit can change them.'
-    )
-
-
-class EditScriptResult(BaseModel):
-    files: tuple[EditScriptFile, ...]
-    commit_complete: bool = Field(description='False when only the changes in `files` were written.')
-    fuzzy_confidence: float | None = Field(description='Set only when the old text matched approximately.')
-
-
 class _WorkspaceEditTool[Deps, Args: BaseModel](WorkspaceTool[Deps, Args, WorkspaceFilesToolResult]):
     result_type = WorkspaceFilesToolResult
     script_result_type = EditScriptResult
@@ -111,6 +95,10 @@ class _WorkspaceEditTool[Deps, Args: BaseModel](WorkspaceTool[Deps, Args, Worksp
         self._provider = provider
         self._mutation = mutation
         self._presentation = presentation
+
+    async def describe_access(self, context: ToolExecutionContext[Deps], arguments: Args) -> CallAccess:
+        del context
+        return describe_written_files(arguments)
 
     async def execute(
         self,

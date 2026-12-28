@@ -37,7 +37,7 @@ def test_unsafe_calls_and_mcp_calls_can_change_files(call: ToolCall, expected: b
 
 async def call_tool(hook: SnapshotHook[None], conversation_id: ConversationId, run_id: RunId, call: ToolCall) -> None:
     run = RunContext(deps=None, run_id=run_id, conversation_id=conversation_id)
-    assert await hook.handle_before_tool(ToolExecutionContext(run=run, tool_call_id='call'), call) is None
+    await hook.handle_tool_start(ToolExecutionContext(run=run, tool_call_id='call'), call)
 
 
 async def end_run(hook: SnapshotHook[None], conversation_id: ConversationId, run_id: RunId) -> None:

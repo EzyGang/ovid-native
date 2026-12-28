@@ -1,10 +1,13 @@
 from collections.abc import Mapping, Sequence
 from contextlib import suppress
 
+from ovid_core.models import BaseModel
+from ovid_core.tools.access import CallAccess
 from pydantic import JsonValue
 
 from ovid_native import _native
 from ovid_native.files.hashline import parse_hashline
+from ovid_native.workspace.access import describe_paths
 from ovid_native.workspace.errors import WorkspacePatchError
 
 
@@ -29,6 +32,12 @@ def list_written_paths(arguments: Mapping[str, JsonValue]) -> tuple[str, ...] | 
             return None
 
     return tuple(paths) or None
+
+
+def describe_written_files(arguments: BaseModel) -> CallAccess:
+    """Describe a `write` or `edit` call by its arguments. The access is unknown when they show no path."""
+    paths = list_written_paths(arguments.model_dump(mode='json'))
+    return CallAccess() if paths is None else describe_paths(paths, 'write')
 
 
 def _list_input_paths(text: str) -> Sequence[str]:

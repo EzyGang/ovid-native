@@ -1,8 +1,7 @@
 import re
 from functools import cache
 
-from ovid_native.command._programs import get_program
-from ovid_native.command.models import ShellWord
+from ovid_core.tools.commands import ShellWord, get_program
 
 
 # The options of each program that runs the command in its arguments. `ab` are options without a value, `a:` takes a

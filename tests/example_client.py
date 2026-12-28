@@ -5,6 +5,7 @@ from functools import partial
 from pathlib import Path
 
 from ovid_core.config import ModelConfig, OvidConfig
+from ovid_core.permissions import ApprovalMode
 from ovid_core.testing import ScriptedModel, StdioClient, open_stdio_client, open_stdio_process
 
 from coding_agent.server import serve
@@ -14,10 +15,12 @@ EXAMPLES = Path(__file__).parents[1] / 'examples'
 CONFIG = OvidConfig(models={name: ModelConfig(provider='openai', model='scripted') for name in ('main', 'explorer')})
 
 
-def open_client(tmp_path: Path, model: ScriptedModel) -> AbstractAsyncContextManager[StdioClient]:
+def open_client(
+    tmp_path: Path, model: ScriptedModel, mode: ApprovalMode = 'ask'
+) -> AbstractAsyncContextManager[StdioClient]:
     """Serve the project `tmp_path/project` in this process."""
     return open_stdio_client(
-        partial(serve, tmp_path / 'project', state=tmp_path / 'state', config=CONFIG, model_factory=model)
+        partial(serve, tmp_path / 'project', state=tmp_path / 'state', config=CONFIG, mode=mode, model_factory=model)
     )
 
 

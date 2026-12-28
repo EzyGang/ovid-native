@@ -1,11 +1,14 @@
 from typing import Unpack
 
+from ovid_core.tools.access import CallAccess
 from ovid_core.tools.base import ToolExecutionContext, ToolPresentation
 from ovid_core.tools.models import ToolApproval, ToolEffect
 
 from ovid_native.files.edit_modes import EditModeState
-from ovid_native.files.edit_tools import EditScriptResult, build_tool_edit_result
+from ovid_native.files.edit_tools import build_tool_edit_result
 from ovid_native.files.models import WorkspaceFilesToolResult, WorkspaceWriteRequest
+from ovid_native.files.script_results import EditScriptResult
+from ovid_native.files.written_paths import describe_written_files
 from ovid_native.workspace.evidence import capture_source_presentation
 from ovid_native.workspace.models import WorkspaceFilesProvider
 from ovid_native.workspace.toolsets import ToolText, WorkspaceTool
@@ -41,6 +44,12 @@ class WriteTool[Deps](WorkspaceTool[Deps, WorkspaceWriteRequest, WorkspaceFilesT
         super().__init__(**text)
         self._provider = provider
         self._state = state
+
+    async def describe_access(
+        self, context: ToolExecutionContext[Deps], arguments: WorkspaceWriteRequest
+    ) -> CallAccess:
+        del context
+        return describe_written_files(arguments)
 
     async def execute(
         self,

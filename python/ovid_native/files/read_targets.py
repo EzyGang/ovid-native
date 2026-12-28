@@ -1,4 +1,5 @@
 import re
+from contextlib import suppress
 from dataclasses import dataclass
 
 from ovid_native.files.models import ReadLineRange
@@ -55,6 +56,20 @@ def parse_read_target(argument: str, fallback_ranges: tuple[ReadLineRange, ...] 
         path=path,
         ranges=parsed_ranges,
     )
+
+
+def list_read_paths(argument: str) -> list[str]:
+    """Return each path that a read of `argument` can open. The list can also have paths that the read does not open."""
+    # A file name can contain `;`, so the complete argument can be one path.
+    targets = [argument]
+    with suppress(WorkspaceReadError):
+        targets.extend(split_read_targets(argument))
+    paths = list(targets)
+    for target in targets:
+        # A target with a wrong selector fails alone, and the read still opens the other targets.
+        with suppress(WorkspaceReadError):
+            paths.append(parse_read_target(target).path)
+    return paths
 
 
 def plan_read_target(target: ParsedReadTarget, line_budget: int) -> PlannedReadTarget:
