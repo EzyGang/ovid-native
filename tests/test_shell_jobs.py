@@ -25,7 +25,8 @@ from ovid_native.workspace.events import WorkspaceChangeEvent
 from ovid_native.workspace.service import NativeWorkspaceSession
 
 
-HEARTBEAT = 'import time\nwhile True:\n    open("beat", "a").write("x")\n    time.sleep(0.02)'
+# One line, because a terminal command on Windows runs in `cmd.exe`, which ends a command at a line break.
+HEARTBEAT = 'import time; [(open("beat", "a").write("x"), time.sleep(0.02)) for _ in iter(int, 1)]'
 
 
 class Reports:
@@ -67,7 +68,7 @@ def test_an_ended_command_saves_the_kept_output_and_gives_its_events(tmp_path: P
         assert (job.state, job.exit_code) == ('exited', 0)
         artifact = await artifacts.find_artifact(job.conversation_id, str(get_artifact_id(str(job.artifact))))
         assert artifact is not None
-        head, _, tail = artifact.path.read_text().partition('\n[… ')
+        head, _, tail = artifact.path.read_text(encoding='utf-8').partition('\n[… ')
         assert head.replace('\r', '').startswith('y\ny\n')
         assert tail.partition(' bytes omitted …]\n')[2].replace('\r', '').endswith('y\ny\n')
         assert [(event.event, event.capability_id, event.tool_name) for event in events] == [
