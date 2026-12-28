@@ -9,7 +9,7 @@ The agent can do these tasks:
 - Run commands, and start commands that continue in the background, such as a development server.
 - Ask for approval before file changes and commands, with approval modes, rules and restricted folders.
 - Ask you a question when it cannot decide something.
-- Undo the last file changes.
+- Undo the file changes of the last prompt.
 - Give a question about the code to a second agent that works in the background.
 - Follow the rules in the `AGENTS.md` files and the `CLAUDE.md` file of the project.
 - Know the Git branch, the changed files and the last commits at the start of each run.
@@ -45,7 +45,7 @@ Send the answers with the `conversation_id` of that result:
 
 A question of the agent also ends with `requests`. Its answer has the form `{"kind": "returned", "value": "<text>"}`.
 
-Send this line to undo the last file changes of a conversation:
+Send this line to undo the file changes of the last prompt that changed files:
 
 ```json
 {"version": 1, "type": "command", "request_id": "3", "command_id": "undo", "arguments": {"conversation_id": "<id>"}}

@@ -291,7 +291,7 @@ Use ast-grep patterns to find code by structure. Preview each rewrite before app
 
 `GitSnapshotStore` from `ovid_native.snapshots.git` keeps the files of a workspace as commits in its own bare Git repository. It needs `git` on the `PATH` and never writes to the repository of the project.
 
-`SnapshotHook` takes a snapshot before the first tool call of a run that can change files, and one after the run. Your application keeps these records. `undo_last_run` restores the files of the last run and refuses when somebody changed them later, and `build_undo_command` makes a server command of it. `plan_undo` finds the paths and the conflicts for an undo of your own.
+`SnapshotHook` takes a snapshot before the first tool call of a run that can change files, and one after the run. Your application keeps these records. `undo_last_turn` restores the files of the last prompt with all its runs, for example the runs after an approval. It refuses when somebody else changed them. `build_undo_command` makes a server command of it. `plan_undo` finds the paths and the conflicts for an undo of your own.
 
 The store ignores the Git configuration of the project and the user, and each `GIT_*` variable. It runs no hooks and starts no Git process in a nested repository.
 

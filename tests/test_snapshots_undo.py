@@ -5,6 +5,8 @@ import pytest
 from ovid_core.errors import AgentRunError
 from ovid_core.hooks import ToolCall
 from ovid_core.hooks.models import ToolCallSource
+from ovid_core.messages import AgentMessage, UserPromptPart
+from ovid_core.persistence import InMemoryConversationStore
 from ovid_core.runtime import ConversationId, RunContext, RunId
 from ovid_core.services import AgentServices
 from ovid_core.sessions import RunEnd, SessionContext, SessionHookRunner
@@ -14,7 +16,7 @@ from pytest_mock import MockerFixture
 from ovid_native.snapshots.git import GitSnapshotStore
 from ovid_native.snapshots.hook import SnapshotHook, can_change_files
 from ovid_native.snapshots.models import RunSnapshot
-from ovid_native.snapshots.undo import UndoPlan, plan_undo, undo_last_run
+from ovid_native.snapshots.undo import UndoPlan, plan_undo, undo_last_turn
 
 
 def create_call(source: ToolCallSource = 'ovid', name: str = 'write', effect: ToolEffect | None = None) -> ToolCall:
@@ -46,8 +48,9 @@ async def end_run(hook: SnapshotHook[None], conversation_id: ConversationId, run
     await hook.handle_run_end(context, RunEnd(run_id=run_id, outcome='failed'))
 
 
-class MemoryRecords:
+class MemoryRecords(InMemoryConversationStore):
     def __init__(self) -> None:
+        super().__init__()
         self.snapshots: list[RunSnapshot] = []
 
     async def record_snapshot(self, snapshot: RunSnapshot) -> None:
@@ -60,10 +63,10 @@ class MemoryRecords:
         self.snapshots = [snapshot for snapshot in self.snapshots if snapshot.run_id != run_id]
 
 
-def test_undo_restores_the_last_run_that_changed_files_and_refuses_conflicts_and_unfinished_runs(
+def test_undo_restores_all_runs_of_the_last_changed_turn_and_refuses_conflicts_and_unfinished_runs(
     tmp_path: Path,
 ) -> None:
-    note = tmp_path / 'project' / 'note.txt'
+    note, plan = tmp_path / 'project' / 'note.txt', tmp_path / 'project' / 'plan.txt'
     note.parent.mkdir()
     note.write_text('one\n')
     records = MemoryRecords()
@@ -71,32 +74,66 @@ def test_undo_restores_the_last_run_that_changed_files_and_refuses_conflicts_and
         store=GitSnapshotStore(tmp_path / 'store'), root=note.parent, record=records.record_snapshot
     )
     conversation_id = ConversationId.new()
+    older, prompted, approved, unchanged = (RunId.new() for _ in range(4))
 
-    async def change(run_id: RunId, *texts: str) -> None:
+    async def start_run(run_id: RunId, *parts: UserPromptPart) -> None:
+        await records.append(conversation_id, (AgentMessage(role='request', parts=parts, run_id=run_id),))
         await call_tool(hook, conversation_id, run_id, create_call())
-        for text in texts:
-            note.write_text(text)
 
     async def run() -> None:
-        changing, unchanged = RunId.new(), RunId.new()
-        await change(changing, 'two\n')
+        await start_run(older, UserPromptPart(content='Start.'))
+        note.write_text('two\n')
+        await end_run(hook, conversation_id, older)
+        await start_run(prompted, UserPromptPart(content='Change.'))
+        note.write_text('three\n')
+        await end_run(hook, conversation_id, prompted)
+        await start_run(approved)
+        plan.write_text('new\n')
         with pytest.raises(AgentRunError, match='The last run did not end yet'):
-            await undo_last_run(hook, records, conversation_id)
-        await end_run(hook, conversation_id, changing)
-        await change(unchanged, 'three\n', 'two\n')
+            await undo_last_turn(hook, records, conversation_id)
+        await end_run(hook, conversation_id, approved)
+        await start_run(unchanged, UserPromptPart(content='Look.'))
         await end_run(hook, conversation_id, unchanged)
 
-        assert await undo_last_run(hook, records, ConversationId.new()) == UndoPlan()
+        assert await undo_last_turn(hook, records, ConversationId.new()) == UndoPlan()
         note.write_text('by the user\n')
-        refused = await undo_last_run(hook, records, conversation_id)
+        refused = await undo_last_turn(hook, records, conversation_id)
         assert (refused.conflicts, note.read_text()) == (('note.txt',), 'by the user\n')
 
-        note.write_text('two\n')
-        undone = await undo_last_run(hook, records, conversation_id)
-        assert (undone.paths, undone.conflicts, note.read_text()) == (('note.txt',), (), 'one\n')
-        assert records.snapshots == []
+        note.write_text('three\n')
+        undone = await undo_last_turn(hook, records, conversation_id)
+        assert (undone.paths, undone.conflicts) == (('note.txt', 'plan.txt'), ())
+        assert (note.read_text(), plan.exists()) == ('two\n', False)
+        assert {snapshot.run_id for snapshot in records.snapshots} == {older}
 
     asyncio.run(run())
+
+
+def test_a_change_of_the_user_between_two_runs_is_a_conflict_only_for_a_file_of_the_runs(tmp_path: Path) -> None:
+    project = tmp_path / 'project'
+    project.mkdir()
+    files = [project / name for name in ('both.txt', 'early.txt', 'late.txt', 'user.txt')]
+    both, early, late, user = files
+    for file in files:
+        file.write_text('one\n')
+    records = MemoryRecords()
+    hook = SnapshotHook[None](store=GitSnapshotStore(tmp_path / 'store'), root=project, record=records.record_snapshot)
+    conversation_id, first, second = ConversationId.new(), RunId.new(), RunId.new()
+
+    async def run() -> UndoPlan:
+        for run_id, by_user, by_agent in ((first, (), (both, early)), (second, (early, late, user), (both, late))):
+            for file in by_user:
+                file.write_text('user\n')
+            await call_tool(hook, conversation_id, run_id, create_call())
+            for file in by_agent:
+                file.write_text(f'{run_id}\n')
+            await end_run(hook, conversation_id, run_id)
+        return await plan_undo(hook.store, root=project, snapshots=records.snapshots)
+
+    plan = asyncio.run(run())
+
+    assert plan.paths == ('both.txt', 'early.txt', 'late.txt')
+    assert plan.conflicts == ('early.txt', 'late.txt')
 
 
 def test_hook_records_each_changing_run_once_and_the_plan_undoes_the_runs(tmp_path: Path) -> None:

@@ -7,7 +7,7 @@ from pathlib import Path
 from ovid_core.errors import PersistenceError
 from ovid_core.journal import ConversationJournal, JournalEntry
 from ovid_core.messages import AgentMessage
-from ovid_core.persistence import ConversationLog, ConversationRecord, decode_record, encode_record
+from ovid_core.persistence import ConversationLog, ConversationRecord, ConversationTree, decode_record, encode_record
 from ovid_core.runtime import ConversationId, RunId
 from ovid_core.tools import DeferredToolRequests
 
@@ -32,6 +32,9 @@ class SqliteStore:
 
     async def load(self, conversation_id: ConversationId) -> tuple[AgentMessage, ...]:
         return (await self._read(conversation_id)).history
+
+    async def load_tree(self, conversation_id: ConversationId) -> ConversationTree:
+        return (await self._read(conversation_id)).tree
 
     async def append(self, conversation_id: ConversationId, messages: tuple[AgentMessage, ...]) -> None:
         await self._change(conversation_id, lambda log: log.append_messages(messages))
