@@ -13,10 +13,12 @@ from ovid_core.routing import ModelRef
 from ovid_core.services import AgentServices
 
 from coding_agent.project import build_project_context
-from coding_agent.shell import ShellTool
 from ovid_native.files import WorkspaceFileReadsCapability, WorkspaceFilesCapability
 from ovid_native.files.file_use import collect_file_use
 from ovid_native.search import SearchCapability
+from ovid_native.shell.capability import ShellCapability
+from ovid_native.shell.jobs import ShellJobs
+from ovid_native.shell.jobs_capability import ShellJobsCapability
 from ovid_native.workspace.service import NativeWorkspaceSession, create_workspace_binding
 
 
@@ -26,9 +28,10 @@ async def build_agent(
     root: Path,
     workspace: NativeWorkspaceSession,
     background: BackgroundChildRuns,
+    jobs: ShellJobs,
     undo_hook: BaseToolHook[None],
 ) -> OvidAgent[None, str]:
-    """Build the agent. The `write`, `edit` and `shell` tools ask for approval, because each of them declares it."""
+    """Build the agent. The tools that change a file or start a command ask for approval, because they declare it."""
     project_context = await build_project_context(root)
     services = AgentServices((create_workspace_binding(workspace),))
     redactor = SecretRedactor.from_environment(os.environ)
@@ -59,6 +62,8 @@ async def build_agent(
                 AskUserCapability(),
                 SearchCapability(),
                 WorkspaceFilesCapability(),
+                ShellCapability(),
+                ShellJobsCapability(jobs=jobs),
                 ChildRunCapability(profiles=(profile,), background=background),
                 CompactionCapability(
                     id='compaction',
@@ -67,7 +72,6 @@ async def build_agent(
                     summary_augmenters=(lambda messages: collect_file_use(messages).render(),),
                 ),
             ),
-            tools=(ShellTool(workspace.command),),
             hooks=(undo_hook,),
             services=services,
             redactor=redactor,

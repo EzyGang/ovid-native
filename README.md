@@ -205,7 +205,10 @@ The call needs no workspace. It blocks its thread, so an async application calls
 `CommandSyntaxError` means that the shell rejects the text.
 `CommandParseLimitError` means that the text is too long or nested too deeply. The shell can still run such a text, up to 320 levels of nested commands.
 The result does not contain a command that only the run can show, for example the value of a variable that `eval` runs.
-An application that approves commands must reject each text that it cannot read completely.
+
+`read_command` from `ovid_native.command.reading` also knows the programs that run another command, for example `sudo`, `xargs`, `bash -c` and `find -exec`.
+Its `possible` commands are for a rule that denies, and its `certain` commands are for a rule that allows.
+`possible` is `None` when the reader cannot follow the text, so a rule must deny the text or ask.
 
 A host that dies without cleanup can leave command processes running.
 With a `state_dir`, each host records the processes of its command and job scopes in `processes/<host pid>-<host start time>.record`.
@@ -217,6 +220,15 @@ On Windows, the Job Object stops the processes when the host dies.
 On Linux, `PR_SET_PDEATHSIG` stops the direct children of the host. macOS relies on the records only.
 
 [Read the command guide](https://github.com/EzyGang/ovid-core/blob/main/docs/content/native/command.md)
+
+### Shell tools and background commands
+
+`ShellCapability` gives a model the tool `shell`. `ShellJobsCapability` gives it tools to start, read and stop commands in the background.
+The tools ask for approval by default. They remove the API keys of the model providers from the environment, and known secrets from the output.
+
+`ShellJobs` keeps the background commands of all conversations. It reports the end of each command to its conversation, and it stops all commands when the server ends.
+
+[Read the shell guide](https://github.com/EzyGang/ovid-core/blob/main/docs/content/native/shell.md)
 
 ### Standalone file discovery
 

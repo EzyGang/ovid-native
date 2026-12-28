@@ -27,6 +27,7 @@ from ovid_native.workspace.service import NativeWorkspaceSession, create_workspa
 
 READ_SAFE = ToolEffect(kind='read', replay='safe')
 WRITE_UNSAFE = ToolEffect(kind='workspace_write', replay='unsafe')
+COMMAND_UNSAFE = ToolEffect(kind='external', replay='unsafe')
 
 
 def collect_native_subclasses[T](base: type[T]) -> set[type[T]]:
@@ -68,6 +69,11 @@ def test_every_concrete_native_tool_declares_its_effect_and_namespaced_ids() -> 
         ('ovid_native.files.edit.hashline', 'HashlineEditTool', WRITE_UNSAFE),
         ('ovid_native.ast.edit_apply', 'AstEditApplyTool', WRITE_UNSAFE),
         ('ovid_native.images.view', 'ViewImageTool', READ_SAFE),
+        ('ovid_native.shell.run', 'ShellTool', COMMAND_UNSAFE),
+        ('ovid_native.shell_jobs.start', 'ShellStartTool', COMMAND_UNSAFE),
+        ('ovid_native.shell_jobs.status', 'ShellStatusTool', READ_SAFE),
+        ('ovid_native.shell_jobs.output', 'ShellOutputTool', READ_SAFE),
+        ('ovid_native.shell_jobs.cancel', 'ShellCancelTool', ToolEffect(kind='external', replay='safe')),
     }
     assert toolsets == {
         'ovid_native.files.edit_mode',
@@ -82,6 +88,8 @@ def test_every_concrete_native_tool_declares_its_effect_and_namespaced_ids() -> 
         'ovid_native.fff',
         'ovid_native.ast',
         'ovid_native.images',
+        'ovid_native.shell',
+        'ovid_native.shell_jobs',
     }
 
 

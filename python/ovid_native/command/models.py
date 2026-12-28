@@ -1,7 +1,10 @@
+import shlex
 from typing import Literal, Self
 
 from ovid_core.models import BaseModel
 from pydantic import Field, model_validator
+
+from ovid_native.command._programs import get_program
 
 
 class WorkspaceCommandRequest(BaseModel):
@@ -136,3 +139,61 @@ class ParsedCommand(BaseModel):
         description='The command substitutions that the parser rejects. The shell accepts one only when the command '
         'changes the shell options first.'
     )
+
+
+class PossibleCommand(BaseModel):
+    """A command that the text can run, for a check that denies or asks.
+
+    A launcher such as `sudo` gives one entry for itself and one for its command. Each text that a shell reads also
+    gives one entry for the complete text, without a program.
+    """
+
+    texts: tuple[str, ...] = Field(
+        description='The command as written, and from its program on. Empty when the text only implies the arguments, '
+        'as after `cd`.'
+    )
+    program: str = Field(description='The program without its folder, in lower case.')
+    arguments: tuple[str, ...] = Field(description='The arguments, then each redirect as its operator and its target.')
+    words: tuple[ShellWord, ...] = Field(default=(), description='The words as written, with the assignments.')
+    redirects: tuple[FileRedirect, ...] = ()
+
+
+class CertainCommand(BaseModel):
+    """A command whose program is known for sure, for a check that allows. An argument can have an expansion."""
+
+    words: tuple[ShellWord, ...]
+
+    @property
+    def program(self) -> str:
+        """The program without its folder, in lower case."""
+        return get_program(self.words[0].text)
+
+    @property
+    def exact_text(self) -> str | None:
+        """The only text that the command can have, or `None` when it has an expansion."""
+        return shlex.join(word.text for word in self.words) if all(word.is_known for word in self.words) else None
+
+    @property
+    def text(self) -> str:
+        """The words, with a NUL character for each unknown word, so only a wildcard of a pattern covers it."""
+        return ' '.join(word.text if word.is_known else '\0' for word in self.words)
+
+    @property
+    def known_parts(self) -> list[str]:
+        """The parts of the text around the unknown words. Each unknown word can become another text or nothing."""
+        # An expansion can give no word, and then its space is also not there.
+        return self.text.replace(' \0', '\0').split('\0')
+
+
+class CommandReading(BaseModel):
+    """What a command text runs. A denial needs `possible`, and an approval needs `certain`."""
+
+    possible: tuple[PossibleCommand, ...] | None = Field(
+        default=None,
+        description='Each command that the text can run, at each depth, or None when the reader cannot follow it. The '
+        'shell can still run such a text, so a check must refuse it or ask.',
+    )
+    certain: tuple[CertainCommand, ...] = Field(
+        default=(), description='All commands of the text, or nothing when it does not show for sure what runs.'
+    )
+    incomplete_reason: str | None = Field(default=None, description='Why `possible` is None.')

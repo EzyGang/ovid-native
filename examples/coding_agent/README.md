@@ -6,7 +6,7 @@ Copy the folder and change it.
 The agent can do these tasks:
 
 - Read, search, edit and write the files of a project.
-- Run commands.
+- Run commands, and start commands that continue in the background, such as a development server.
 - Ask for approval before each file change and each command.
 - Ask you a question when it cannot decide something.
 - Undo the last file changes.
@@ -51,8 +51,14 @@ Send this line to undo the last file changes of a conversation:
 {"version": 1, "type": "command", "request_id": "3", "command_id": "undo", "arguments": {"conversation_id": "<id>"}}
 ```
 
-The event `child_run.report_queued` tells that the background agent has a report.
+The events `child_run.report_queued` and `shell_job.report_queued` tell that a background agent or a background command has a report.
 Send a run request with `"continue_pending": true` and the `conversation_id` to give the report to the model.
+
+The commands `shell-jobs-list` and `shell-jobs-cancel` list and stop the background commands of a conversation:
+
+```json
+{"version": 1, "type": "command", "request_id": "4", "command_id": "shell-jobs-cancel", "arguments": {"conversation_id": "<id>", "all": true}}
+```
 
 The [server guide](https://github.com/EzyGang/ovid-core/blob/main/docs/content/api/server.md) describes the protocol.
 
@@ -63,15 +69,14 @@ The [server guide](https://github.com/EzyGang/ovid-core/blob/main/docs/content/a
 | `agent.py` | The instructions, the tools and the capabilities of the two agents |
 | `project.py` | The rules of the project and the Git facts for the instructions |
 | `server.py` | The parts that live as long as the process, and the stdio server |
-| `shell.py` | The `shell` tool. Ovid Native has a command engine, but no shell tool for the model. |
 | `undo.py` | The `undo` command |
 | `store.py` | The conversations and the snapshot records in one SQLite file |
 | `__main__.py` | The command line |
 
 ## Choices that you make
 
-- **Tools:** `capabilities` in `agent.py` lists each tool group, and `tools` lists the single tools. Remove a line to remove its tools.
-- **Approvals:** The `write`, `edit` and `shell` tools ask by default. Set `AgentDefinition.tool_approval` to change this for all tools, or add a tool hook for a rule of your own.
+- **Tools:** `capabilities` in `agent.py` lists each tool group. Remove a line to remove its tools.
+- **Approvals:** The `write`, `edit`, `shell` and `shell_start` tools ask by default. Set `AgentDefinition.tool_approval` to change this for all tools, or add a tool hook for a rule of your own. The [shell guide](https://github.com/EzyGang/ovid-core/blob/main/docs/content/native/shell.md) shows such a rule.
 - **Models:** The model `main` answers the user, and the model `explorer` works in the background. `__main__.py` gives both the same model. Select a cheaper one for `explorer`.
 - **Project rules:** `InstructionFilesRequest` in `project.py` lists the names of the rule files. Add the names that your users have.
 - **Summary:** `trigger_ratio` and `keep_tokens` of `CompactionCapability` tell when a summary replaces old messages, and how much stays.
@@ -83,9 +88,10 @@ The [server guide](https://github.com/EzyGang/ovid-core/blob/main/docs/content/a
 
 - A terminal or another user interface.
 - A sandbox. A command that you approve can do everything that your user account can do.
+- Background commands after a restart. The server stops each of them when it ends.
+- An undo of the file changes that a background command makes after its run.
 - A limit for reads. The `read` tool can read each file that your user account can read, without a question.
 - A check whether you trust the project. The rules in its files go to the model. The Git facts are safe without trust: Git starts no program that the project configures.
 - Stored approvals. Each file change and each command asks again.
-- Commands in the background.
 - A change of the conversation after an undo. The model still sees the messages about the changes.
 - Encryption of the stored conversations. The SQLite file contains the text of the tool arguments and of your prompts.

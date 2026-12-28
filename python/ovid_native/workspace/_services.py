@@ -15,6 +15,7 @@ from ovid_native.files.policy import EditPolicy
 from ovid_native.files.state import FilesState
 from ovid_native.search.engine import SearchEngine
 from ovid_native.workspace.errors import _ERROR_TRANSLATOR, WorkspaceConfigurationError
+from ovid_native.workspace.events import WorkspaceChangeEvent, WorkspaceChangeSubscription
 from ovid_native.workspace.extensions import ExtensionWorkspace, WorkspaceChangePublisher
 from ovid_native.workspace.models import (
     WorkspaceAstProvider,
@@ -24,6 +25,7 @@ from ovid_native.workspace.models import (
     WorkspaceFilesProvider,
     WorkspaceRecoveryReport,
     WorkspaceSearchProvider,
+    WorkspaceSession,
     WorkspaceSessionId,
     WorkspaceViewProvider,
 )
@@ -70,6 +72,7 @@ class NativeWorkspaceServices:
     ) -> None:
         self._identity = identity
         self._overrides = overrides
+        self._followed: dict[str, WorkspaceChangeSubscription] = {}
         self._bind_commands(identity, operations=operations, overrides=overrides)
 
         self.files = overrides.files
@@ -120,7 +123,27 @@ class NativeWorkspaceServices:
             for mutation_id, restored, conflicts in reports
         )
 
+    def follow_changes(self, source: WorkspaceSession) -> None:
+        identity = self._identity
+        if source.id == identity.session_id or source.id.root in self._followed:
+            return
+
+        def report_change(event: WorkspaceChangeEvent) -> None:
+            is_same_path = source.root == identity.root and event.destination is None
+            identity.change_events.publish(
+                path=event.path if is_same_path else '.',
+                operation='invalidate',
+                destination=None,
+                generation=1,
+                # The other session counts its own revisions.
+                revision=_native.mark_workspace_changed(identity.workspace),
+            )
+
+        self._followed[source.id.root] = source.change_events.subscribe(report_change)
+
     async def close(self) -> None:
+        for subscription in self._followed.values():
+            subscription.close()
         try:
             if self._command_engine is not None:
                 await self._command_engine.close()
