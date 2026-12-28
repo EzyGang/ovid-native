@@ -177,16 +177,20 @@ def test_step_5_continues_the_conversation_with_a_new_server(open_step: OpenStep
     assert 'The number is 17.' in str(model.requests[1])
 
 
-def test_step_6_undoes_the_last_change(
+def test_step_6_undoes_all_changes_of_the_last_prompt(
     open_step: OpenStep, project: Path, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
 ) -> None:
     open_step(6)
-    steps: Steps = [['write', {'path': 'app.py', 'content': 'limit = 2\n'}], 'Changed.']
+    steps: Steps = [
+        ['write', {'path': 'app.py', 'content': 'limit = 2\n'}],
+        ['write', {'path': 'notes.txt', 'content': 'new\n'}],
+        'Changed.',
+    ]
 
-    chat(mocker, steps, ['Change the limit.', 'yes', '/undo'], project, project.parent / 'state')
+    chat(mocker, steps, ['Change the limit.', 'yes', 'yes', '/undo'], project, project.parent / 'state')
 
     changed, undone = capsys.readouterr().out.splitlines()
-    assert (changed, "'paths': ['app.py']" in undone) == ('Changed.', True)
+    assert (changed, "'paths': ['app.py', 'notes.txt']" in undone) == ('Changed.', True)
     assert (project / 'app.py').read_text() == 'limit = 1\n'
 
 

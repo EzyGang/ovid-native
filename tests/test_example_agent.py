@@ -89,15 +89,16 @@ def test_agent_knows_the_project_rules_and_the_repository_at_the_start_of_each_r
     assert not repository.marker.exists()
 
 
-def test_edit_waits_for_the_approval_and_undo_restores_the_file(tmp_path: Path, project: Path) -> None:
+def test_edit_waits_for_the_approval_and_undo_restores_each_file_of_the_turn(tmp_path: Path, project: Path) -> None:
     model = ScriptedModel(
         ('read', {'path': 'app.py'}),
         ('edit', {'input': EDIT}, 'edit-1'),
+        ('write', {'path': 'notes.txt', 'content': 'new\n'}, 'write-1'),
         'Done.',
         ('shell', {'command': 'true'}, 'check'),
         'Checked.',
     )
-    app = project / 'app.py'
+    app, notes = project / 'app.py', project / 'notes.txt'
 
     async def scenario() -> None:
         async with open_client(tmp_path, model) as client:
@@ -107,8 +108,10 @@ def test_edit_waits_for_the_approval_and_undo_restores_the_file(tmp_path: Path, 
             assert app.read_text() == 'limit = 1\n'
 
             conversation_id = paused.conversation_id
-            done = await client.run('coding', answers={'edit-1': ToolCallApproved()}, conversation_id=conversation_id)
-            assert (done.output, app.read_text()) == ('Done.', 'limit = 2\n')
+            paused = await client.run('coding', answers={'edit-1': ToolCallApproved()}, conversation_id=conversation_id)
+            assert paused.requests is not None
+            done = await client.run('coding', answers={'write-1': ToolCallApproved()}, conversation_id=conversation_id)
+            assert (done.output, app.read_text(), notes.read_text()) == ('Done.', 'limit = 2\n', 'new\n')
 
             await client.run('coding', 'Check it.', conversation_id=conversation_id)
             await client.run('coding', answers={'check': ToolCallApproved()}, conversation_id=conversation_id)
@@ -124,7 +127,8 @@ def test_edit_waits_for_the_approval_and_undo_restores_the_file(tmp_path: Path, 
             app.write_text('limit = 2\n')
             undone = await client.run_command('undo', undo)
             assert isinstance(undone, dict)
-            assert (undone['paths'], undone['conflicts'], app.read_text()) == (['app.py'], [], 'limit = 1\n')
+            assert (undone['paths'], undone['conflicts']) == (['app.py', 'notes.txt'], [])
+            assert (app.read_text(), notes.exists()) == ('limit = 1\n', False)
 
             nothing = await client.run_command('undo', undo)
             assert nothing == {'snapshot_id': None, 'paths': [], 'conflicts': []}
