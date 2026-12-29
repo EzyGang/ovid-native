@@ -9,7 +9,7 @@
 //! - the observation ledger
 //!
 //! [`BorrowedWorkspace::from_py`] reads the capsule of the `NativeWorkspace` value that
-//! `NativeWorkspaceSession.extension_workspace_v1()` returns. Each call goes through the C
+//! `NativeWorkspaceSession.get_extension_workspace_v1()` returns. Each call goes through the C
 //! function table in [`abi`], so the extension and `ovid_native` can use different Rust
 //! compilers and different crate versions.
 
