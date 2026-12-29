@@ -1,4 +1,5 @@
 import asyncio
+import os
 from pathlib import Path
 
 import pytest
@@ -12,6 +13,7 @@ from ovid_native.files import (
     ReplaceEditRequest,
     WorkspaceFileReadRequest,
     WorkspaceObservedLineChangedError,
+    WorkspacePartialCommitError,
     WorkspacePatchError,
     WorkspaceUnseenLineError,
 )
@@ -222,5 +224,33 @@ def test_apply_patch_is_multi_file_ordered_and_fully_preflighted(tmp_path: Path)
 
     with pytest.raises(WorkspacePatchError):
         asyncio.run(workspace.files.apply_patch(ApplyPatchEditRequest(input='invalid')))
+    subscription.close()
+    asyncio.run(workspace.close())
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='Windows folders have no permission bits')
+def test_patch_whose_move_fails_names_the_file_with_the_new_content(tmp_path: Path) -> None:
+    (tmp_path / 'source.txt').write_text('old\n')
+    (tmp_path / 'locked').mkdir(mode=0o555)
+    workspace = NativeWorkspaceSession(root=tmp_path)
+    observe(workspace, 'source.txt')
+    events = []
+    subscription = workspace.change_events.subscribe(events.append)
+    patch = """*** Begin Patch
+*** Update File: source.txt
+*** Move to: locked/moved.txt
+@@
+-old
++new
+*** Add File: later.txt
++later
+*** End Patch"""
+
+    with pytest.raises(WorkspacePartialCommitError, match='Changed: source.txt. Pending: locked/moved.txt, later.txt'):
+        asyncio.run(workspace.files.apply_patch(ApplyPatchEditRequest(input=patch)))
+
+    assert (tmp_path / 'source.txt').read_text() == 'new\n'
+    assert not (tmp_path / 'later.txt').exists()
+    assert [(event.path, event.operation) for event in events] == [('source.txt', 'update')]
     subscription.close()
     asyncio.run(workspace.close())

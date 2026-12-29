@@ -98,8 +98,11 @@ where
             let (change, post) = match recorded {
                 Ok(recorded) => recorded,
                 Err(WorkspaceError::PartialCommit {
-                    landed, pending, ..
+                    landed,
+                    pending,
+                    changes: started,
                 }) => {
+                    changes.extend(started);
                     return Err(WorkspaceError::PartialCommit {
                         landed: [&paths[..index], &landed].concat(),
                         pending: [&pending, &paths[index + 1..]].concat(),

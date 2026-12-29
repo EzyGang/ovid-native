@@ -1,10 +1,11 @@
 use std::fs;
+use std::path::{Path, PathBuf};
 
 use ovid_native_core::Workspace;
 
 use crate::files::MutationContext;
 use crate::files::patch::plan::PreparedOperation;
-use crate::workspace::change::{LandedChange, commit_journaled};
+use crate::workspace::change::{LandedChange, commit_journaled, record_change};
 use crate::workspace::{
     EditResult, WorkspaceError, compute_file_diff, create_file, move_file_noclobber,
     replace_path_atomically,
@@ -56,23 +57,22 @@ fn commit_operation(
             diff,
         } => {
             replace_path_atomically(&target, &path, &before, &bytes)?;
-            // No cancellation stops the change between its two steps, because the new content is on the disk.
-            if let Some((name, destination_target)) = &destination {
-                move_file_noclobber(&target, destination_target, &path, name)?;
-            }
-            LandedChange {
+            let updated = LandedChange {
                 path,
-                operation: if destination.is_some() {
-                    "move"
-                } else {
-                    "update"
-                },
-                destination: destination.map(|(name, _)| name),
+                operation: "update",
+                destination: None,
                 before_sha256: Some(before),
                 text: Some(text),
                 shown: Some(shown),
                 carried,
                 diff: Some(diff),
+            };
+            // No cancellation stops the change between its two steps, because the new content is on the disk.
+            match destination {
+                Some(destination) => {
+                    move_updated_file(workspace, context, &target, updated, destination)?
+                }
+                None => updated,
             }
         }
         PreparedOperation::Delete {
@@ -95,4 +95,31 @@ fn commit_operation(
             }
         }
     })
+}
+
+/// Moves a file whose new content is on the disk already, so a failed move still reports that change.
+fn move_updated_file(
+    workspace: &Workspace,
+    context: &MutationContext,
+    target: &Path,
+    updated: LandedChange,
+    (name, destination): (String, PathBuf),
+) -> Result<LandedChange, WorkspaceError> {
+    match move_file_noclobber(target, &destination, &updated.path, &name) {
+        Ok(()) => Ok(LandedChange {
+            operation: "move",
+            destination: Some(name),
+            ..updated
+        }),
+        Err(WorkspaceError::Write(_)) => {
+            let path = updated.path.clone();
+            let (change, _) = record_change(workspace, &context.policy, updated)?;
+            Err(WorkspaceError::PartialCommit {
+                landed: vec![path],
+                pending: vec![name],
+                changes: vec![change],
+            })
+        }
+        Err(error) => Err(error),
+    }
 }

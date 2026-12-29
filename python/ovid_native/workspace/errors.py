@@ -92,7 +92,10 @@ class WorkspaceWriteError(WorkspaceError):
 
 class WorkspacePartialCommitError(WorkspaceError):
     def __init__(self, *, landed: tuple[str, ...], pending: tuple[str, ...]) -> None:
-        super().__init__('Workspace patch committed only part of its operations')
+        super().__init__(
+            'Workspace patch committed only part of its operations. '
+            f'Changed: {", ".join(landed) or "none"}. Pending: {", ".join(pending) or "none"}.'
+        )
         self.landed = landed
         self.pending = pending
 
