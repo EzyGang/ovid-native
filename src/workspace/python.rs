@@ -64,7 +64,7 @@ impl NativeWorkspace {
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     register_exports!(module, classes [NativeWorkspace, NativeWorkspaceCancellation], functions []);
-    errors::register(module)?;
+    errors::add_exceptions(module)?;
     lifecycle::register(module)?;
     reads::register(module)
 }

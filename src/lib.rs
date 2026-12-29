@@ -21,11 +21,10 @@ fn get_runtime_info() -> (&'static str, &'static str, u16) {
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(get_runtime_info, module)?)?;
     command::register(module)?;
-    discovery::register_module(module)?;
+    discovery::python::register(module)?;
     workspace::python::register(module)?;
     files::python::register(module)?;
-    ast::register_module(module)?;
-    fff::register_module(module)?;
-    search::register_module(module)?;
-    Ok(())
+    ast::python::register(module)?;
+    fff::python::register(module)?;
+    search::python::register(module)
 }

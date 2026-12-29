@@ -1,16 +1,12 @@
 mod language;
 mod matches;
-mod python;
+pub(crate) mod python;
 mod rewrite;
 mod search;
 mod source;
 #[cfg(test)]
 mod tests;
 mod types;
-
-use pyo3::prelude::*;
-
-pub use python::register;
 
 #[derive(Debug)]
 pub enum AstError {
@@ -54,10 +50,6 @@ pub fn compute_source_range(source: &str, range: std::ops::Range<usize>) -> type
         compute_position(source, range.start),
         compute_position(source, range.end),
     )
-}
-
-pub fn register_module(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    register(module)
 }
 
 fn compute_position(source: &str, offset: usize) -> types::Position {

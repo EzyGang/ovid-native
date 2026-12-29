@@ -1,4 +1,4 @@
-use ovid_native_core::RenderedLine;
+use ovid_native_core::{RenderedLine, WorkStopped};
 
 use crate::workspace::FileChange;
 
@@ -87,5 +87,11 @@ impl From<ovid_native_core::WorkspaceError> for WorkspaceError {
             E::Closed => Self::Closed,
             E::Deadline => Self::Deadline,
         }
+    }
+}
+
+impl From<WorkStopped> for WorkspaceError {
+    fn from(stopped: WorkStopped) -> Self {
+        ovid_native_core::WorkspaceError::from(stopped).into()
     }
 }

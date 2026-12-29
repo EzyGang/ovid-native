@@ -103,10 +103,7 @@ where
         .search_slice(matcher, source, &mut sink)
         .map_err(|error| WorkspaceError::Read(format!("search failed: {error}")))?;
     if let Some(stopped) = sink.stopped {
-        return Err(match stopped {
-            WorkStopped::Cancelled => WorkspaceError::Cancelled,
-            WorkStopped::Deadline => WorkspaceError::Deadline,
-        });
+        return Err(stopped.into());
     }
     sink.ranges.sort_by_key(|range| (range.start, range.end));
     sink.ranges.dedup();

@@ -6,6 +6,7 @@ use ovid_native_core::{
     WorkspaceFileType,
 };
 
+use crate::python_boundary::format_completion;
 use crate::search::SearchError;
 use crate::search::types::{GlobRequest, NativeGlobMatch, NativeGlobResult};
 
@@ -92,12 +93,4 @@ pub(crate) fn glob(
         scan.skipped_entries,
         truncated,
     ))
-}
-
-pub(crate) fn format_completion(value: WorkCompletion) -> &'static str {
-    match value {
-        WorkCompletion::Complete => "complete",
-        WorkCompletion::FileLimitReached => "file_limit_reached",
-        WorkCompletion::DeadlineReached => "deadline_reached",
-    }
 }

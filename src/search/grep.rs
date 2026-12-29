@@ -8,9 +8,9 @@ use ovid_native_core::{
     Workspace, WorkspaceEntry, WorkspaceError, WorkspaceFileType,
 };
 
+use crate::python_boundary::format_completion;
 use crate::search::{
     SearchError,
-    glob::format_completion,
     grep_file::{FileSearch, Outcome},
     grep_matcher::{CompiledPattern, compile_pattern},
     grep_stream::search_stream,

@@ -4,7 +4,7 @@ mod grep;
 mod grep_outside;
 mod grep_result;
 mod multi_grep;
-mod python;
+pub(crate) mod python;
 mod python_errors;
 mod python_types;
 mod query;
@@ -13,8 +13,6 @@ mod route;
 mod tests;
 mod types;
 mod update;
-
-use pyo3::prelude::*;
 
 #[derive(Debug)]
 pub(crate) enum FffError {
@@ -65,8 +63,4 @@ impl From<crate::search::SearchError> for FffError {
             E::Read(message) => Self::Runtime(message),
         }
     }
-}
-
-pub(crate) fn register_module(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    python::register(module)
 }

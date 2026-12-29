@@ -2,7 +2,7 @@ use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
-use ovid_native_core::{LineRange, NormalizedText, RenderedLine, WorkControl, WorkStopped};
+use ovid_native_core::{LineRange, NormalizedText, RenderedLine, WorkControl};
 
 use crate::workspace::{WorkspaceError, line_hash};
 
@@ -69,7 +69,7 @@ pub(crate) fn read_selected_text(
     budget: ReadBudget,
     control: &WorkControl,
 ) -> Result<SelectedTextRead, WorkspaceError> {
-    control.check_stopped().map_err(convert_stopped_error)?;
+    control.check_stopped()?;
     let mut file = File::open(path)
         .map_err(|error| WorkspaceError::Read(format!("cannot open file: {error}")))?;
     let total_bytes = file
@@ -81,7 +81,7 @@ pub(crate) fn read_selected_text(
     let mut buffer = [0_u8; 64 * 1024];
 
     loop {
-        control.check_stopped().map_err(convert_stopped_error)?;
+        control.check_stopped()?;
         let count = file
             .read(&mut buffer)
             .map_err(|error| WorkspaceError::Read(format!("cannot read file: {error}")))?;
@@ -236,11 +236,4 @@ fn validate_utf8_chunk(carry: &mut Vec<u8>, chunk: &[u8]) -> Result<(), Workspac
     };
     carry.drain(..valid_length);
     Ok(())
-}
-
-fn convert_stopped_error(stopped: WorkStopped) -> WorkspaceError {
-    match stopped {
-        WorkStopped::Cancelled => WorkspaceError::Cancelled,
-        WorkStopped::Deadline => WorkspaceError::Deadline,
-    }
 }
