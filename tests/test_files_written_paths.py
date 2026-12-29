@@ -1,11 +1,9 @@
 import asyncio
 from pathlib import Path
-from typing import cast
 
 import pytest
-from ovid_core.runtime.context import RunContext
-from ovid_core.tools.base import ToolExecutionContext
 from pydantic import JsonValue
+from shell_support import build_context
 
 from ovid_native.files.edit_modes import EditMode
 from ovid_native.files.edit_tools import EDIT_MODE_TOOLS
@@ -105,7 +103,7 @@ def _build_calls(tags: dict[str, str], base: str) -> dict[str, tuple[dict[str, J
 
 
 async def _run_call(workspace: NativeWorkspaceSession, name: str, arguments: dict[str, JsonValue]) -> None:
-    context = ToolExecutionContext(run=cast('RunContext[None]', None), tool_call_id='call-1')
+    context = build_context()
     if name == 'write':
         write = WriteTool[None](provider=workspace.files, state=workspace.edit_mode)
         await write.execute(context, write.args_type.model_validate(arguments))

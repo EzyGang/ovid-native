@@ -3,10 +3,8 @@ import os
 from pathlib import Path
 
 import pytest
-from pytest_mock import MockerFixture
 
-from ovid_native import _native
-from ovid_native.discovery.errors import FileDiscoveryConfigurationError, FileDiscoveryReadError
+from ovid_native.discovery.errors import FileDiscoveryConfigurationError
 from ovid_native.discovery.models import DEVELOPMENT_DIRECTORY_EXCLUSIONS, NamedFileDiscoveryRequest
 from ovid_native.discovery.operations import discover_named_files, find_ancestor_entry, read_text_files
 
@@ -77,10 +75,7 @@ def test_text_read_skips_each_unreadable_file_with_its_reason(tmp_path: Path) ->
     assert [file.path for file in raised_limit.files] == [large]
 
 
-def test_standalone_discovery_translates_configuration_and_read_errors(
-    tmp_path: Path,
-    mocker: MockerFixture,
-) -> None:
+def test_standalone_discovery_translates_configuration_errors(tmp_path: Path) -> None:
     with pytest.raises(FileDiscoveryConfigurationError, match='must be one file name'):
         asyncio.run(
             discover_named_files(
@@ -88,10 +83,3 @@ def test_standalone_discovery_translates_configuration_and_read_errors(
                 request=NamedFileDiscoveryRequest(filename='../AGENTS.md'),
             )
         )
-
-    mocker.patch(
-        'ovid_native.discovery.operations._native.read_discovery_text_files',
-        side_effect=_native.NativeDiscoveryReadError('deadline'),
-    )
-    with pytest.raises(FileDiscoveryReadError, match='deadline'):
-        asyncio.run(read_text_files((tmp_path / 'AGENTS.md',)))

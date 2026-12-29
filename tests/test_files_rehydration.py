@@ -5,13 +5,13 @@ from typing import cast
 
 import pytest
 from ovid_core.messages import AgentMessage, ToolReturnPart, UserPromptPart
-from ovid_core.runtime import ConversationId, RunId
-from ovid_core.runtime.context import RunContext
-from ovid_core.tools.base import ToolExecutionContext
+from ovid_core.runtime import ConversationId
 from ovid_core.tools.models import ToolResult
 from pydantic import JsonValue
 from pytest_mock import MockerFixture
 from read_support import create_core_read
+from shell_support import build_context
+from tool_support import create_presenter
 
 from ovid_native.ast.models import AstSearchRequest
 from ovid_native.ast.tools import AstGrepTool
@@ -23,7 +23,7 @@ from ovid_native.files.rehydration import build_observation_rehydration, collect
 from ovid_native.search.models import GrepToolRequest
 from ovid_native.search.tools import GrepTool
 from ovid_native.workspace.errors import WorkspaceObservationCollisionError
-from ovid_native.workspace.evidence import WorkspaceSourcePresenter, capture_source_presentation
+from ovid_native.workspace.evidence import capture_source_presentation
 from ovid_native.workspace.models import WorkspaceSession, WorkspaceSessionId
 from ovid_native.workspace.policy import WorkspacePolicy
 from ovid_native.workspace.provider_observations import ProviderWorkspaceObservationService
@@ -35,10 +35,6 @@ _SOURCE = 'print(alpha)\n'
 _DIGEST = sha256(_SOURCE.encode()).hexdigest()
 
 
-def create_tool_context() -> ToolExecutionContext[None]:
-    return ToolExecutionContext(run=cast('RunContext[None]', None), tool_call_id='call-1')
-
-
 def get_metadata(result: ToolResult) -> JsonValue:
     return cast(JsonValue, result.metadata)
 
@@ -48,26 +44,22 @@ def test_read_and_source_tools_persist_full_receipts(tmp_path: Path, mode: str) 
     async def run() -> list[JsonValue]:
         (tmp_path / 'source.py').write_text(_SOURCE)
         workspace = NativeWorkspaceSession(root=tmp_path, edit_mode=mode)
-        selection = workspace.edit_mode.current
-        presenter = WorkspaceSourcePresenter(
-            observations=workspace.observations,
-            presentation=capture_source_presentation(selection.mode, selection.generation),
-        )
+        presenter = create_presenter(workspace)
         await workspace.fff.start()
         await workspace.fff.wait_ready(timeout_seconds=10.0)
         results = [
             await create_core_read(workspace).execute_read('source.py'),
             await GrepTool[None](provider=workspace.search, presenter=presenter).execute(
-                create_tool_context(), GrepToolRequest(pattern='alpha')
+                build_context(), GrepToolRequest(pattern='alpha')
             ),
             await FffGrepTool[None](provider=workspace.fff, presenter=presenter).execute(
-                create_tool_context(), FffGrepToolRequest(query='alpha', mode='plain')
+                build_context(), FffGrepToolRequest(query='alpha', mode='plain')
             ),
             await FffMultiGrepTool[None](provider=workspace.fff, presenter=presenter).execute(
-                create_tool_context(), FffMultiGrepToolRequest(patterns=('alpha',))
+                build_context(), FffMultiGrepToolRequest(patterns=('alpha',))
             ),
             await AstGrepTool[None](provider=workspace.ast, presenter=presenter).execute(
-                create_tool_context(), AstSearchRequest(pattern='print($A)')
+                build_context(), AstSearchRequest(pattern='print($A)')
             ),
         ]
         await workspace.close()
@@ -152,7 +144,7 @@ def test_capability_restores_the_receipts_of_each_conversation_once_per_session(
             (second, second_history),
             (empty, (_build_history(UserPromptPart(content='Continue.')),)),
         ):
-            context = RunContext(deps=None, run_id=RunId.new(), conversation_id=conversation_id)
+            context = build_context(conversation_id).run
             assert await capability.processor(context, history) is history
 
     asyncio.run(run())

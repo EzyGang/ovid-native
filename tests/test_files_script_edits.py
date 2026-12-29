@@ -1,17 +1,17 @@
 import asyncio
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import pytest
 from ovid_core.models import BaseModel
 from ovid_core.read import ResourceLimits, ResourceRequest
-from ovid_core.runtime import RunContext
-from ovid_core.tools.base import BaseTool, ToolExecutionContext
+from ovid_core.tools.base import BaseTool
+from shell_support import build_context
+from tool_support import create_edit_toolset
 
 from ovid_native.files import (
     ApplyPatchEditRequest,
     EditMode,
-    EditModeToolset,
     EditPolicy,
     EditScriptFile,
     EditScriptResult,
@@ -29,30 +29,20 @@ from ovid_native.workspace.policy import WorkspacePolicy
 from ovid_native.workspace.service import NativeWorkspaceSession
 
 
-def create_script_context() -> ToolExecutionContext[None]:
-    return ToolExecutionContext(run=cast('RunContext[None]', None), tool_call_id='call-1', script_call=True)
-
-
 async def get_edit_tool(workspace: NativeWorkspaceSession) -> BaseTool[None, Any, Any]:
-    toolset = EditModeToolset[None](
-        provider=workspace.files,
-        state=workspace.edit_mode,
-        workspace=workspace,
-        mode_providers=(),
-        tool_text={mode: {} for mode in EditMode},
-    )
-    return (await toolset.get_tools(cast('RunContext[None]', None)))[0]
+    [tool] = await create_edit_toolset(workspace).get_tools(build_context().run)
+    return tool
 
 
 async def call_script(tool: BaseTool[None, Any, Any], arguments: BaseModel) -> tuple[EditScriptResult, list[str]]:
-    result = await tool.execute(create_script_context(), arguments)
+    result = await tool.execute(build_context(script_call=True), arguments)
     assert tool.script_result_type is EditScriptResult
     return EditScriptResult.model_validate(result.content), result.metadata['changed_paths']
 
 
 async def read_script_tag(workspace: NativeWorkspaceSession, path: str) -> str | None:
     handler = WorkspaceFileSchemeHandler(provider=workspace.files, state=workspace.edit_mode)
-    return (await handler.resolve(path, ResourceRequest(), ResourceLimits(), create_script_context())).tag
+    return (await handler.resolve(path, ResourceRequest(), ResourceLimits(), build_context(script_call=True))).tag
 
 
 @pytest.mark.parametrize(

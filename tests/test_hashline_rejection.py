@@ -52,6 +52,27 @@ def test_unseen_anchors_show_nearby_rows_and_accept_the_new_tag(tmp_path: Path) 
     asyncio.run(run())
 
 
+def test_tag_of_another_path_names_that_path_and_shows_target_rows(tmp_path: Path) -> None:
+    async def run() -> None:
+        (tmp_path / 'source.txt').write_text('line 1\nline 2\nline 3\n')
+        (tmp_path / 'copy.txt').write_text('copy 1\ncopy 2\ncopy 3\n')
+        workspace = NativeWorkspaceSession(root=tmp_path, edit_mode='hashline')
+        copy = await workspace.files.read_file(WorkspaceFileReadRequest(path='copy.txt'))
+        assert copy.observation is not None
+        tag = copy.observation.tag
+
+        with pytest.raises(WorkspaceHashlineRejectedError) as rejected:
+            await workspace.files.apply_hashline(HashlineEditRequest(input=build_patch(tag, {2: '00'})))
+        await workspace.close()
+
+        error = rejected.value
+        assert str(error).splitlines()[0] == f'source.txt#{tag} was issued for copy.txt, not for source.txt'
+        assert error.path == 'source.txt'
+        assert [text for _, _, text in error.rows] == ['line 1', 'line 2', 'line 3']
+
+    asyncio.run(run())
+
+
 def test_changed_anchor_shows_current_text_and_rejects_the_old_tag(tmp_path: Path) -> None:
     async def run() -> None:
         source = tmp_path / 'source.txt'

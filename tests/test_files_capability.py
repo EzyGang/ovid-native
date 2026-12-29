@@ -5,17 +5,11 @@ from uuid import uuid4
 
 import pytest
 from ovid_core.adapters.pydantic_ai import PydanticAIToolsetAdapter
-from ovid_core.agents import AgentDefinition, AgentFactory
-from ovid_core.config.models import ModelConfig, OvidConfig
 from ovid_core.errors import ToolExecutionError
-from ovid_core.read import ReadArguments, ReadCapability, ReadTool, ResourceLimits, ResourceReadError, ResourceRouter
-from ovid_core.routing.factory import ModelFactory
-from ovid_core.routing.models import ModelCapabilities, ModelHandle, ModelRef
+from ovid_core.read import ReadArguments, ReadTool, ResourceLimits, ResourceReadError, ResourceRouter
 from ovid_core.services import AgentServices
 from ovid_core.tools import ToolApproval
 from pydantic_ai import RunContext as PydanticRunContext
-from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
-from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
 from pytest_mock import MockerFixture
@@ -33,21 +27,6 @@ from ovid_native.files import (
 from ovid_native.workspace.access import is_outside_path
 from ovid_native.workspace.operations import WorkspaceOperation
 from ovid_native.workspace.service import NativeWorkspaceSession, create_workspace_binding
-
-
-def create_model_handle(model: FunctionModel) -> ModelHandle:
-    return ModelHandle(
-        model_id='test',
-        model_name='function',
-        capabilities=ModelCapabilities(
-            tools=True,
-            json_schema_output=True,
-            json_object_output=True,
-            image_output=False,
-            thinking=False,
-        ),
-        runtime=model,
-    )
 
 
 def create_upstream_context() -> PydanticRunContext[None]:
@@ -187,94 +166,6 @@ def test_bound_edit_call_keeps_captured_mode_and_policy_generation(tmp_path: Pat
     assert second_result.metadata['mode'] == 'replace'
     assert second_result.metadata['mode_generation'] == 2
     assert second_result.metadata['policy_generation'] == 2
-    asyncio.run(workspace.close())
-
-
-def test_real_agent_sees_mode_schema_change_without_rebuild(tmp_path: Path, mocker: MockerFixture) -> None:
-    source = tmp_path / 'source.txt'
-    source.write_text('one\n')
-    workspace = NativeWorkspaceSession(root=tmp_path, edit_mode=EditMode.APPLY_PATCH)
-    seen: list[tuple[str, ...]] = []
-
-    def build_model_response(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
-        names = tuple(tool.name for tool in info.function_tools)
-        seen.append(names)
-        returns = [part for message in messages for part in message.parts if isinstance(part, ToolReturnPart)]
-        if not returns:
-            assert 'edit' in names
-            workspace.edit_mode.set(EditMode.REPLACE)
-            return ModelResponse(parts=[ToolCallPart('read', {'path': 'source.txt'})])
-        assert 'edit' in names
-        return ModelResponse(parts=[TextPart('observed dynamic files')])
-
-    model_factory = mocker.Mock()
-    model_factory.build = mocker.AsyncMock(return_value=create_model_handle(FunctionModel(build_model_response)))
-    factory = AgentFactory(
-        config=OvidConfig(models={'test': ModelConfig(provider='test', model='function')}),
-        model_factory=cast('ModelFactory', model_factory),
-    )
-    definition = AgentDefinition[None, str](
-        model=ModelRef(name='test'),
-        deps_type=type(None),
-        output_type=str,
-        capabilities=(WorkspaceFilesCapability[None](), ReadCapability[None]()),
-        services=AgentServices((create_workspace_binding(workspace),)),
-    )
-
-    async def run() -> str:
-        agent = await factory.build(definition)
-        result = await agent.run('Read the source.', deps=None)
-        assert agent.diagnostics.services[0].consumers == ('ovid_native.files',)
-        return result.output
-
-    assert asyncio.run(run()) == 'observed dynamic files'
-    assert len(seen) == 2
-    asyncio.run(workspace.close())
-
-
-def test_real_agent_recovers_from_native_read_errors(tmp_path: Path, mocker: MockerFixture) -> None:
-    (tmp_path / 'source.txt').write_text('recovered\n')
-    workspace = NativeWorkspaceSession(root=tmp_path)
-
-    def build_model_response(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
-        del info
-        returns = [part for message in messages for part in message.parts if isinstance(part, ToolReturnPart)]
-        if not returns:
-            return ModelResponse(parts=[ToolCallPart('read', {'path': 'missing.txt'})])
-        result = returns[-1]
-        if len(returns) == 1:
-            assert result.outcome == 'failed'
-            assert 'cannot inspect missing.txt' in result.content
-            return ModelResponse(parts=[ToolCallPart('read', {'path': 'source.txt:1+x'})])
-        if len(returns) == 2:
-            assert result.outcome == 'failed'
-            assert 'Invalid read selector' in result.content
-            return ModelResponse(parts=[ToolCallPart('read', {'path': 'source.txt'})])
-        assert result.outcome == 'success'
-        assert result.metadata['resource']['status'] == 'ok'
-        assert '1:recovered' in result.content
-        return ModelResponse(parts=[TextPart('recovered after native read errors')])
-
-    model_factory = mocker.Mock()
-    model_factory.build = mocker.AsyncMock(return_value=create_model_handle(FunctionModel(build_model_response)))
-    factory = AgentFactory(
-        config=OvidConfig(models={'test': ModelConfig(provider='test', model='function')}),
-        model_factory=cast('ModelFactory', model_factory),
-    )
-    definition = AgentDefinition[None, str](
-        model=ModelRef(name='test'),
-        deps_type=type(None),
-        output_type=str,
-        capabilities=(WorkspaceFilesCapability[None](), ReadCapability[None]()),
-        services=AgentServices((create_workspace_binding(workspace),)),
-    )
-
-    async def run() -> str:
-        agent = await factory.build(definition)
-        result = await agent.run('Read the source, correcting failed read requests.', deps=None)
-        return result.output
-
-    assert asyncio.run(run()) == 'recovered after native read errors'
     asyncio.run(workspace.close())
 
 

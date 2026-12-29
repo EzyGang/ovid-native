@@ -7,10 +7,10 @@ from typing import Any, cast
 
 import pytest
 from ovid_core.artifacts import Artifact, FileArtifactStore
-from ovid_core.identifiers import ConversationId, RunId
-from ovid_core.runtime.context import RunContext
+from ovid_core.identifiers import ConversationId
 from ovid_core.services import AgentServices
 from ovid_core.tools.base import BaseTool, ToolExecutionContext
+from shell_support import build_context
 
 from ovid_native.command.models import WorkspaceCommandRequest
 from ovid_native.fff import FffCapability, FffConstraints
@@ -137,10 +137,7 @@ def test_grep_tools_describe_artifact_addresses_when_artifacts_are_set(tmp_path:
 
 
 def _create_store(tmp_path: Path) -> tuple[FileArtifactStore, ToolExecutionContext[None]]:
-    run = RunContext(deps=None, run_id=RunId.new(), conversation_id=ConversationId.new())
-    return FileArtifactStore(tmp_path / 'artifacts', keep_for=timedelta(days=7)), ToolExecutionContext(
-        run=run, tool_call_id='call'
-    )
+    return FileArtifactStore(tmp_path / 'artifacts', keep_for=timedelta(days=7)), build_context()
 
 
 def _create_workspace(tmp_path: Path) -> Path:
@@ -159,7 +156,7 @@ async def _get_source_tools(
 ) -> list[BaseTool[None, Any, Any]]:
     bound = capability.bind(AgentServices((create_workspace_binding(session),)))
     toolset = bound.contributions.toolsets[0]
-    return list(await toolset.get_tools(cast('RunContext[None]', None)))
+    return list(await toolset.get_tools(build_context().run))
 
 
 def _build_grep_arguments(pattern: str, path: str) -> GrepToolRequest:

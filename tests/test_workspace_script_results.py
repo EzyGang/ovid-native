@@ -5,13 +5,13 @@ from typing import Any, cast
 
 import pytest
 from ovid_core.artifacts import FileArtifactStore
-from ovid_core.identifiers import ConversationId, RunId
 from ovid_core.models import BaseModel
 from ovid_core.read import ResourceLimits, ResourceReadError, ResourceRequest
-from ovid_core.runtime.context import RunContext
 from ovid_core.services import AgentServices
-from ovid_core.tools.base import BaseTool, ToolExecutionContext
+from ovid_core.tools.base import BaseTool
 from ovid_core.tools.models import ToolResult
+from shell_support import build_context
+from tool_support import create_source_toolset
 
 from ovid_native.ast import (
     AstEditApplyTool,
@@ -31,11 +31,6 @@ from ovid_native.search import GlobRequest, GrepToolRequest, SearchCapability, S
 from ovid_native.workspace.service import NativeWorkspaceSession, create_workspace_binding
 
 
-def create_context(*, script_call: bool) -> ToolExecutionContext[None]:
-    run = RunContext(deps=None, run_id=RunId.new(), conversation_id=ConversationId.new())
-    return ToolExecutionContext(run=run, tool_call_id='call-1', script_call=script_call)
-
-
 def create_workspace(tmp_path: Path) -> NativeWorkspaceSession:
     (tmp_path / 'sample.py').write_text('value = 1\nprint(value)\n')
     return NativeWorkspaceSession(root=tmp_path, edit_mode=EditMode.HASHLINE)
@@ -45,13 +40,13 @@ async def get_tools(
     capability: SearchCapability[None] | FffCapability[None], session: NativeWorkspaceSession
 ) -> list[BaseTool[None, Any, Any]]:
     bound = capability.bind(AgentServices((create_workspace_binding(session),)))
-    run_context = cast('RunContext[None]', None)
+    run_context = build_context().run
     tools = [tool for toolset in bound.contributions.toolsets for tool in await toolset.get_tools(run_context)]
     return [*bound.contributions.tools, *tools]
 
 
 async def call_script(tool: BaseTool[None, Any, Any], arguments: BaseModel) -> dict[str, Any]:
-    result: ToolResult = await tool.execute(create_context(script_call=True), arguments)
+    result: ToolResult = await tool.execute(build_context(script_call=True), arguments)
     assert tool.script_result_type is not None
     tool.script_result_type.model_validate(result.content)
     assert result.metadata == {}
@@ -64,7 +59,7 @@ def test_search_script_calls_return_plain_lines_and_direct_calls_keep_hashline(t
         glob, grep = await get_tools(SearchCapability[None](), session)
         request = GrepToolRequest(pattern='print', scan=SearchScanOptions(paths=('sample.py',)))
 
-        direct = await grep.execute(create_context(script_call=False), request)
+        direct = await grep.execute(build_context(), request)
         searched = await call_script(grep, request)
         listed = await call_script(glob, GlobRequest(patterns=('*.py',)))
         await session.close()
@@ -85,7 +80,7 @@ def test_fff_script_calls_return_structured_matches_for_workspace_and_artifacts(
         await session.fff.start()
         await session.fff.wait_ready(timeout_seconds=10.0)
         glob, find, grep, multi = await get_tools(FffCapability[None](include_glob=True, artifacts=store), session)
-        context = create_context(script_call=True)
+        context = build_context(script_call=True)
         artifact = await store.write_artifact(context.run.conversation_id, 'needle\n')
         address = f'artifact://{artifact.id}'
 
@@ -117,13 +112,8 @@ def test_fff_script_calls_return_structured_matches_for_workspace_and_artifacts(
 def test_ast_script_calls_return_structured_matches_previews_and_changed_paths(tmp_path: Path) -> None:
     async def run() -> None:
         session = create_workspace(tmp_path)
-        toolset = AstSourceToolset[None](
-            provider=session.ast,
-            state=session.edit_mode,
-            observations=session.observations,
-            tools={AstGrepTool: {}},
-        )
-        grep = (await toolset.get_tools(cast('RunContext[None]', None)))[0]
+        toolset = create_source_toolset(AstSourceToolset, session, session.ast, AstGrepTool)
+        [grep] = await toolset.get_tools(build_context().run)
         preview_tool = AstEditPreviewTool[None](provider=session.ast)
         apply_tool = AstEditApplyTool[None](provider=session.ast)
 
@@ -137,7 +127,7 @@ def test_ast_script_calls_return_structured_matches_previews_and_changed_paths(t
             ),
         )
         applied = await apply_tool.execute(
-            create_context(script_call=True), AstRewriteApplyRequest(proposal_id=preview['preview']['proposal_id'])
+            build_context(script_call=True), AstRewriteApplyRequest(proposal_id=preview['preview']['proposal_id'])
         )
         await session.close()
 
@@ -157,7 +147,7 @@ def test_script_file_read_returns_plain_text_window_and_fails_clearly(tmp_path: 
         session = create_workspace(tmp_path)
         (tmp_path / 'empty.txt').write_text('')
         handler = WorkspaceFileSchemeHandler(provider=session.files, state=session.edit_mode)
-        context = create_context(script_call=True)
+        context = build_context(script_call=True)
         limits = ResourceLimits()
 
         first = await handler.resolve('sample.py', ResourceRequest(), ResourceLimits(output_chars=15), context)

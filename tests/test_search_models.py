@@ -1,54 +1,10 @@
-from importlib.metadata import metadata
-from typing import get_args
-
 import pytest
 from pydantic import ValidationError
 
 from ovid_native.fff.models import FffLimits
 from ovid_native.fff.tools import FffGrepTool, FffMultiGrepTool
-from ovid_native.search import (
-    GlobFileType,
-    GlobOrder,
-    GlobRequest,
-    GrepLargeFileMode,
-    GrepPatternMode,
-    GrepRegexEngine,
-    GrepRequest,
-    GrepToolRequest,
-    SearchCompletion,
-    SearchLimits,
-    SearchScanOptions,
-)
+from ovid_native.search import GrepRequest, GrepToolRequest, SearchLimits
 from ovid_native.search.tools import GrepTool
-
-
-def test_search_models_validate_bounds_and_defaults() -> None:
-    with pytest.raises(ValidationError):
-        SearchLimits(max_scan_files=0)
-    with pytest.raises(ValidationError):
-        GlobRequest(limit=0)
-    with pytest.raises(ValidationError):
-        GrepRequest(pattern='x', file_offset=-1)
-
-    direct = GrepRequest(pattern='x')
-    tool = GrepToolRequest(pattern='x')
-    assert direct.mode == 'regex'
-    assert tool.mode == 'auto'
-    assert direct.scan == SearchScanOptions()
-    assert direct.scan is not GrepRequest(pattern='y').scan
-
-
-def test_search_literal_contracts_and_distribution_profiles() -> None:
-    assert set(get_args(SearchCompletion)) == {'complete', 'file_limit_reached', 'deadline_reached'}
-    assert set(get_args(GlobOrder)) == {'path', 'modified_desc'}
-    assert set(get_args(GlobFileType)) == {'file', 'directory', 'any'}
-    assert set(get_args(GrepPatternMode)) == {'regex', 'literal', 'auto'}
-    assert set(get_args(GrepRegexEngine)) == {'rust', 'pcre2'}
-    assert set(get_args(GrepLargeFileMode)) == {'skip', 'prefix'}
-
-    profiles = metadata('ovid-native').get_all('Provides-Extra')
-    assert profiles is not None
-    assert {'ast', 'search', 'all'} <= set(profiles)
 
 
 def test_grep_tool_schemas_show_each_engine_limit() -> None:

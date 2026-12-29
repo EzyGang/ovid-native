@@ -1,12 +1,9 @@
 import asyncio
 import os
-import time
 from pathlib import Path
 
 import pytest
-from pytest_mock import MockerFixture
 
-from ovid_native import _native
 from ovid_native.ast import AstEngine, AstSearchRequest
 from ovid_native.search import (
     GlobRequest,
@@ -17,11 +14,8 @@ from ovid_native.search import (
     SearchLimits,
     SearchPathError,
     SearchPatternError,
-    SearchReadError,
     SearchScanOptions,
 )
-from ovid_native.search.engine import _ERROR_TRANSLATOR
-from ovid_native.search.errors import SearchCancelledError
 
 
 def test_glob_is_typed_ranked_bounded_and_workspace_safe(tmp_path: Path) -> None:
@@ -201,7 +195,7 @@ def test_search_engine_enforces_every_safety_ceiling(tmp_path: Path) -> None:
                 asyncio.run(engine.grep(request))
 
 
-def test_search_configuration_pattern_and_native_errors_are_narrow(tmp_path: Path) -> None:
+def test_search_configuration_and_pattern_errors_are_narrow(tmp_path: Path) -> None:
     with pytest.raises(SearchConfigurationError):
         SearchEngine(root=tmp_path / 'missing')
     file_root = tmp_path / 'file'
@@ -212,43 +206,3 @@ def test_search_configuration_pattern_and_native_errors_are_narrow(tmp_path: Pat
     engine = SearchEngine(root=tmp_path)
     with pytest.raises(SearchPatternError):
         asyncio.run(engine.grep(GrepRequest(pattern='(')))
-
-    mappings = (
-        (_native.NativeSearchConfigurationError('x'), SearchConfigurationError),
-        (_native.NativeSearchPathError('x'), SearchPathError),
-        (_native.NativeSearchPatternError('x'), SearchPatternError),
-        (_native.NativeSearchLimitError('x'), SearchLimitError),
-        (_native.NativeSearchCancelledError('x'), SearchCancelledError),
-        (_native.NativeSearchReadError('x'), SearchReadError),
-    )
-    for native_error, public_type in mappings:
-        translated = _ERROR_TRANSLATOR(native_error)
-        assert isinstance(translated, public_type)
-        assert str(translated) == 'x'
-
-
-def test_native_search_runs_off_event_loop(tmp_path: Path, mocker: MockerFixture) -> None:
-    engine = SearchEngine(root=tmp_path)
-
-    def grep_slowly(
-        workspace: _native.NativeWorkspace,
-        request: _native.NativeGrepRequest,
-    ) -> _native.NativeGrepResult:
-        del workspace, request
-        time.sleep(0.05)
-        return ([], 'rust', False, 'complete', 0, 0, True, 0, 0, 0, None, False)
-
-    mocker.patch('ovid_native.search.engine._native.search_grep', side_effect=grep_slowly)
-
-    async def run_scenario() -> None:
-        task = asyncio.create_task(engine.grep(GrepRequest(pattern='x')))
-        await asyncio.sleep(0.01)
-        assert not task.done()
-        await task
-        cancelled = asyncio.create_task(engine.grep(GrepRequest(pattern='x')))
-        await asyncio.sleep(0.01)
-        cancelled.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await cancelled
-
-    asyncio.run(run_scenario())

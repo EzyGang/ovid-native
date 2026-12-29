@@ -58,10 +58,10 @@ def test_request_models_reject_invalid_ranges_and_mutation_combinations() -> Non
     assert rendered == '[.]\n[directory listing truncated]'
 
 
-def test_distribution_exposes_files_profile() -> None:
+def test_distribution_exposes_a_profile_for_each_domain() -> None:
     profiles = metadata('ovid-native').get_all('Provides-Extra')
     assert profiles is not None
-    assert {'files', 'all'} <= set(profiles)
+    assert {'ast', 'search', 'files', 'all'} <= set(profiles)
 
 
 def test_edit_mode_state_notifies_once_and_translates_failures(tmp_path: Path, mocker: MockerFixture) -> None:

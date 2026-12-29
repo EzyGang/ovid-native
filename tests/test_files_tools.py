@@ -3,13 +3,12 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from ovid_core.runtime import RunContext
-from ovid_core.tools.base import ToolExecutionContext
 from read_support import create_core_read
+from shell_support import build_context
+from tool_support import create_edit_toolset
 
 from ovid_native.files import (
     EditMode,
-    EditModeToolset,
     HashlineEditRequest,
     PatchEditEntry,
     PatchEditRequest,
@@ -21,14 +20,6 @@ from ovid_native.files import (
 )
 from ovid_native.workspace.errors import WorkspaceHashlineRejectedError
 from ovid_native.workspace.service import NativeWorkspaceSession
-
-
-def create_tool_context() -> ToolExecutionContext[None]:
-    return ToolExecutionContext(run=create_run_context(), tool_call_id='call-1')
-
-
-def create_run_context() -> RunContext[None]:
-    return cast('RunContext[None]', None)
 
 
 def test_read_and_write_tools_return_their_results(tmp_path: Path) -> None:
@@ -54,7 +45,7 @@ def test_read_and_write_tools_return_their_results(tmp_path: Path) -> None:
 
     created = asyncio.run(
         write_tool.execute(
-            create_tool_context(),
+            build_context(),
             WorkspaceWriteRequest(path='source.txt', content='one\n'),
         )
     )
@@ -64,7 +55,7 @@ def test_read_and_write_tools_return_their_results(tmp_path: Path) -> None:
     assert observed.render().startswith('[source.txt#')
     replaced = asyncio.run(
         write_tool.execute(
-            create_tool_context(),
+            build_context(),
             WorkspaceWriteRequest(path='source.txt', content='two\n'),
         )
     )
@@ -73,7 +64,7 @@ def test_read_and_write_tools_return_their_results(tmp_path: Path) -> None:
     workspace.policy.update(max_observation_file_bytes=2)
     unrendered = asyncio.run(
         write_tool.execute(
-            create_tool_context(),
+            build_context(),
             WorkspaceWriteRequest(path='source.txt', content='two\n'),
         )
     )
@@ -86,19 +77,13 @@ def test_edit_mode_toolset_executes_patch_and_recaptures_each_step(tmp_path: Pat
     (tmp_path / 'source.txt').write_text('one\n')
     workspace = NativeWorkspaceSession(root=tmp_path, edit_mode=EditMode.PATCH)
     asyncio.run(workspace.files.read_file(WorkspaceFileReadRequest(path='source.txt')))
-    toolset = EditModeToolset[None](
-        provider=workspace.files,
-        state=workspace.edit_mode,
-        workspace=workspace,
-        mode_providers=(),
-        tool_text={mode: {} for mode in EditMode},
-    )
-    tools = asyncio.run(toolset.get_tools(create_run_context()))
+    toolset = create_edit_toolset(workspace)
+    tools = asyncio.run(toolset.get_tools(build_context().run))
     assert [tool.id for tool in tools] == ['ovid_native.files.edit.patch']
 
     result = asyncio.run(
         tools[0].execute(
-            create_tool_context(),
+            build_context(),
             PatchEditRequest(
                 path='source.txt',
                 edits=(PatchEditEntry(operation='delete'),),
@@ -106,10 +91,10 @@ def test_edit_mode_toolset_executes_patch_and_recaptures_each_step(tmp_path: Pat
         )
     )
     assert result.content == 'delete: source.txt'
-    bound = asyncio.run(toolset.prepare_for_step(create_run_context()))
+    bound = asyncio.run(toolset.prepare_for_step(build_context().run))
     workspace.edit_mode.set(EditMode.REPLACE)
-    rebound = asyncio.run(bound.prepare_for_step(create_run_context()))
-    assert [tool.id for tool in asyncio.run(rebound.get_tools(create_run_context()))] == [
+    rebound = asyncio.run(bound.prepare_for_step(build_context().run))
+    assert [tool.id for tool in asyncio.run(rebound.get_tools(build_context().run))] == [
         'ovid_native.files.edit.replace'
     ]
     asyncio.run(workspace.close())
@@ -145,14 +130,7 @@ def test_read_and_hashline_tools_render_captured_source_modes(tmp_path: Path) ->
         header, first, _ = observed.splitlines()
         assert header.startswith('[source.txt#')
 
-        toolset = EditModeToolset[None](
-            provider=workspace.files,
-            state=workspace.edit_mode,
-            workspace=workspace,
-            mode_providers=(),
-            tool_text={mode: {} for mode in EditMode},
-        )
-        hashline = (await toolset.get_tools(create_run_context()))[0]
+        [hashline] = await create_edit_toolset(workspace).get_tools(build_context().run)
         locator = first.split('|', maxsplit=1)[0]
         patch = f'*** Begin Patch\n{header}\nPUT {locator}.={locator}:\n+changed\n*** End Patch\n'
         other = NativeWorkspaceSession(root=tmp_path)
@@ -160,8 +138,8 @@ def test_read_and_hashline_tools_render_captured_source_modes(tmp_path: Path) ->
         await other.close()
         unseen = patch.replace(f'PUT {locator}.={locator}', f'PUT 3:{third}.=3:{third}')
         with pytest.raises(WorkspaceHashlineRejectedError, match='source.txt:3'):
-            await hashline.execute(create_tool_context(), HashlineEditRequest(input=unseen))
-        edited = await hashline.execute(create_tool_context(), HashlineEditRequest(input=patch))
+            await hashline.execute(build_context(), HashlineEditRequest(input=unseen))
+        edited = await hashline.execute(build_context(), HashlineEditRequest(input=patch))
         assert cast(str, edited.content).startswith('[source.txt#')
 
         workspace.edit_mode.set(EditMode.APPLY_PATCH)
