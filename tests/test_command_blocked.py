@@ -6,10 +6,9 @@ import time
 from pathlib import Path
 
 import pytest
+from command_support import create_command_session
 
 from ovid_native.command.models import WorkspaceCommandRequest
-from ovid_native.workspace.operations import WorkspaceOperation
-from ovid_native.workspace.service import NativeWorkspaceSession
 
 
 # The shell and its coprocess each wait in a system call for the output of the other one.
@@ -21,7 +20,7 @@ def test_here_document_can_be_larger_than_a_pipe(tmp_path: Path) -> None:
     count = shlex.join((sys.executable, '-c', 'import sys; print(len(sys.stdin.read()))'))
 
     async def run() -> None:
-        session = _create_session(tmp_path)
+        session = create_command_session(tmp_path)
         try:
             result = await session.command.execute(
                 WorkspaceCommandRequest(command=f"{count} <<'E'\n{text}E", timeout_seconds=30)
@@ -45,7 +44,7 @@ def test_here_document_can_be_larger_than_a_pipe(tmp_path: Path) -> None:
 )
 def test_timeout_returns_the_output_of_a_shell_that_does_not_end(tmp_path: Path, command: str) -> None:
     async def run() -> None:
-        session = _create_session(tmp_path)
+        session = create_command_session(tmp_path)
         started = time.monotonic()
         try:
             result = await session.command.execute(
@@ -62,7 +61,7 @@ def test_timeout_returns_the_output_of_a_shell_that_does_not_end(tmp_path: Path,
 
 def test_cancel_returns_while_the_shell_stays_blocked(tmp_path: Path) -> None:
     async def run() -> None:
-        session = _create_session(tmp_path)
+        session = create_command_session(tmp_path)
         try:
             task = asyncio.create_task(session.command.execute(WorkspaceCommandRequest(command=_BLOCKED)))
             while not (tmp_path / 'started').exists():
@@ -110,7 +109,7 @@ def test_recursion_stops_at_the_task_limit_while_another_command_runs(tmp_path: 
     recursion = "PS4='$(echo x; echo y)'; set -x; echo after"
 
     async def run() -> None:
-        session = _create_session(tmp_path)
+        session = create_command_session(tmp_path)
         try:
             runaway = asyncio.create_task(
                 session.command.execute(
@@ -180,7 +179,3 @@ print(repr(run()))
     assert 'cannot start a thread' in failed
     assert succeeded == repr('a\n')
     assert 'panicked' not in completed.stderr
-
-
-def _create_session(root: Path) -> NativeWorkspaceSession:
-    return NativeWorkspaceSession(root=root, enabled_operations=frozenset((WorkspaceOperation.COMMAND,)))

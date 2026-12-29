@@ -142,6 +142,10 @@ def test_trusted_source_receipts_validate_every_identity_dimension(
             assert group.editable is False
             assert group.observation is None
 
+        untrusted = await presenter.observe(
+            WorkspaceObservationRequest(evidence=evidence, purpose='ast_grep', presentation=presenter.presentation)
+        )
+        assert untrusted.editable is True
         accepted = await presenter.observe(
             WorkspaceObservationRequest(
                 evidence=evidence,

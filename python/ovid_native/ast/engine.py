@@ -30,14 +30,12 @@ from ovid_native.ast.models import (
 from ovid_native.ast.proposals import AstProposalStore
 from ovid_native.execution import NativeErrorTranslator, run_native_translated
 from ovid_native.runtime import ensure_native_compatibility
-from ovid_native.workspace._native_workspace import create_native_workspace
-from ovid_native.workspace.errors import WorkspaceClosedError
+from ovid_native.workspace._native_workspace import create_native_workspace, ensure_workspace_open
 
 
 @dataclass(frozen=True, slots=True)
 class _Proposal:
     computation: _native.NativeAstRewriteComputation
-    session_id: str
     revision: int
 
 
@@ -58,35 +56,22 @@ class AstEngine:
     def __init__(self, *, root: Path, limits: AstLimits | None = None) -> None:
         workspace = create_native_workspace(root, error=AstConfigurationError)
 
-        self._initialize(workspace, session_id=secrets.token_urlsafe(24), limits=limits)
+        self._initialize(workspace, limits=limits)
 
     @classmethod
-    def _create_from_workspace(
-        cls,
-        workspace: _native.NativeWorkspace,
-        *,
-        session_id: str,
-        limits: AstLimits | None = None,
-    ) -> Self:
+    def _create_from_workspace(cls, workspace: _native.NativeWorkspace, *, limits: AstLimits | None = None) -> Self:
         engine = cls.__new__(cls)
-        engine._initialize(workspace, session_id=session_id, limits=limits)
+        engine._initialize(workspace, limits=limits)
         return engine
 
-    def _initialize(
-        self,
-        workspace: _native.NativeWorkspace,
-        *,
-        session_id: str,
-        limits: AstLimits | None,
-    ) -> None:
+    def _initialize(self, workspace: _native.NativeWorkspace, *, limits: AstLimits | None) -> None:
         self._workspace = workspace
-        self._session_id = session_id
         self._limits = limits if limits is not None else AstLimits()
         self._proposals: AstProposalStore[_Proposal] = AstProposalStore(self._limits)
         self._workspace_write_lock = asyncio.Lock()
 
     async def search(self, request: AstSearchRequest) -> AstSearchResult:
-        self._ensure_open()
+        ensure_workspace_open(self._workspace)
         cancellation = _native.NativeCancellation()
         native_request = _native.NativeAstSearchRequest(
             request.pattern,
@@ -105,7 +90,7 @@ class AstEngine:
         return _mapping.convert_search_result(result)
 
     async def preview_rewrite(self, request: AstRewritePreviewRequest) -> AstRewritePreview:
-        self._ensure_open()
+        ensure_workspace_open(self._workspace)
         cancellation = _native.NativeCancellation()
         native_request = _native.NativeAstRewriteRequest(
             [(operation.pattern, operation.replacement) for operation in request.operations],
@@ -139,13 +124,11 @@ class AstEngine:
         )
 
     async def apply_rewrite(self, request: AstRewriteApplyRequest) -> AstRewriteApplyResult:
-        self._ensure_open()
+        ensure_workspace_open(self._workspace)
         async with self._workspace_write_lock:
             cancellation = _native.NativeCancellation()
             proposal = await self._proposals.take(request.proposal_id)
-            if proposal.session_id != self._session_id or proposal.revision != _native.get_workspace_revision(
-                self._workspace
-            ):
+            if proposal.revision != _native.get_workspace_revision(self._workspace):
                 raise AstProposalStaleError('AST rewrite proposal belongs to an incompatible workspace revision')
             native_files, replacements = await run_native_translated(
                 lambda: _native.apply_ast_rewrite(self._workspace, proposal.computation, cancellation),
@@ -180,16 +163,9 @@ class AstEngine:
             return ''
 
         proposal_id = secrets.token_urlsafe(24)
-        await self._proposals.put(
-            proposal_id,
-            _Proposal(computation=computation, session_id=self._session_id, revision=revision),
-        )
+        await self._proposals.put(proposal_id, _Proposal(computation=computation, revision=revision))
 
         return proposal_id
-
-    def _ensure_open(self) -> None:
-        if _native.is_workspace_closed(self._workspace):
-            raise WorkspaceClosedError('Workspace session is closed')
 
 
 def list_supported_ast_languages() -> tuple[AstLanguageInfo, ...]:

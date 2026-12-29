@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from pathlib import Path
 from types import CapsuleType
 from typing import Literal
@@ -102,11 +103,11 @@ type NativeHashlineOperation = tuple[
     str | None,
     int | None,
     str | None,
-    list[str],
+    Sequence[str],
     str | None,
     str | None,
 ]
-type NativeHashlineSection = tuple[str, str, list[NativeHashlineOperation]]
+type NativeHashlineSection = tuple[str, str, Sequence[NativeHashlineOperation]]
 type NativeWorkspaceObservedSource = tuple[NativeWorkspaceObservationReceipt, list[NativeWorkspaceRenderedLine]]
 
 type NativeAstPosition = tuple[int, int, int]
@@ -565,7 +566,7 @@ def list_workspace_patch_paths(input: str) -> list[str]: ...
 def apply_workspace_hashline(
     files: NativeFilesState,
     mutation: NativeWorkspaceMutation,
-    sections: list[NativeHashlineSection],
+    sections: Sequence[NativeHashlineSection],
     cancellation: NativeCancellation,
 ) -> NativeWorkspaceEditResult: ...
 def delete_workspace_file(

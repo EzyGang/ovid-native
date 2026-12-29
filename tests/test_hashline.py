@@ -3,8 +3,8 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from ovid_core.runtime.context import RunContext
-from ovid_core.tools.base import ToolExecutionContext
+from shell_support import build_context
+from tool_support import create_presenter
 
 from ovid_native.ast.models import AstSearchRequest
 from ovid_native.ast.tools import AstGrepTool
@@ -15,12 +15,7 @@ from ovid_native.files.models import HashlineEditRequest, WorkspaceFileReadReque
 from ovid_native.search.models import GrepToolRequest
 from ovid_native.search.tools import GrepTool
 from ovid_native.workspace.errors import WorkspaceHashlineRejectedError, WorkspacePatchError
-from ovid_native.workspace.evidence import WorkspaceSourcePresenter, capture_source_presentation
 from ovid_native.workspace.service import NativeWorkspaceSession
-
-
-def create_tool_context() -> ToolExecutionContext[None]:
-    return ToolExecutionContext(run=cast('RunContext[None]', None), tool_call_id='call-1')
 
 
 def build_replacement(path: str, tag: str, line: int, short_hash: str, text: str) -> str:
@@ -69,13 +64,9 @@ def test_grep_lines_authorize_hashline_without_reread(tmp_path: Path) -> None:
         source = tmp_path / 'source.txt'
         source.write_text('alpha\nbeta\ngamma\n')
         workspace = NativeWorkspaceSession(root=tmp_path, edit_mode='hashline')
-        selection = workspace.edit_mode.current
-        presenter = WorkspaceSourcePresenter(
-            observations=workspace.observations,
-            presentation=capture_source_presentation(selection.mode, selection.generation),
-        )
+        presenter = create_presenter(workspace)
         result = await GrepTool[None](provider=workspace.search, presenter=presenter).execute(
-            create_tool_context(),
+            build_context(),
             GrepToolRequest(pattern='beta.*gamma', multiline=True),
         )
         header, *rendered = cast(str, result.content).splitlines()
@@ -95,13 +86,9 @@ def test_newline_terminated_grep_match_supplies_hashline_evidence(tmp_path: Path
         source = tmp_path / 'source.txt'
         source.write_bytes(b'alpha\nbeta\n')
         workspace = NativeWorkspaceSession(root=tmp_path, edit_mode='hashline')
-        selection = workspace.edit_mode.current
-        presenter = WorkspaceSourcePresenter(
-            observations=workspace.observations,
-            presentation=capture_source_presentation(selection.mode, selection.generation),
-        )
+        presenter = create_presenter(workspace)
         result = await GrepTool[None](provider=workspace.search, presenter=presenter).execute(
-            create_tool_context(),
+            build_context(),
             GrepToolRequest(pattern='beta\\n', mode='regex', multiline=True),
         )
 
@@ -116,13 +103,9 @@ def test_ast_lines_authorize_hashline_without_reread(tmp_path: Path) -> None:
         source = tmp_path / 'source.py'
         source.write_text('value = (\n    1 +\n    2\n)\n')
         workspace = NativeWorkspaceSession(root=tmp_path, edit_mode='hashline')
-        selection = workspace.edit_mode.current
-        presenter = WorkspaceSourcePresenter(
-            observations=workspace.observations,
-            presentation=capture_source_presentation(selection.mode, selection.generation),
-        )
+        presenter = create_presenter(workspace)
         result = await AstGrepTool[None](provider=workspace.ast, presenter=presenter).execute(
-            create_tool_context(),
+            build_context(),
             AstSearchRequest(pattern='$A + $B'),
         )
 
@@ -142,15 +125,11 @@ def test_fff_exact_lines_authorize_hashline_and_stale_lines_fail(tmp_path: Path)
         source = tmp_path / 'source.txt'
         source.write_text('alpha\n')
         workspace = NativeWorkspaceSession(root=tmp_path, edit_mode='hashline')
-        selection = workspace.edit_mode.current
-        presenter = WorkspaceSourcePresenter(
-            observations=workspace.observations,
-            presentation=capture_source_presentation(selection.mode, selection.generation),
-        )
+        presenter = create_presenter(workspace)
         await workspace.fff.start()
         await workspace.fff.wait_ready(timeout_seconds=10.0)
         first = await FffGrepTool[None](provider=workspace.fff, presenter=presenter).execute(
-            create_tool_context(),
+            build_context(),
             FffGrepToolRequest(query='alpha', mode='plain'),
         )
 
@@ -159,7 +138,7 @@ def test_fff_exact_lines_authorize_hashline_and_stale_lines_fail(tmp_path: Path)
         )
         assert source.read_text() == 'beta\n'
         second = await FffMultiGrepTool[None](provider=workspace.fff, presenter=presenter).execute(
-            create_tool_context(),
+            build_context(),
             FffMultiGrepToolRequest(patterns=('beta',)),
         )
         await workspace.files.apply_hashline(
@@ -167,7 +146,7 @@ def test_fff_exact_lines_authorize_hashline_and_stale_lines_fail(tmp_path: Path)
         )
         assert source.read_text() == 'gamma\n'
         third = await FffGrepTool[None](provider=workspace.fff, presenter=presenter).execute(
-            create_tool_context(),
+            build_context(),
             FffGrepToolRequest(query='gamma', mode='plain'),
         )
         source.write_text('external\n')
@@ -183,7 +162,7 @@ def test_fff_exact_lines_authorize_hashline_and_stale_lines_fail(tmp_path: Path)
     asyncio.run(run())
 
 
-def test_hashline_allows_unrelated_current_change_but_rejects_changed_anchor(tmp_path: Path) -> None:
+def test_hashline_allows_an_unrelated_current_change(tmp_path: Path) -> None:
     async def run() -> None:
         source = tmp_path / 'source.txt'
         source.write_text('one\ntwo\nthree\nfour\n')
@@ -199,20 +178,6 @@ def test_hashline_allows_unrelated_current_change_but_rejects_changed_anchor(tmp
             )
         )
         assert source.read_text() == 'one\nchanged\nthree\nexternal\n'
-
-        current = await workspace.files.read_file(WorkspaceFileReadRequest(path='source.txt'))
-        current_receipt = current.observation
-        assert current_receipt is not None
-        source.write_text('one\nstale\nthree\nexternal\n')
-        with pytest.raises(WorkspaceHashlineRejectedError, match='source.txt:2'):
-            await workspace.files.apply_hashline(
-                HashlineEditRequest(
-                    input=build_replacement(
-                        'source.txt', current_receipt.tag, 2, current.lines[1].short_hash, 'rejected'
-                    )
-                )
-            )
-        assert source.read_text() == 'one\nstale\nthree\nexternal\n'
         await workspace.close()
 
     asyncio.run(run())

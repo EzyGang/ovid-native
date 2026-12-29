@@ -1,5 +1,6 @@
 import json
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any, cast
 
 from lark import Lark, Token, Tree, UnexpectedCharacters, UnexpectedToken
@@ -69,7 +70,10 @@ class _Locator:
     end_hash: str | None = None
 
 
-def parse_hashline(value: str) -> list[_native.NativeHashlineSection]:
+# One edit is parsed for its access check and again to apply it, so the cache keeps the last input. The result has only
+# immutable values, because its callers share it.
+@lru_cache(maxsize=1)
+def parse_hashline(value: str) -> tuple[_native.NativeHashlineSection, ...]:
     if len(value.encode()) > _MAX_INPUT_BYTES:
         raise WorkspacePatchError('Hashline input exceeds the 1048576-byte limit')
 
@@ -84,14 +88,14 @@ def parse_hashline(value: str) -> list[_native.NativeHashlineSection]:
         raise WorkspacePatchError(f'Hashline input exceeds the {_MAX_OPERATIONS}-operation limit')
     merged: dict[str, _native.NativeHashlineSection] = {}
     for path, tag, operations in sections:
-        first = merged.setdefault(path, (path, tag, []))
-        if first[1] != tag:
+        _, first_tag, first_operations = merged.get(path, (path, tag, ()))
+        if first_tag != tag:
             raise WorkspacePatchError(
-                f'Hashline input has sections of {path} with the tags {first[1]} and {tag}. '
+                f'Hashline input has sections of {path} with the tags {first_tag} and {tag}. '
                 'Put all statements for this file in one section with the newest tag.'
             )
-        first[2].extend(operations)
-    return list(merged.values())
+        merged[path] = (path, tag, (*first_operations, *operations))
+    return tuple(merged.values())
 
 
 def _build_parse_error(value: str, error: UnexpectedToken | UnexpectedCharacters) -> WorkspacePatchError:
@@ -128,7 +132,7 @@ def _build_parse_error(value: str, error: UnexpectedToken | UnexpectedCharacters
 def _parse_section(tree: Tree[Any]) -> _native.NativeHashlineSection:
     header = cast(Tree[Any], tree.children[0])
     path, tag = _parse_header(cast(Token, header.children[0]))
-    operations = [_parse_operation(cast(Tree[Any], child)) for child in tree.children[1:]]
+    operations = tuple(_parse_operation(cast(Tree[Any], child)) for child in tree.children[1:])
     return path, tag, operations
 
 
@@ -193,7 +197,7 @@ def _build_native_operation(
         locator.start_hash,
         locator.end,
         locator.end_hash,
-        list(body),
+        body,
         register,
         destination,
     )

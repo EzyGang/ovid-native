@@ -12,12 +12,6 @@ from benchmarks.history import detect_environment, rebuild_index, sanitize_resul
 from benchmarks.scenarios import build_scenarios, select_scenarios
 
 
-_TEMPORARY_ROOT: Path | None = None
-_FIXTURE_DIGEST: str | None = None
-_FIXTURE_ROOT: Path | None = None
-_WORK_ROOT: Path | None = None
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description='Run ovid-native public API benchmarks')
     parser.add_argument('--scenario', action='append', default=[], help='Scenario name substring to run')
@@ -79,22 +73,16 @@ def _add_worker_arguments(command: list[str], args: argparse.Namespace) -> None:
 
 
 def _prepare_workspace(supplied_fixture_root: Path | None) -> tuple[Path, Path, str]:
-    global _FIXTURE_DIGEST, _FIXTURE_ROOT, _TEMPORARY_ROOT, _WORK_ROOT
-
-    if _FIXTURE_ROOT is not None and _WORK_ROOT is not None and _FIXTURE_DIGEST is not None:
-        return _FIXTURE_ROOT, _WORK_ROOT, _FIXTURE_DIGEST
-
-    _TEMPORARY_ROOT = Path(tempfile.mkdtemp(prefix='ovid-native-benchmark-'))
-    _WORK_ROOT = _TEMPORARY_ROOT / 'work'
-    _WORK_ROOT.mkdir()
+    temporary_root = Path(tempfile.mkdtemp(prefix='ovid-native-benchmark-'))
+    atexit.register(shutil.rmtree, temporary_root, True)
+    work_root = temporary_root / 'work'
+    work_root.mkdir()
     if supplied_fixture_root is None:
-        _FIXTURE_ROOT = _TEMPORARY_ROOT / 'fixtures'
-        build_fixtures(_FIXTURE_ROOT)
+        fixture_root = temporary_root / 'fixtures'
+        build_fixtures(fixture_root)
     else:
-        _FIXTURE_ROOT = supplied_fixture_root.resolve()
-    _FIXTURE_DIGEST = validate_fixtures(_FIXTURE_ROOT)
-    atexit.register(shutil.rmtree, _TEMPORARY_ROOT, True)
-    return _FIXTURE_ROOT, _WORK_ROOT, _FIXTURE_DIGEST
+        fixture_root = supplied_fixture_root.resolve()
+    return fixture_root, work_root, validate_fixtures(fixture_root)
 
 
 if __name__ == '__main__':

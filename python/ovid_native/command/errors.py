@@ -1,3 +1,7 @@
+from ovid_native import _native
+from ovid_native.execution import NativeErrorTranslator
+
+
 class CommandError(Exception):
     pass
 
@@ -36,3 +40,18 @@ class CommandSyntaxError(CommandError):
 
 class CommandParseLimitError(CommandError):
     pass
+
+
+_ERROR_TRANSLATOR = NativeErrorTranslator(
+    {
+        _native.NativeCommandConfigurationError: CommandConfigurationError,
+        _native.NativeCommandPathError: CommandPathError,
+        _native.NativeCommandExecutionError: CommandExecutionError,
+        _native.NativeCommandCancelledError: CommandCancelledError,
+        _native.NativeCommandClosedError: CommandClosedError,
+        _native.NativeCommandJobLimitError: CommandJobLimitError,
+        _native.NativeCommandJobNotFoundError: CommandJobNotFoundError,
+        _native.NativeCommandSyntaxError: CommandSyntaxError,
+        _native.NativeCommandParseLimitError: CommandParseLimitError,
+    }
+)

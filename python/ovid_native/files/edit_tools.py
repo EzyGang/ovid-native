@@ -1,12 +1,11 @@
 from abc import abstractmethod
 from collections.abc import Awaitable
-from typing import Any, Unpack
+from typing import Any, Unpack, cast
 
 from ovid_core.models import BaseModel
 from ovid_core.tools.access import CallAccess
 from ovid_core.tools.base import ToolExecutionContext, ToolGrammar, ToolPresentation
 from ovid_core.tools.models import ToolApproval, ToolEffect
-from pydantic import TypeAdapter
 
 from ovid_native import _native
 from ovid_native.files.edit_modes import EditMode
@@ -160,7 +159,6 @@ EDIT_MODE_TOOLS: dict[EditMode, type[_WorkspaceEditTool[Any, Any]]] = {
     EditMode.PATCH: PatchEditTool,
     EditMode.APPLY_PATCH: ApplyPatchEditTool,
 }
-_EDIT_TOOL_METADATA_ADAPTER = TypeAdapter(WorkspaceEditToolMetadata)
 
 
 def build_tool_edit_result(
@@ -169,7 +167,8 @@ def build_tool_edit_result(
     *,
     script_call: bool = False,
 ) -> WorkspaceFilesToolResult:
-    metadata = _EDIT_TOOL_METADATA_ADAPTER.validate_python(
+    metadata = cast(
+        WorkspaceEditToolMetadata,
         {
             **edit.model_dump(mode='json', exclude={'post_edit_sources'}),
             'source_presentation': presentation.model_dump(mode='json'),
@@ -177,7 +176,7 @@ def build_tool_edit_result(
                 build_observation_metadata(source.observation, [line.line_number for line in source.lines])
                 for source in edit.post_edit_sources
             ],
-        }
+        },
     )
     if not script_call:
         return WorkspaceFilesToolResult(content=_render_edit(edit, presentation), metadata=metadata)

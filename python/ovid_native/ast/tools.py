@@ -19,12 +19,7 @@ from ovid_native.ast.models import (
     AstSearchToolResult,
 )
 from ovid_native.workspace.access import describe_paths, describe_search
-from ovid_native.workspace.evidence import (
-    EditableSourceGroup,
-    WorkspaceSourcePresenter,
-    WorkspaceSourceSpanClaim,
-    normalize_terminal_span_end,
-)
+from ovid_native.workspace.evidence import EditableSourceGroup, WorkspaceSourcePresenter, build_match_span
 from ovid_native.workspace.models import WorkspaceAstProvider
 from ovid_native.workspace.toolsets import WorkspaceResultTool, WorkspaceSourceTool, WorkspaceSourceToolset
 
@@ -127,14 +122,11 @@ class AstEditApplyTool[Deps](
     async def execute(
         self, context: ToolExecutionContext[Deps], arguments: AstRewriteApplyRequest
     ) -> AstRewriteApplyToolResult:
-        result = await super().execute(context, arguments)
-        if not context.script_call:
-            return result
-
-        applied = AstRewriteApplyToolContent.model_validate(result.content).result
-        return AstRewriteApplyToolResult(
-            content=result.content, metadata={'changed_paths': [file.path for file in applied.files]}
-        )
+        content = await self._build_content(arguments)
+        result = AstRewriteApplyToolResult(content=content.model_dump(mode='json'))
+        if context.script_call:
+            result.metadata['changed_paths'] = [file.path for file in content.result.files]
+        return result
 
     async def _build_content(self, arguments: AstRewriteApplyRequest) -> AstRewriteApplyToolContent:
         return AstRewriteApplyToolContent(result=await self._provider.apply_rewrite(arguments))
@@ -180,21 +172,5 @@ async def _observe_ast_path(
     presenter: WorkspaceSourcePresenter,
 ) -> EditableSourceGroup:
     claimed = {line.line_number: line.text for match in matches for line in match.source_lines}
-    spans = tuple(
-        WorkspaceSourceSpanClaim(
-            start_line=match.range.start.line,
-            start_byte=match.range.start.byte_offset,
-            end_line=end_line,
-            end_byte=end_byte,
-        )
-        for match in matches
-        for end_line, end_byte in (
-            normalize_terminal_span_end(
-                end_line=match.range.end.line,
-                end_column=match.range.end.column,
-                end_byte=match.range.end.byte_offset,
-                claimed_lines=claimed,
-            ),
-        )
-    )
+    spans = tuple(build_match_span(match.range, claimed) for match in matches)
     return await presenter.observe_lines(path=path, lines=claimed, spans=spans, purpose='ast_grep')

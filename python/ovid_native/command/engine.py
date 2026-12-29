@@ -4,13 +4,10 @@ from pathlib import Path
 
 from ovid_native import _native
 from ovid_native.command.errors import (
+    _ERROR_TRANSLATOR,
     CommandCancelledError,
     CommandClosedError,
     CommandConfigurationError,
-    CommandExecutionError,
-    CommandJobLimitError,
-    CommandJobNotFoundError,
-    CommandPathError,
 )
 from ovid_native.command.models import (
     CommandJobSignal,
@@ -21,21 +18,8 @@ from ovid_native.command.models import (
     WorkspaceCommandResult,
     WorkspaceReapReport,
 )
-from ovid_native.execution import NativeErrorTranslator, run_native, run_native_translated
+from ovid_native.execution import run_native, run_native_translated
 from ovid_native.workspace.events import NativeWorkspaceChangeEvents
-
-
-_ERROR_TRANSLATOR = NativeErrorTranslator(
-    {
-        _native.NativeCommandConfigurationError: CommandConfigurationError,
-        _native.NativeCommandPathError: CommandPathError,
-        _native.NativeCommandExecutionError: CommandExecutionError,
-        _native.NativeCommandCancelledError: CommandCancelledError,
-        _native.NativeCommandClosedError: CommandClosedError,
-        _native.NativeCommandJobLimitError: CommandJobLimitError,
-        _native.NativeCommandJobNotFoundError: CommandJobNotFoundError,
-    }
-)
 
 
 class CommandEngine:

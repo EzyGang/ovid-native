@@ -1,6 +1,6 @@
 import asyncio
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import pytest
 from ovid_core.errors import PluginError
@@ -11,7 +11,7 @@ from pytest_mock import MockerFixture
 
 from ovid_native.workspace.builder import WorkspaceSessionBuilder
 from ovid_native.workspace.errors import WorkspaceClosedError
-from ovid_native.workspace.models import WorkspaceSession, WorkspaceSessionId
+from ovid_native.workspace.models import WorkspaceSessionId
 from ovid_native.workspace.operations import create_workspace_ref
 from ovid_native.workspace.plugins import (
     ActivatedWorkspaceServices,
@@ -117,16 +117,8 @@ def test_plugin_activation_rejects_binding_replacement_and_unknown_configuration
             provider_id='example.workspace',
             factory=replace_workspace,
         )
-        selected = registrar.select_service_factories(
-            providers=('example.workspace',),
-            configurators=('example.workspace.replace',),
-        )
-
         with pytest.raises(PluginError, match='replaced its provider binding'):
-            await activate_workspace_services(
-                selected,
-                context=PluginActivationContext(services=AgentServices()),
-            )
+            await _activate(registrar, 'example.workspace', configurators=('example.workspace.replace',))
         with pytest.raises(PluginError, match='unselected plugin factory'):
             await activate_workspace_services(
                 registrar.select_service_factories(providers=('example.workspace',)),
@@ -137,136 +129,97 @@ def test_plugin_activation_rejects_binding_replacement_and_unknown_configuration
     asyncio.run(run())
 
 
-def test_plugin_adapter_validates_boundaries_and_closes_failures(tmp_path: Path, mocker: MockerFixture) -> None:
+def test_activated_services_close_every_session_and_raise_the_first_failure(mocker: MockerFixture) -> None:
+    managed_session = mocker.Mock(close=mocker.AsyncMock())
+    first_session = mocker.Mock(close=mocker.AsyncMock(side_effect=RuntimeError('later failure')))
+    failing_session = mocker.Mock(close=mocker.AsyncMock(side_effect=RuntimeError('close failed')))
+
     async def run() -> None:
-        managed_session = mocker.Mock()
-        managed_session.close = mocker.AsyncMock()
-        managed = ActivatedWorkspaceServices(
-            services=AgentServices(),
-            _sessions=(cast(WorkspaceSession, managed_session),),
-        )
+        managed = ActivatedWorkspaceServices(services=AgentServices(), _sessions=(managed_session,))
         async with managed as entered:
             assert entered is managed
         managed_session.close.assert_awaited_once()
 
-        first_session = mocker.Mock()
-        first_session.close = mocker.AsyncMock(side_effect=RuntimeError('later failure'))
-        failing_session = mocker.Mock()
-        failing_session.close = mocker.AsyncMock(side_effect=RuntimeError('close failed'))
-        failing = ActivatedWorkspaceServices(
-            services=AgentServices(),
-            _sessions=(cast(WorkspaceSession, first_session), cast(WorkspaceSession, failing_session)),
-        )
+        failing = ActivatedWorkspaceServices(services=AgentServices(), _sessions=(first_session, failing_session))
         with pytest.raises(RuntimeError, match='close failed'):
             await failing.close()
         first_session.close.assert_awaited_once()
         await failing.close()
 
-        with pytest.raises(PluginError, match='unbuilt'):
-            require_workspace_builder(
-                AgentServiceBinding(ref=create_workspace_ref(), value='built', provider='example.workspace')
-            )
-        with pytest.raises(PluginError, match='globally namespaced'):
-            create_workspace_builder_binding(
-                WorkspaceSessionBuilder.create_native(root=tmp_path), provider_id='workspace'
-            )
+    asyncio.run(run())
 
-        mismatched = PluginRegistrar()
-        mismatched.register_service_provider_factory(
-            id='example.workspace',
-            factory=mocker.Mock(
-                return_value=AgentServiceBinding(
-                    ref=create_workspace_ref(),
-                    value=WorkspaceSessionBuilder.create_native(root=tmp_path),
-                    provider='example.other',
-                )
-            ),
-        )
-        with pytest.raises(PluginError, match='mismatched provider binding'):
-            await activate_workspace_services(
-                mismatched.select_service_factories(providers=('example.workspace',)),
-                context=PluginActivationContext(services=AgentServices()),
-            )
 
-        wrong_service = PluginRegistrar()
-        wrong_service.register_service_provider_factory(
-            id='example.workspace',
-            factory=mocker.Mock(
-                return_value=AgentServiceBinding(
-                    ref=AgentServiceRef(key=AgentServiceKey(id='example.other', api_version=1)),
-                    value=WorkspaceSessionBuilder.create_native(root=tmp_path),
-                    provider='example.workspace',
-                )
-            ),
+def test_plugin_adapter_rejects_invalid_bindings(tmp_path: Path, mocker: MockerFixture) -> None:
+    builder = WorkspaceSessionBuilder.create_native(root=tmp_path)
+    with pytest.raises(PluginError, match='unbuilt'):
+        require_workspace_builder(
+            AgentServiceBinding(ref=create_workspace_ref(), value='built', provider='example.workspace')
         )
-        with pytest.raises(PluginError, match='non-workspace service binding'):
-            await activate_workspace_services(
-                wrong_service.select_service_factories(providers=('example.workspace',)),
-                context=PluginActivationContext(services=AgentServices()),
-            )
+    with pytest.raises(PluginError, match='globally namespaced'):
+        create_workspace_builder_binding(builder, provider_id='workspace')
 
-        skipped_configurator = mocker.Mock(side_effect=lambda binding, **_kwargs: binding)
-        skipped = PluginRegistrar()
-        skipped.register_service_provider_factory(
+    other_service = AgentServiceRef(key=AgentServiceKey(id='example.other', api_version=1))
+    bindings = (
+        (create_workspace_ref(), 'example.other', 'mismatched provider binding'),
+        (other_service, 'example.workspace', 'non-workspace service binding'),
+    )
+    for ref, provider, message in bindings:
+        registrar = PluginRegistrar()
+        registrar.register_service_provider_factory(
             id='example.workspace',
-            factory=mocker.Mock(
-                return_value=create_workspace_builder_binding(
-                    WorkspaceSessionBuilder.create_native(root=tmp_path),
-                    provider_id='example.workspace',
-                    name='first',
-                )
-            ),
+            factory=mocker.Mock(return_value=AgentServiceBinding(ref=ref, value=builder, provider=provider)),
         )
-        skipped.register_service_provider_factory(
-            id='example.other',
-            factory=mocker.Mock(
-                return_value=create_workspace_builder_binding(
-                    WorkspaceSessionBuilder.create_native(root=tmp_path),
-                    provider_id='example.other',
-                    name='second',
-                )
-            ),
+        with pytest.raises(PluginError, match=message):
+            asyncio.run(_activate(registrar, 'example.workspace'))
+
+
+def test_a_configurator_changes_only_the_binding_of_its_provider(tmp_path: Path, mocker: MockerFixture) -> None:
+    configurator = mocker.Mock(side_effect=lambda binding, **_kwargs: binding)
+    registrar = PluginRegistrar()
+    _register_builder(registrar, mocker, tmp_path, 'example.workspace', name='first')
+    _register_builder(registrar, mocker, tmp_path, 'example.other', name='second')
+    registrar.register_service_configurator_factory(
+        id='example.other.configure', provider_id='example.other', factory=configurator
+    )
+
+    async def run() -> None:
+        activated = await _activate(
+            registrar, 'example.workspace', 'example.other', configurators=('example.other.configure',)
         )
-        skipped.register_service_configurator_factory(
-            id='example.other.configure',
-            provider_id='example.other',
-            factory=skipped_configurator,
-        )
-        activated = await activate_workspace_services(
-            skipped.select_service_factories(
-                providers=('example.workspace', 'example.other'),
-                configurators=('example.other.configure',),
-            ),
-            context=PluginActivationContext(services=AgentServices()),
-        )
-        skipped_configurator.assert_called_once()
         await activated.close()
 
-        cleanup_session = mocker.Mock()
-        cleanup_session.id = WorkspaceSessionId('cleanup')
-        cleanup_session.operations = frozenset()
-        cleanup_session.close = mocker.AsyncMock(side_effect=RuntimeError('cleanup failed'))
-        mocker.patch.object(WorkspaceSessionBuilder, 'build', return_value=cleanup_session)
-        cleanup = PluginRegistrar()
-        cleanup.register_service_provider_factory(
-            id='example.first',
-            factory=mocker.Mock(
-                return_value=create_workspace_builder_binding(
-                    WorkspaceSessionBuilder.create_native(root=tmp_path),
-                    provider_id='example.first',
-                    name='first',
-                )
-            ),
-        )
-        cleanup.register_service_provider_factory(
-            id='example.second',
-            factory=mocker.Mock(side_effect=RuntimeError('provider failed')),
-        )
-        with pytest.raises(RuntimeError, match='provider failed'):
-            await activate_workspace_services(
-                cleanup.select_service_factories(providers=('example.first', 'example.second')),
-                context=PluginActivationContext(services=AgentServices()),
-            )
-        cleanup_session.close.assert_awaited_once()
-
     asyncio.run(run())
+    configurator.assert_called_once()
+    assert configurator.call_args.args[0].provider == 'example.other'
+
+
+def test_a_failed_activation_closes_the_built_sessions(tmp_path: Path, mocker: MockerFixture) -> None:
+    session = mocker.Mock(id=WorkspaceSessionId('cleanup'), operations=frozenset())
+    session.close = mocker.AsyncMock(side_effect=RuntimeError('cleanup failed'))
+    mocker.patch.object(WorkspaceSessionBuilder, 'build', return_value=session)
+    registrar = PluginRegistrar()
+    _register_builder(registrar, mocker, tmp_path, 'example.first', name='first')
+    registrar.register_service_provider_factory(
+        id='example.second', factory=mocker.Mock(side_effect=RuntimeError('provider failed'))
+    )
+
+    with pytest.raises(RuntimeError, match='provider failed'):
+        asyncio.run(_activate(registrar, 'example.first', 'example.second'))
+    session.close.assert_awaited_once()
+
+
+def _register_builder(
+    registrar: PluginRegistrar, mocker: MockerFixture, root: Path, provider_id: str, *, name: str
+) -> None:
+    builder = WorkspaceSessionBuilder.create_native(root=root)
+    binding = create_workspace_builder_binding(builder, provider_id=provider_id, name=name)
+    registrar.register_service_provider_factory(id=provider_id, factory=mocker.Mock(return_value=binding))
+
+
+async def _activate(
+    registrar: PluginRegistrar, *providers: str, configurators: tuple[str, ...] = ()
+) -> ActivatedWorkspaceServices:
+    return await activate_workspace_services(
+        registrar.select_service_factories(providers=providers, configurators=configurators),
+        context=PluginActivationContext(services=AgentServices()),
+    )

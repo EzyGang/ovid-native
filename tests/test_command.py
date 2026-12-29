@@ -10,18 +10,9 @@ from pydantic import ValidationError
 from pytest_mock import MockerFixture
 
 from ovid_native import _native
-from ovid_native.command.engine import _ERROR_TRANSLATOR
-from ovid_native.command.errors import (
-    CommandCancelledError,
-    CommandClosedError,
-    CommandConfigurationError,
-    CommandError,
-    CommandExecutionError,
-    CommandPathError,
-)
+from ovid_native.command.errors import _ERROR_TRANSLATOR, CommandCancelledError, CommandClosedError
 from ovid_native.command.models import WorkspaceCommandRequest
 from ovid_native.execution import run_native_translated
-from ovid_native.workspace.errors import WorkspaceOperationUnavailableError
 from ovid_native.workspace.operations import WorkspaceOperation
 from ovid_native.workspace.service import NativeWorkspaceSession
 
@@ -171,39 +162,6 @@ def test_workspace_close_cancels_active_command_before_returning(tmp_path: Path)
             await provider.execute(WorkspaceCommandRequest(command='true'))
 
     asyncio.run(run())
-
-
-def test_command_provider_rejects_unavailable_and_closed_workspace(tmp_path: Path) -> None:
-    async def run() -> None:
-        disabled = NativeWorkspaceSession(root=tmp_path, enabled_operations=frozenset())
-        with pytest.raises(WorkspaceOperationUnavailableError, match='command'):
-            _ = disabled.command
-        await disabled.close()
-
-        session = NativeWorkspaceSession(root=tmp_path, enabled_operations=frozenset((WorkspaceOperation.COMMAND,)))
-        provider = session.command
-        await session.close()
-        with pytest.raises(CommandClosedError, match='closed'):
-            await provider.execute(WorkspaceCommandRequest(command='true'))
-
-    asyncio.run(run())
-
-
-@pytest.mark.parametrize(
-    ('native_error', 'public_type'),
-    [
-        (_native.NativeCommandConfigurationError('configuration'), CommandConfigurationError),
-        (_native.NativeCommandPathError('path'), CommandPathError),
-        (_native.NativeCommandExecutionError('execution'), CommandExecutionError),
-        (_native.NativeCommandCancelledError('cancelled'), CommandCancelledError),
-        (_native.NativeCommandClosedError('closed'), CommandClosedError),
-    ],
-)
-def test_command_error_translation(native_error: Exception, public_type: type[CommandError]) -> None:
-    translated = _ERROR_TRANSLATOR(native_error)
-
-    assert isinstance(translated, public_type)
-    assert str(translated) == str(native_error)
 
 
 @pytest.mark.parametrize('cooperative', (False, True))

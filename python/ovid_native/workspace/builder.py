@@ -1,11 +1,12 @@
 from collections.abc import Callable
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Self
+from typing import Any, Self, get_protocol_members
 
 from ovid_native.ast.models import AstLimits
 from ovid_native.files.edit_modes import EditMode, EditModeId, EditModeProvider
 from ovid_native.files.policy import EditPolicy
+from ovid_native.workspace._extension_registry import validate_edit_mode_providers
 from ovid_native.workspace.errors import WorkspaceConfigurationError
 from ovid_native.workspace.extensions import WorkspaceExtensionFactory
 from ovid_native.workspace.models import (
@@ -48,7 +49,7 @@ class WorkspaceSessionBuilder:
         self._observation_store: WorkspaceObservationStore | None = None
         self._native_selected: set[str] = set()
         self._selected: set[str] = set()
-        self._edit_mode_providers: dict[str, EditModeProvider] = {}
+        self._edit_mode_providers: tuple[EditModeProvider, ...] = ()
         self._extensions: list[WorkspaceExtensionFactory] = []
         self._state_dir: Path | None = None
         self._enabled_operations: frozenset[WorkspaceOperation] | None = None
@@ -73,60 +74,37 @@ class WorkspaceSessionBuilder:
         return builder
 
     def with_command_provider(self, provider: WorkspaceCommandProvider) -> Self:
-        self._command_provider = self._select_provider(provider, operation='command', methods=('execute',))
+        self._command_provider = self._select_provider(provider, WorkspaceCommandProvider, operation='command')
         return self
 
     def with_command_jobs_provider(self, provider: WorkspaceCommandJobsProvider) -> Self:
-        methods = ('start', 'poll', 'write', 'resize', 'signal', 'wait', 'list')
-        self._command_jobs_provider = self._select_provider(provider, operation='command_jobs', methods=methods)
+        self._command_jobs_provider = self._select_provider(
+            provider, WorkspaceCommandJobsProvider, operation='command_jobs'
+        )
         return self
 
     def with_files_provider(self, provider: WorkspaceFilesProvider) -> Self:
-        self._files_provider = self._select_provider(
-            provider,
-            operation='files',
-            methods=(
-                'read',
-                'read_file',
-                'read_bytes',
-                'list_directory',
-                'read_directory_tree',
-                'write_file',
-                'delete_file',
-                'move_file',
-                'replace',
-                'patch',
-                'apply_patch',
-                'apply_hashline',
-            ),
-        )
+        self._files_provider = self._select_provider(provider, WorkspaceFilesProvider, operation='files')
         return self
 
     def with_search_provider(self, provider: WorkspaceSearchProvider) -> Self:
-        self._search_provider = self._select_provider(provider, operation='search', methods=('glob', 'grep'))
+        self._search_provider = self._select_provider(provider, WorkspaceSearchProvider, operation='search')
         return self
 
     def with_ast_provider(self, provider: WorkspaceAstProvider) -> Self:
-        self._ast_provider = self._select_provider(
-            provider, operation='ast', methods=('search', 'preview_rewrite', 'apply_rewrite', 'list_rewrite_paths')
-        )
+        self._ast_provider = self._select_provider(provider, WorkspaceAstProvider, operation='ast')
         return self
 
     def with_fff_provider(self, provider: WorkspaceFffProvider) -> Self:
-        self._fff_provider = self._select_provider(
-            provider,
-            operation='fff',
-            methods=('start', 'wait_ready', 'find', 'grep', 'grep_multiple', 'close'),
-        )
+        self._fff_provider = self._select_provider(provider, WorkspaceFffProvider, operation='fff')
         return self
 
     def with_view_provider(self, provider: WorkspaceViewProvider) -> Self:
-        methods = ('acquire_view', 'get_current_revision')
-        self._view_provider = self._select_provider(provider, operation='view', methods=methods)
+        self._view_provider = self._select_provider(provider, WorkspaceViewProvider, operation='view')
         return self
 
     def with_observation_store(self, store: WorkspaceObservationStore) -> Self:
-        self._observation_store = self._select_provider(store, operation='observations', methods=('bind',))
+        self._observation_store = self._select_provider(store, WorkspaceObservationStore, operation='observations')
         return self
 
     def with_native_search(self) -> Self:
@@ -151,13 +129,7 @@ class WorkspaceSessionBuilder:
         return self
 
     def with_edit_mode_provider(self, provider: EditModeProvider) -> Self:
-        if provider.id in self._edit_mode_providers:
-            raise WorkspaceConfigurationError(f'Duplicate workspace edit mode provider: {provider.id}')
-        try:
-            EditModeId(provider.id)
-        except ValueError as error:
-            raise WorkspaceConfigurationError(str(error)) from error
-        self._edit_mode_providers[provider.id] = provider
+        self._edit_mode_providers = validate_edit_mode_providers((*self._edit_mode_providers, provider))
         return self
 
     def with_extension(self, factory: WorkspaceExtensionFactory) -> Self:
@@ -183,7 +155,7 @@ class WorkspaceSessionBuilder:
             view_provider=self._view_provider,
             observation_store=self._observation_store,
             edit_mode=self._edit_mode,
-            edit_mode_providers=tuple(self._edit_mode_providers.values()),
+            edit_mode_providers=self._edit_mode_providers,
             policy=self._policy,
             edit_policy=self._edit_policy,
             cleanup=cleanup,
@@ -226,19 +198,17 @@ class WorkspaceSessionBuilder:
                 fff = NativeViewFffProvider(self._view_provider)
         return search, ast, fff
 
-    def _select_provider[Provider](self, provider: Provider, *, operation: str, methods: tuple[str, ...]) -> Provider:
+    def _select_provider[Provider](self, provider: Provider, protocol: type[Any], *, operation: str) -> Provider:
         self._select(operation)
-        _require_methods(provider, operation=operation, methods=methods)
+        members = get_protocol_members(protocol)
+        methods = [name for name in vars(protocol) if name in members]
+        missing = [name for name in methods if not callable(getattr(provider, name, None))]
+        if missing:
+            names = ', '.join(missing)
+            raise WorkspaceConfigurationError(f'{operation.upper()} provider is missing required operations: {names}')
         return provider
 
     def _select(self, operation: str) -> None:
         if operation in self._selected:
             raise WorkspaceConfigurationError(f'{operation.upper()} provider is already selected')
         self._selected.add(operation)
-
-
-def _require_methods(provider: object, *, operation: str, methods: tuple[str, ...]) -> None:
-    missing = tuple(name for name in methods if not callable(getattr(provider, name, None)))
-    if missing:
-        names = ', '.join(missing)
-        raise WorkspaceConfigurationError(f'{operation.upper()} provider is missing required operations: {names}')

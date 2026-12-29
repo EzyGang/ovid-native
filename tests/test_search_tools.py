@@ -2,9 +2,9 @@ import asyncio
 from pathlib import Path
 from typing import cast
 
-from ovid_core.runtime.context import RunContext
-from ovid_core.tools.base import ToolExecutionContext
 from pytest_mock import MockerFixture
+from shell_support import build_context
+from tool_support import create_source_toolset
 
 from ovid_native.files.edit_modes import EditMode
 from ovid_native.search import (
@@ -26,31 +26,22 @@ from ovid_native.workspace.models import WorkspaceSearchProvider
 from ovid_native.workspace.service import NativeWorkspaceSession
 
 
-def create_tool_context() -> ToolExecutionContext[None]:
-    return ToolExecutionContext(run=cast('RunContext[None]', None), tool_call_id='call-1')
-
-
 def test_search_tools_execute_glob_and_auto_mode_grep(tmp_path: Path) -> None:
     (tmp_path / 'sample.py').write_text('value = (\n')
     workspace = NativeWorkspaceSession(root=tmp_path)
     glob = GlobTool[None](provider=workspace.search)
-    toolset = SearchSourceToolset[None](
-        provider=workspace.search,
-        state=workspace.edit_mode,
-        observations=workspace.observations,
-        tools={GrepTool: {}},
-    )
-    grep = asyncio.run(toolset.get_tools(cast('RunContext[None]', None)))[0]
+    toolset = create_source_toolset(SearchSourceToolset, workspace, workspace.search, GrepTool)
+    [grep] = asyncio.run(toolset.get_tools(build_context().run))
 
     discovered = asyncio.run(
         glob.execute(
-            create_tool_context(),
+            build_context(),
             GlobRequest(patterns=('*.py',), order='path'),
         )
     )
     searched = asyncio.run(
         grep.execute(
-            create_tool_context(),
+            build_context(),
             GrepToolRequest(pattern='(', scan=SearchScanOptions(paths=('sample.py',))),
         )
     )
@@ -65,24 +56,19 @@ def test_source_toolset_keeps_inflight_presentation_and_recaptures_next_step(tmp
     async def run() -> None:
         (tmp_path / 'sample.py').write_text(f'{"x" * 3_000}\nvalue = 1\nafter\n')
         workspace = NativeWorkspaceSession(root=tmp_path, edit_mode=EditMode.HASHLINE)
-        toolset = SearchSourceToolset[None](
-            provider=workspace.search,
-            state=workspace.edit_mode,
-            observations=workspace.observations,
-            tools={GrepTool: {}},
-        )
-        run_context = cast('RunContext[None]', None)
+        toolset = create_source_toolset(SearchSourceToolset, workspace, workspace.search, GrepTool)
+        run_context = build_context().run
         assert [tool.id for tool in await toolset.get_tools(run_context)] == ['ovid_native.search.grep']
         first_step = await toolset.prepare_for_step(run_context)
         first_tool = (await first_step.get_tools(run_context))[0]
         workspace.edit_mode.set(EditMode.APPLY_PATCH)
         first = await first_tool.execute(
-            create_tool_context(),
+            build_context(),
             GrepToolRequest(pattern='value', context_before=1, context_after=1),
         )
         second_step = await toolset.prepare_for_step(run_context)
         second_tool = (await second_step.get_tools(run_context))[0]
-        second = await second_tool.execute(create_tool_context(), GrepToolRequest(pattern='value'))
+        second = await second_tool.execute(build_context(), GrepToolRequest(pattern='value'))
 
         assert cast(str, first.content).startswith('[sample.py#')
         assert isinstance(second.content, dict)
@@ -104,12 +90,12 @@ def test_hashline_grep_content_reports_truncation_pagination_skips_and_empty_res
         scan = SearchScanOptions(paths=('a.txt', 'b.txt', 'binary.txt', 'oversized.txt'))
         page = {'pattern': 'needle', 'scan': scan, 'file_limit': 2, 'matches_per_file': 1, 'max_file_bytes': 16}
 
-        first = await grep.execute(create_tool_context(), GrepToolRequest.model_validate(page))
-        second = await grep.execute(create_tool_context(), GrepToolRequest.model_validate({**page, 'file_offset': 2}))
+        first = await grep.execute(build_context(), GrepToolRequest.model_validate(page))
+        second = await grep.execute(build_context(), GrepToolRequest.model_validate({**page, 'file_offset': 2}))
         literal = await grep.execute(
-            create_tool_context(), GrepToolRequest(pattern='(', scan=SearchScanOptions(paths=('literal.py',)))
+            build_context(), GrepToolRequest(pattern='(', scan=SearchScanOptions(paths=('literal.py',)))
         )
-        missing = await grep.execute(create_tool_context(), GrepToolRequest(pattern='absent'))
+        missing = await grep.execute(build_context(), GrepToolRequest(pattern='absent'))
 
         assert cast(str, first.content).split('\n\n')[-1].splitlines() == [
             'a.txt: 1 of 2 matches shown.',
@@ -175,8 +161,8 @@ def test_hashline_grep_content_reports_incomplete_scans_and_empty_pages(tmp_path
         workspace = NativeWorkspaceSession(root=tmp_path, edit_mode=EditMode.HASHLINE)
         grep = await _create_hashline_grep_tool(workspace, provider)
 
-        partial = await grep.execute(create_tool_context(), GrepToolRequest(pattern='needle'))
-        past_end = await grep.execute(create_tool_context(), GrepToolRequest(pattern='needle', file_offset=4))
+        partial = await grep.execute(build_context(), GrepToolRequest(pattern='needle'))
+        past_end = await grep.execute(build_context(), GrepToolRequest(pattern='needle', file_offset=4))
 
         assert cast(str, partial.content).split('\n\n')[-1].splitlines() == [
             'a.txt: 1 of 200+ matches shown.',
@@ -195,10 +181,5 @@ def test_hashline_grep_content_reports_incomplete_scans_and_empty_pages(tmp_path
 async def _create_hashline_grep_tool(
     workspace: NativeWorkspaceSession, provider: WorkspaceSearchProvider
 ) -> GrepTool[None]:
-    toolset = SearchSourceToolset[None](
-        provider=provider,
-        state=workspace.edit_mode,
-        observations=workspace.observations,
-        tools={GrepTool: {}},
-    )
-    return cast('GrepTool[None]', (await toolset.get_tools(cast('RunContext[None]', None)))[0])
+    toolset = create_source_toolset(SearchSourceToolset, workspace, provider, GrepTool)
+    return cast('GrepTool[None]', (await toolset.get_tools(build_context().run))[0])

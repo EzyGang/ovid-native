@@ -8,8 +8,9 @@ from pydantic import Field, model_validator
 
 from ovid_native import _native
 from ovid_native.files.models import WorkspaceFilesToolResult
+from ovid_native.workspace._native_workspace import ensure_files_open
 from ovid_native.workspace._subscriptions import CallbackSubscription, ListenerRegistry
-from ovid_native.workspace.errors import WorkspaceClosedError, WorkspaceEditModeError
+from ovid_native.workspace.errors import WorkspaceEditModeError
 
 
 if TYPE_CHECKING:
@@ -78,12 +79,12 @@ class EditModeState:
 
     @property
     def current(self) -> EditModeSelection:
-        self._ensure_open()
+        ensure_files_open(self._files)
         mode, generation = _native.get_files_edit_mode(self._files)
         return EditModeSelection(mode=mode, generation=generation)
 
     def set(self, mode: EditMode | EditModeId | str) -> EditModeSelection:
-        self._ensure_open()
+        ensure_files_open(self._files)
         selected = mode.root if isinstance(mode, EditModeId) else str(mode)
         if selected not in self._registered:
             raise WorkspaceEditModeError(f'Workspace edit mode is not registered: {selected}')
@@ -98,7 +99,7 @@ class EditModeState:
         return selection
 
     def register(self, mode: EditModeId | str) -> EditModeId:
-        self._ensure_open()
+        ensure_files_open(self._files)
         try:
             identifier = mode if isinstance(mode, EditModeId) else EditModeId(mode)
         except ValueError as error:
@@ -116,9 +117,5 @@ class EditModeState:
         return self._listeners.subscribe(listener, Subscription)
 
     def capture(self) -> _native.NativeWorkspaceMutation:
-        self._ensure_open()
+        ensure_files_open(self._files)
         return _native.capture_files_mutation(self._files)
-
-    def _ensure_open(self) -> None:
-        if _native.is_files_state_closed(self._files):
-            raise WorkspaceClosedError('Workspace session is closed')

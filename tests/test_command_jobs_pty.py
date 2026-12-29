@@ -2,11 +2,11 @@ import asyncio
 import shlex
 import subprocess
 import sys
-import time
 from pathlib import Path
 
+from command_support import read_until
+
 from ovid_native.command.models import WorkspaceCommandJobRequest, WorkspaceCommandJobSnapshot
-from ovid_native.workspace.models import WorkspaceCommandJobsProvider
 from ovid_native.workspace.operations import WorkspaceOperation
 from ovid_native.workspace.service import NativeWorkspaceSession
 
@@ -42,7 +42,7 @@ def test_pty_write_answers_input(tmp_path: Path) -> None:
             started = await jobs.start(
                 _build_request(_build_python_command('print("ready", flush=True); print(input().upper())'))
             )
-            await _read_until(jobs, started.job_id, 'ready')
+            await read_until(jobs, started.job_id, 'ready', strip_ansi=True)
             await jobs.write(started.job_id, 'ovid\r')
             finished = await jobs.wait(started.job_id, timeout_seconds=15, strip_ansi=True)
         finally:
@@ -63,7 +63,7 @@ def test_pty_resize_changes_terminal_size(tmp_path: Path) -> None:
         try:
             jobs = session.command_jobs
             started = await jobs.start(_build_request(_build_python_command(script), cols=100, rows=30))
-            before = await _read_until(jobs, started.job_id, 'size 100x30')
+            before = await read_until(jobs, started.job_id, 'size 100x30', strip_ansi=True)
             await jobs.resize(started.job_id, cols=132, rows=43)
             await jobs.write(started.job_id, '\r')
             finished = await jobs.wait(started.job_id, timeout_seconds=15, strip_ansi=True)
@@ -99,7 +99,7 @@ def test_pty_interrupt_stops_the_foreground_program(tmp_path: Path) -> None:
             started = await jobs.start(
                 _build_request(_build_python_command('import time; print("ready", flush=True); time.sleep(60)'))
             )
-            await _read_until(jobs, started.job_id, 'ready')
+            await read_until(jobs, started.job_id, 'ready', strip_ansi=True)
             await jobs.signal(started.job_id, 'interrupt')
             return await jobs.wait(started.job_id, timeout_seconds=15)
         finally:
@@ -131,17 +131,3 @@ async def _run_to_end(root: Path, command: str, **fields: str | dict[str, str]) 
         return await jobs.wait(started.job_id, timeout_seconds=15, strip_ansi=True)
     finally:
         await session.close()
-
-
-async def _read_until(jobs: WorkspaceCommandJobsProvider, job_id: int, text: str) -> str:
-    output = ''
-    offset = 0
-    deadline = time.monotonic() + 15
-    while time.monotonic() < deadline:
-        snapshot = await jobs.poll(job_id, offset=offset, strip_ansi=True)
-        output += snapshot.head + snapshot.tail
-        offset = snapshot.next_offset
-        if text in output:
-            return output
-        await asyncio.sleep(0.05)
-    raise AssertionError(f'{text!r} did not appear in {output!r}')
