@@ -39,7 +39,7 @@ class TestMessageStore(ConversationStoreSuite, IsolatedAsyncioTestCase):
         """The store keeps no file open between two calls."""
 
 
-async def ask(tmp_path: Path, model: ScriptedModel, prompt: str, *, token: str = 'secret') -> list[JsonValue]:
+async def ask(tmp_path: Path, model: ScriptedModel, prompt: str, *, token: str = 'alice-secret') -> list[JsonValue]:
     """Start a server on the documents, ask one question, and return the events of the answer."""
     config = OvidConfig(models={'main': ModelConfig(provider='test', model='scripted')})
     async with NativeWorkspaceSession(root=tmp_path / 'documents') as documents:
@@ -47,7 +47,7 @@ async def ask(tmp_path: Path, model: ScriptedModel, prompt: str, *, token: str =
             AgentFactory(config=config, model_factory=model),
             documents=documents,
             store=MessageStore(tmp_path / 'messages.db'),
-            token='secret',
+            tokens={'alice': 'alice-secret', 'bob': 'bob-secret'},
         )
         return await request_answer(app, prompt, token=token)
 
@@ -100,9 +100,25 @@ def test_assistant_refuses_a_client_without_the_token(tmp_path: Path) -> None:
     assert (refused['code'], model.requests) == ('forbidden', [])
 
 
+def test_assistant_refuses_the_conversation_of_another_user_and_one_without_an_owner(tmp_path: Path) -> None:
+    (tmp_path / 'documents').mkdir()
+    first = ScriptedModel(('final_result', {'text': 'A manager.', 'sources': []}))
+    foreign = ScriptedModel()
+    unowned = ConversationId.new()
+    store = MessageStore(tmp_path / 'messages.db')
+
+    asyncio.run(ask(tmp_path, first, 'Who approves a trip?'))
+    [refused] = asyncio.run(ask(tmp_path, foreign, 'What did Alice ask?', token='bob-secret'))
+    asyncio.run(store.append(unowned, asyncio.run(store.load(CONVERSATION))))
+
+    assert isinstance(refused, dict)
+    assert (refused['code'], foreign.requests) == ('forbidden', [])
+    assert not asyncio.run(store.claim(unowned, 'bob'))
+
+
 def test_command_line_serves_the_folder_and_checks_the_token(tmp_path: Path, mocker: MockerFixture) -> None:
     serve = mocker.patch('ovid_core.server.serve')
-    mocker.patch.dict(os.environ, {'OPENAI_API_KEY': 'key', 'ASSISTANT_TOKEN': 'secret'})
+    mocker.patch.dict(os.environ, {'OPENAI_API_KEY': 'key', 'ASSISTANT_TOKENS': 'alice:alice-secret,bob:bob-secret'})
     mocker.patch.object(sys, 'argv', ['document_assistant', 'openai', 'gpt-6.1-sol', str(tmp_path)])
 
     runpy.run_module('document_assistant', run_name='__main__')

@@ -19,7 +19,7 @@ if __name__ == '__main__':
             AgentFactory(config=OvidConfig(models={'main': ModelConfig(provider=provider, model=model)})),
             documents=NativeWorkspaceSession(root=Path(folder)),
             store=MessageStore(Path('document-assistant.db')),
-            token=os.environ['ASSISTANT_TOKEN'],
+            tokens=dict(entry.split(':', 1) for entry in os.environ['ASSISTANT_TOKENS'].split(',')),
         )
     )
     serve(app)
