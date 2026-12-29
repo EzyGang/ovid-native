@@ -56,8 +56,8 @@ fn commit_operation(
             diff,
         } => {
             replace_path_atomically(&target, &path, &before, &bytes)?;
+            // No cancellation stops the change between its two steps, because the new content is on the disk.
             if let Some((name, destination_target)) = &destination {
-                context.ensure_active()?;
                 move_file_noclobber(&target, destination_target, &path, name)?;
             }
             LandedChange {

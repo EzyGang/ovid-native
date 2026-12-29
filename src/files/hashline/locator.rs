@@ -17,7 +17,7 @@ pub(crate) fn resolve_operations(
         return Err(error);
     }
     let mut resolved = Vec::new();
-    let mut removed: Vec<(Range<usize>, &HashlineOperation)> = Vec::new();
+    let mut placed: Vec<(Range<usize>, &HashlineOperation)> = Vec::new();
     let mut rejected = Vec::new();
     let mut rejection = None;
     for &operation in operations {
@@ -31,16 +31,15 @@ pub(crate) fn resolve_operations(
             }
             other => other?,
         };
-        if !edit.lines.is_empty() {
-            let overlap = removed
-                .iter()
-                .find(|(other, _)| edit.lines.start < other.end && other.start < edit.lines.end);
-            if let Some(other) = overlap {
-                let current = (edit.lines, operation);
-                return Err(build_overlap_error(scope.rows.path, other, &current));
-            }
-            removed.push((edit.lines.clone(), operation));
+        // An insertion has an empty range, so it overlaps only with a range that has lines on both of its sides.
+        let overlap = placed
+            .iter()
+            .find(|(other, _)| edit.lines.start < other.end && other.start < edit.lines.end);
+        if let Some(other) = overlap {
+            let current = (edit.lines, operation);
+            return Err(build_overlap_error(scope.rows.path, other, &current));
         }
+        placed.push((edit.lines.clone(), operation));
         resolved.push(edit);
     }
 
@@ -170,21 +169,21 @@ fn build_overlap_error(
         let hash = hash.as_deref().unwrap_or_default();
         format!("{}:{hash}", line.unwrap_or_default())
     };
-    let format_statement = |operation: &HashlineOperation| {
-        operation.format_statement(
+    let describe = |(lines, operation): &(Range<usize>, &HashlineOperation)| {
+        let statement = operation.format_statement(
             &format_anchor(operation.start, &operation.start_hash),
             &format_anchor(operation.end, &operation.end_hash),
-        )
+        );
+        match lines.is_empty() {
+            true => format!("{statement} inserts after line {}", lines.end),
+            false => format!("{statement} covers lines {}-{}", lines.start + 1, lines.end),
+        }
     };
     WorkspaceError::Patch(format!(
-        "Hashline statements overlap in {path}: {} covers lines {}-{}, and {} covers lines {}-{}. A \
-         line can change in one statement only. Merge the two statements into one, or drop one of \
-         them. A PUT range already deletes the lines that it replaces.",
-        format_statement(first.1),
-        first.0.start + 1,
-        first.0.end,
-        format_statement(second.1),
-        second.0.start + 1,
-        second.0.end,
+        "Hashline statements overlap in {path}: {}, and {}. A line can change in one statement \
+         only. Merge the two statements into one, or drop one of them. A PUT range already deletes \
+         the lines that it replaces.",
+        describe(first),
+        describe(second),
     ))
 }

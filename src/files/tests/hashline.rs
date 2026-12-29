@@ -70,6 +70,50 @@ fn hashline_replaces_exact_observed_lines_and_returns_fresh_source() {
 }
 
 #[test]
+fn hashline_insertion_beside_a_removed_range_keeps_its_lines_and_inside_it_fails() {
+    let removed = ("put_range", 2, 3, "new");
+    for (statements, expected) in [
+        (
+            [removed, ("put_before", 2, 2, "in")],
+            Some("one\nin\nnew\nfour\n"),
+        ),
+        (
+            [("put_after", 1, 1, "in"), removed],
+            Some("one\nin\nnew\nfour\n"),
+        ),
+        (
+            [removed, ("put_after", 3, 3, "in")],
+            Some("one\nnew\nin\nfour\n"),
+        ),
+        (
+            [("cut_range", 2, 3, ""), ("put_before", 2, 2, "in")],
+            Some("one\nin\nfour\n"),
+        ),
+        ([removed, ("put_after", 2, 2, "in")], None),
+        ([("put_before", 3, 3, "in"), removed], None),
+    ] {
+        let (root, workspace) = create_workspace(&[("source.txt", "one\ntwo\nthree\nfour\n")]);
+        let read = read_file(&workspace, "source.txt", &[], None).expect("observation");
+        let get_anchor = |line: usize| (line, read.lines[line - 1].short_hash.as_str());
+        let operations = statements.map(|(kind, start, end, body)| {
+            let body: &[&str] = if body.is_empty() { &[] } else { &[body] };
+            build_range(kind, get_anchor(start), get_anchor(end), body)
+        });
+        let section = HashlineSection {
+            path: "source.txt".to_owned(),
+            tag: read.observation.expect("receipt").tag,
+            operations: operations.into(),
+        };
+
+        let result = apply_hashline_sections(&workspace, &[section]);
+
+        assert_eq!(result.is_ok(), expected.is_some(), "{statements:?}");
+        let kept = expected.unwrap_or("one\ntwo\nthree\nfour\n");
+        assert_eq!(read_text(&root, "source.txt"), kept, "{statements:?}");
+    }
+}
+
+#[test]
 fn hashline_resolves_cross_file_registers_in_authored_order() {
     let (root, workspace) =
         create_workspace(&[("source.txt", "a\nmove me"), ("target.txt", "target\n")]);

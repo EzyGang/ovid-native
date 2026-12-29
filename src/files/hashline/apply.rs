@@ -59,10 +59,11 @@ pub(crate) fn apply_edits(
         });
     }
 
-    // The last edit goes first, so the line numbers of the other edits stay correct. Of two
-    // edits at one place, the last statement goes first, so the bodies keep their order.
+    // The last edit goes first, so the line numbers of the other edits stay correct. Of two edits at one place, the
+    // removal goes first, so it cannot remove an inserted line. Of two insertions, the last statement goes first, so
+    // the bodies keep their order.
     pending.reverse();
-    pending.sort_by_key(|edit| Reverse(edit.lines.start));
+    pending.sort_by_key(|edit| (Reverse(edit.lines.start), edit.lines.is_empty()));
     for edit in &pending {
         if edit.lines.end == lines.len()
             && let Some(value) = edit.trailing_newline
