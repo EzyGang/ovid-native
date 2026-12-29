@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use ovid_native_core::Workspace;
 use tempfile::TempDir;
 
-use super::build_request;
+use super::{build_request, create_workspace};
 use crate::command::{CommandError, execute};
 
 struct DetachedSleeper {
@@ -30,7 +30,7 @@ fn command_returns_when_a_detached_process_holds_its_output() {
         ("(nohup ", " > /dev/null 2>&1 & wait)"),
     ];
     for (prefix, suffix) in forms {
-        let (_temporary, workspace, _sleeper) = create_workspace();
+        let (_temporary, workspace, _sleeper) = create_sleeper_workspace();
         let started = Instant::now();
 
         let result = execute(
@@ -52,7 +52,7 @@ fn command_returns_when_a_detached_process_holds_its_output() {
 
 #[test]
 fn command_reports_output_that_a_detached_process_still_holds() {
-    let (_temporary, workspace, _sleeper) = create_workspace();
+    let (_temporary, workspace, _sleeper) = create_sleeper_workspace();
 
     let held = execute(&workspace, build_request(&build_command("", " &", "true")))
         .expect("command should run");
@@ -64,7 +64,7 @@ fn command_reports_output_that_a_detached_process_still_holds() {
 
 #[test]
 fn command_timeout_returns_when_a_detached_process_holds_its_output() {
-    let (_temporary, workspace, _sleeper) = create_workspace();
+    let (_temporary, workspace, _sleeper) = create_sleeper_workspace();
     let mut request = build_request(&build_command("", " &", "sleep 30"));
     request.timeout = Duration::from_secs(1);
     let started = Instant::now();
@@ -78,7 +78,7 @@ fn command_timeout_returns_when_a_detached_process_holds_its_output() {
 
 #[test]
 fn command_cancellation_ends_the_wait_for_held_output_within_100_ms() {
-    let (temporary, workspace, _sleeper) = create_workspace();
+    let (temporary, workspace, _sleeper) = create_sleeper_workspace();
     let ended = temporary.path().join("shell.ended");
     let request = build_request(&build_command("", " &", ": > shell.ended"));
     let cancellation = request.cancellation.clone();
@@ -98,13 +98,8 @@ fn command_cancellation_ends_the_wait_for_held_output_within_100_ms() {
     assert!(latency <= Duration::from_millis(100), "{latency:?}");
 }
 
-fn create_workspace() -> (TempDir, Workspace, DetachedSleeper) {
-    let temporary = TempDir::new().expect("temporary directory should exist");
-    let workspace = Workspace::new(
-        temporary.path().to_str().expect("path should be UTF-8"),
-        None,
-    )
-    .expect("workspace should exist");
+fn create_sleeper_workspace() -> (TempDir, Workspace, DetachedSleeper) {
+    let (temporary, workspace) = create_workspace();
     let sleeper = DetachedSleeper {
         pid_file: temporary.path().join("sleeper.pid"),
     };

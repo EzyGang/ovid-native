@@ -1,18 +1,10 @@
-use ovid_native_core::Workspace;
-use tempfile::TempDir;
-
-use super::build_request;
+use super::{build_request, create_workspace};
 use crate::command::parse::{Expansion, ShellWord, parse_command};
 use crate::command::{CommandError, execute};
 
 #[test]
 fn known_words_are_the_arguments_that_the_shell_passes() {
-    let temporary = TempDir::new().expect("temporary directory should exist");
-    let workspace = Workspace::new(
-        temporary.path().to_str().expect("path should be UTF-8"),
-        None,
-    )
-    .expect("workspace should exist");
+    let (_temporary, workspace) = create_workspace();
 
     for arguments in [
         r"$'\'' $'\x41\101\u00e9\t' $'a\0b' $'\ca'",

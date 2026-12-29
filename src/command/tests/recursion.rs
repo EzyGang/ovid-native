@@ -1,9 +1,6 @@
 use std::time::{Duration, Instant};
 
-use ovid_native_core::Workspace;
-use tempfile::TempDir;
-
-use super::build_request;
+use super::{build_request, create_workspace};
 use crate::command::execute;
 use crate::command::runtime::spawn_thread;
 
@@ -113,9 +110,7 @@ const NESTINGS: &[(&str, (&str, &str), &str, &str)] = &[
 /// Runs `commands` one after another in this process, and lists those that did not end with the
 /// expected text.
 fn list_failures(commands: impl Iterator<Item = (String, &'static str)>) -> Vec<String> {
-    let temporary = TempDir::new().expect("temporary directory should exist");
-    let root = temporary.path().to_str().expect("path should be UTF-8");
-    let workspace = Workspace::new(root, None).expect("workspace should exist");
+    let (_temporary, workspace) = create_workspace();
 
     let mut failures = Vec::new();
     for (command, expected) in commands {
@@ -187,9 +182,7 @@ fn recursion_that_ends_can_be_deep() {
 
 #[test]
 fn recursion_that_never_waits_can_be_stopped() {
-    let temporary = TempDir::new().expect("temporary directory should exist");
-    let root = temporary.path().to_str().expect("path should be UTF-8");
-    let workspace = Workspace::new(root, None).expect("workspace should exist");
+    let (_temporary, workspace) = create_workspace();
     let mut request = build_request("f() { (f); (f); }; f 2> /dev/null");
     request.timeout = Duration::from_secs(1);
     let started = Instant::now();

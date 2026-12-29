@@ -1,5 +1,6 @@
 use std::fs;
-use std::time::Duration;
+
+use tempfile::TempDir;
 
 use crate::{
     Cancellation, MetadataLevel, ScanFileKind, ScanOrder, ScanRequest, WorkCompletion, WorkControl,
@@ -10,6 +11,18 @@ mod scan;
 mod scan_deadline;
 mod workspace;
 
+/// Creates a workspace with one file at each of `paths`. The content of a file is its path.
+fn create_workspace(paths: &[&str]) -> (TempDir, Workspace) {
+    let root = tempfile::tempdir().expect("workspace folder");
+    for path in paths {
+        let file = root.path().join(path);
+        fs::create_dir_all(file.parent().expect("parent")).expect("directory");
+        fs::write(file, path).expect("file");
+    }
+    let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
+    (root, workspace)
+}
+
 fn build_scan_request(selections: &[&str]) -> ScanRequest {
     ScanRequest {
         selections: selections.iter().map(|value| (*value).to_owned()).collect(),
@@ -19,24 +32,18 @@ fn build_scan_request(selections: &[&str]) -> ScanRequest {
         file_kind: ScanFileKind::Files,
         metadata: MetadataLevel::Size,
         order: ScanOrder::Path,
-        max_files: 100,
+        max_files: 100_000,
     }
 }
 
 #[test]
 fn workspace_scan_excludes_requested_directories_unless_selected() {
-    let root = tempfile::tempdir().expect("workspace");
-    for path in [
+    let (_root, workspace) = create_workspace(&[
         ".git/config",
         "node_modules/pkg/index.js",
         "vendor/lib.rs",
         "src/a.rs",
-    ] {
-        let file = root.path().join(path);
-        fs::create_dir_all(file.parent().expect("parent")).expect("directory");
-        fs::write(file, "x").expect("file");
-    }
-    let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
+    ]);
     let scan_paths = |selections: &[&str], excluded: &[&str]| {
         let request = ScanRequest {
             include_hidden: true,
@@ -74,11 +81,7 @@ fn workspace_scan_excludes_requested_directories_unless_selected() {
 
 #[test]
 fn workspace_scans_exact_directory_glob_and_multiple_selections() {
-    let root = tempfile::tempdir().expect("workspace");
-    fs::create_dir_all(root.path().join("src/nested")).expect("source directories");
-    fs::write(root.path().join("src/a.rs"), "a").expect("a");
-    fs::write(root.path().join("src/nested/b.rs"), "bb").expect("b");
-    let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
+    let (_root, workspace) = create_workspace(&["src/a.rs", "src/nested/b.rs"]);
     let control = WorkControl::new(Cancellation::new(), None);
 
     let result = workspace
@@ -91,24 +94,18 @@ fn workspace_scans_exact_directory_glob_and_multiple_selections() {
         .collect::<Vec<_>>();
 
     assert_eq!(paths, ["src/a.rs", "src/nested/b.rs"]);
-    assert_eq!(result.entries[0].size, Some(1));
+    assert_eq!(result.entries[0].size, Some(8));
     assert_eq!(result.completion, WorkCompletion::Complete);
 }
 
 #[test]
 fn workspace_prunes_unrelated_selection_subtrees() {
-    let root = tempfile::tempdir().expect("workspace");
-    fs::create_dir_all(root.path().join("selected")).expect("selected directory");
-    fs::create_dir_all(root.path().join("unrelated/nested")).expect("unrelated directory");
-    fs::write(root.path().join("selected/target.txt"), "target").expect("target");
-    for index in 0..100 {
-        fs::write(
-            root.path().join(format!("unrelated/nested/{index}.txt")),
-            "unrelated",
-        )
-        .expect("unrelated file");
-    }
-    let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
+    let unrelated = (0..100)
+        .map(|index| format!("unrelated/nested/{index}.txt"))
+        .collect::<Vec<_>>();
+    let mut paths = unrelated.iter().map(String::as_str).collect::<Vec<_>>();
+    paths.push("selected/target.txt");
+    let (_root, workspace) = create_workspace(&paths);
 
     for selection in [
         "selected/target.txt",
@@ -131,10 +128,7 @@ fn workspace_prunes_unrelated_selection_subtrees() {
 
 #[test]
 fn workspace_rejects_traversal_and_reports_limits() {
-    let root = tempfile::tempdir().expect("workspace");
-    fs::write(root.path().join("a.txt"), "a").expect("a");
-    fs::write(root.path().join("b.txt"), "b").expect("b");
-    let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
+    let (_root, workspace) = create_workspace(&["a.txt", "b.txt"]);
     let control = WorkControl::new(Cancellation::new(), None);
 
     for traversal in ["../outside", r"..\outside", r"C:\outside"] {
@@ -152,29 +146,9 @@ fn workspace_rejects_traversal_and_reports_limits() {
 }
 
 #[test]
-fn workspace_reports_deadline_and_cancellation() {
-    let root = tempfile::tempdir().expect("workspace");
-    let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
-    let deadline = WorkControl::new(Cancellation::new(), Some(Duration::ZERO));
-    let result = workspace
-        .scan(&build_scan_request(&["."]), &deadline)
-        .expect("deadline result");
-    assert_eq!(result.completion, WorkCompletion::DeadlineReached);
-
-    let cancellation = Cancellation::new();
-    cancellation.cancel();
-    let cancelled = workspace.scan(
-        &build_scan_request(&["."]),
-        &WorkControl::new(cancellation, None),
-    );
-    assert!(matches!(cancelled, Err(WorkspaceError::Cancelled)));
-}
-
-#[test]
 fn workspace_unordered_full_metadata_includes_directories() {
-    let root = tempfile::tempdir().expect("workspace");
+    let (root, workspace) = create_workspace(&[]);
     fs::create_dir(root.path().join("src")).expect("directory");
-    let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
     let mut request = build_scan_request(&["src"]);
     request.file_kind = ScanFileKind::FilesAndDirectories;
     request.metadata = MetadataLevel::Full;
@@ -193,16 +167,14 @@ fn workspace_unordered_full_metadata_includes_directories() {
 fn workspace_prunes_directory_symlinks_and_rejects_external_file_symlinks() {
     use std::os::unix::fs::symlink;
 
-    let root = tempfile::tempdir().expect("workspace");
-    let outside = tempfile::tempdir().expect("outside");
-    fs::write(outside.path().join("outside.txt"), "outside").expect("outside file");
+    let (root, workspace) = create_workspace(&[]);
+    let (outside, _) = create_workspace(&["outside.txt"]);
     symlink(outside.path(), root.path().join("linked-dir")).expect("directory link");
     symlink(
         outside.path().join("outside.txt"),
         root.path().join("linked-file.txt"),
     )
     .expect("file link");
-    let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
     let control = WorkControl::new(Cancellation::new(), None);
 
     assert!(matches!(
@@ -220,14 +192,12 @@ fn workspace_prunes_directory_symlinks_and_rejects_external_file_symlinks() {
 fn workspace_resolves_only_explicit_internal_file_symlinks() {
     use std::os::unix::fs::symlink;
 
-    let root = tempfile::tempdir().expect("workspace");
-    fs::write(root.path().join("target.txt"), "target").expect("target");
+    let (root, workspace) = create_workspace(&["target.txt"]);
     symlink(
         root.path().join("target.txt"),
         root.path().join("linked.txt"),
     )
     .expect("file link");
-    let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
     let control = WorkControl::new(Cancellation::new(), None);
 
     let explicit = workspace
@@ -238,7 +208,7 @@ fn workspace_resolves_only_explicit_internal_file_symlinks() {
         .expect("globbed files");
 
     assert_eq!(explicit.entries[0].relative, "linked.txt");
-    assert_eq!(explicit.entries[0].size, Some(6));
+    assert_eq!(explicit.entries[0].size, Some(10));
     assert_eq!(
         globbed
             .entries

@@ -64,29 +64,18 @@ fn capture_keeps_head_and_tail_of_large_output() {
 }
 
 #[test]
-fn capture_without_head_keeps_the_tail_only() {
-    let output = capture(&b"1234567890123"[..], 0, 10, None).expect("capture should succeed");
+fn capture_splits_output_between_its_head_and_tail_limits() {
+    for (printed, limits, head, tail, omitted_bytes) in [
+        ("1234567890123", (0, 10), "", "4567890123", 3),
+        ("1234567890123", (10, 10), "1234567890", "", 3),
+        ("abcdef", (4, 10), "abcd", "ef", 0),
+        ("ab", (4, 10), "ab", "", 0),
+    ] {
+        let output =
+            capture(printed.as_bytes(), limits.0, limits.1, None).expect("capture should succeed");
 
-    assert_eq!(output, build_captured_output("", "4567890123", 3));
-}
-
-#[test]
-fn capture_with_head_budget_only_keeps_the_head() {
-    let output = capture(&b"1234567890123"[..], 10, 10, None).expect("capture should succeed");
-
-    assert_eq!(output, build_captured_output("1234567890", "", 3));
-}
-
-#[test]
-fn capture_returns_small_output_without_duplicates() {
-    assert_eq!(
-        capture(&b"abcdef"[..], 4, 10, None).expect("capture should succeed"),
-        build_captured_output("abcd", "ef", 0)
-    );
-    assert_eq!(
-        capture(&b"ab"[..], 4, 10, None).expect("capture should succeed"),
-        build_captured_output("ab", "", 0)
-    );
+        assert_eq!(output, build_captured_output(head, tail, omitted_bytes));
+    }
 }
 
 #[test]
