@@ -14,8 +14,7 @@ from ovid_native.search.errors import (
     SearchReadError,
 )
 from ovid_native.search.models import GlobRequest, GlobResult, GrepRequest, GrepResult, SearchLimits
-from ovid_native.workspace._native_workspace import create_native_workspace
-from ovid_native.workspace.errors import WorkspaceClosedError
+from ovid_native.workspace._native_workspace import create_native_workspace, ensure_workspace_open
 
 
 _ERROR_TRANSLATOR = NativeErrorTranslator(
@@ -50,7 +49,7 @@ class SearchEngine:
         return engine
 
     async def glob(self, request: GlobRequest) -> GlobResult:
-        self._ensure_open()
+        ensure_workspace_open(self._workspace)
         _validate_glob_limits(request, self._limits)
         cancellation = _native.NativeSearchCancellation()
         native_request = _native.NativeGlobRequest(
@@ -73,16 +72,12 @@ class SearchEngine:
         return _mapping.convert_glob_result(result)
 
     async def grep(self, request: GrepRequest) -> GrepResult:
-        self._ensure_open()
+        ensure_workspace_open(self._workspace)
         return await _run_grep(
             request,
             self._limits,
             lambda native_request: _native.search_grep(self._workspace, native_request),
         )
-
-    def _ensure_open(self) -> None:
-        if _native.is_workspace_closed(self._workspace):
-            raise WorkspaceClosedError('Workspace session is closed')
 
 
 async def grep_artifacts(files: Mapping[str, Path], request: GrepRequest) -> GrepResult:
