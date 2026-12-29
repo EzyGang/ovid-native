@@ -3,15 +3,13 @@ mod grep;
 mod grep_file;
 mod grep_matcher;
 mod grep_stream;
-mod python;
+pub(crate) mod python;
 #[cfg(test)]
 mod tests;
 mod types;
 
-use pyo3::prelude::*;
-
 pub(crate) use grep::search_walk;
-pub(crate) use types::{GrepRequest, NativeGrepFileMatches, NativeGrepResult};
+pub(crate) use types::{GrepFileMatches, GrepLine, GrepRequest, GrepResult};
 
 #[derive(Debug)]
 pub(crate) enum SearchError {
@@ -42,8 +40,4 @@ impl From<ovid_native_core::WorkspaceError> for SearchError {
     fn from(error: ovid_native_core::WorkspaceError) -> Self {
         crate::workspace::WorkspaceError::from(error).into()
     }
-}
-
-pub(crate) fn register_module(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    python::register(module)
 }

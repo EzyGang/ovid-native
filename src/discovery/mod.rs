@@ -1,5 +1,5 @@
 mod filesystem;
-mod python;
+pub(crate) mod python;
 #[cfg(test)]
 mod tests;
 mod types;
@@ -9,17 +9,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use ignore::{DirEntry, WalkBuilder};
-use ovid_native_core::{WorkCompletion, WorkControl, WorkStopped};
-
-use pyo3::prelude::*;
+use ovid_native_core::{WorkCompletion, WorkControl, WorkStopped, format_relative_path};
 
 pub(crate) use filesystem::{find_ancestor_entry, read_text_files};
 pub(crate) use types::{DiscoveryError, NamedFileRequest, NamedFileResult};
 use types::{MAX_DEPTH, MAX_RESULTS, validate_entry_name};
-
-pub(crate) fn register_module(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    python::register(module)
-}
 
 pub(crate) fn discover_named_files(
     root: &Path,
@@ -48,7 +42,7 @@ pub(crate) fn discover_named_files(
         .filter_entry(move |entry| is_allowed_entry(entry, &excluded));
 
     let mut paths = Vec::new();
-    let mut completion = check_start_checkpoint(control)?;
+    let mut completion = check_control(control)?;
     if completion == WorkCompletion::Complete {
         completion = collect_named_files(&root, request, control, builder, &mut paths)?;
     }
@@ -81,25 +75,23 @@ fn collect_named_files(
         if !fs::metadata(&candidate).is_ok_and(|metadata| metadata.is_file()) {
             continue;
         }
-        paths.push(format_relative_path(root, &candidate)?);
+        paths.push(format_relative_path(root, &candidate).map_err(|_| {
+            DiscoveryError::Path("file discovery returned an external path".to_owned())
+        })?);
         if paths.len() > request.limit {
             return Ok(WorkCompletion::FileLimitReached);
         }
     }
 
-    check_finish_checkpoint(control)
+    check_control(control)
 }
 
-fn check_start_checkpoint(control: &WorkControl) -> Result<WorkCompletion, DiscoveryError> {
+fn check_control(control: &WorkControl) -> Result<WorkCompletion, DiscoveryError> {
     match control.check_stopped() {
         Ok(()) => Ok(WorkCompletion::Complete),
         Err(WorkStopped::Cancelled) => Err(DiscoveryError::Cancelled),
         Err(WorkStopped::Deadline) => Ok(WorkCompletion::DeadlineReached),
     }
-}
-
-fn check_finish_checkpoint(control: &WorkControl) -> Result<WorkCompletion, DiscoveryError> {
-    check_start_checkpoint(control)
 }
 
 fn canonicalize_directory(path: &Path, label: &str) -> Result<PathBuf, DiscoveryError> {
@@ -133,17 +125,6 @@ fn validate_request(request: &NamedFileRequest) -> Result<(), DiscoveryError> {
     }
 
     Ok(())
-}
-
-fn format_relative_path(root: &Path, path: &Path) -> Result<String, DiscoveryError> {
-    let relative = path
-        .strip_prefix(root)
-        .map_err(|_| DiscoveryError::Path("file discovery returned an external path".to_owned()))?;
-    Ok(relative
-        .components()
-        .map(|component| component.as_os_str().to_string_lossy())
-        .collect::<Vec<_>>()
-        .join("/"))
 }
 
 fn is_allowed_entry(entry: &DirEntry, excluded: &HashSet<String>) -> bool {

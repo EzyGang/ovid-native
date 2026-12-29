@@ -3,12 +3,12 @@ import importlib
 import pkgutil
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import pytest
-from ovid_core.runtime.context import RunContext
 from ovid_core.services import AgentServices
 from ovid_core.tools.base import BaseTool
+from shell_support import build_context
 
 import ovid_native
 from ovid_native.ast.capability import AstCapability
@@ -59,7 +59,7 @@ def test_capability_overrides_change_tool_text_and_keep_presentation(tmp_path: P
     fff = FffCapability[None](include_glob=True, wire_names={'grep': 'fff_grep', 'glob': 'fff_glob'}).bind(services)
 
     write = files.contributions.tools[0].build_descriptor(source='test')
-    (edit,) = asyncio.run(files.contributions.toolsets[0].get_tools(cast('RunContext[None]', None)))
+    (edit,) = asyncio.run(files.contributions.toolsets[0].get_tools(build_context().run))
     fff_instructions = fff.contributions.instructions[0]
     asyncio.run(workspace.close())
 

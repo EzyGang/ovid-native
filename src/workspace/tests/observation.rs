@@ -1,7 +1,4 @@
-use std::fs;
-
-use ovid_native_core::Workspace;
-
+use crate::workspace::tests::create_workspace;
 use crate::workspace::{WorkspaceError, line_hash::compute_short_line_hash, observe_source_lines};
 
 #[test]
@@ -13,45 +10,28 @@ fn short_line_hash_matches_xxh32_reference_low_bytes() {
 
 #[test]
 fn source_evidence_validates_utf8_spans_and_complete_line_claims() {
-    let root = tempfile::tempdir().expect("workspace");
-    fs::write(root.path().join("source.txt"), "one\nβeta\n").expect("source");
-    let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
+    let (_root, workspace) = create_workspace(&[
+        ("source.txt", "one\nβeta\n"),
+        ("crlf.txt", "one\r\nbeta\r\n"),
+    ]);
     let claims = [(1, "one".to_owned()), (2, "βeta".to_owned())];
+    let crlf_claims = [(2, "beta".to_owned())];
 
-    observe_source_lines(&workspace, "source.txt", &claims, &[(1, 0, 2, 9)], true)
-        .expect("valid source span");
-    observe_source_lines(
-        &workspace,
-        "source.txt",
-        &claims[1..],
-        &[(2, 4, 2, 10)],
-        false,
-    )
-    .expect("terminal newline span");
-    fs::write(root.path().join("crlf.txt"), b"one\r\nbeta\r\n").expect("CRLF source");
-    observe_source_lines(
-        &workspace,
-        "crlf.txt",
-        &[(2, "beta".to_owned())],
-        &[(2, 5, 2, 11)],
-        false,
-    )
-    .expect("terminal CRLF span");
-    let invalid_utf8 =
-        observe_source_lines(&workspace, "source.txt", &claims, &[(2, 4, 2, 5)], true);
-    assert!(matches!(
-        invalid_utf8,
-        Err(WorkspaceError::ObservationNotFound(_))
-    ));
-    let missing_claim = observe_source_lines(
-        &workspace,
-        "source.txt",
-        &claims[..1],
-        &[(1, 0, 2, 9)],
-        false,
-    );
-    assert!(matches!(
-        missing_claim,
-        Err(WorkspaceError::ObservationNotFound(_))
-    ));
+    for (path, claims, span, is_complete, is_valid) in [
+        ("source.txt", &claims[..], (1, 0, 2, 9), true, true),
+        // The span can include the final line ending.
+        ("source.txt", &claims[1..], (2, 4, 2, 10), false, true),
+        ("crlf.txt", &crlf_claims[..], (2, 5, 2, 11), false, true),
+        // Byte 5 is inside of a character.
+        ("source.txt", &claims[..], (2, 4, 2, 5), true, false),
+        // The claims do not have line 2.
+        ("source.txt", &claims[..1], (1, 0, 2, 9), false, false),
+    ] {
+        let observed = observe_source_lines(&workspace, path, claims, &[span], is_complete);
+        match observed {
+            Ok(_) => assert!(is_valid, "{path} {span:?}"),
+            Err(WorkspaceError::ObservationNotFound(_)) => assert!(!is_valid, "{path} {span:?}"),
+            Err(error) => panic!("{path} {span:?}: {error:?}"),
+        }
+    }
 }

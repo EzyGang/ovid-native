@@ -1,16 +1,13 @@
 import asyncio
-import ctypes
 import hashlib
-import os
 import shlex
 import subprocess
 import sys
 import threading
-import time
-from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from command_support import create_command_session, has_ended_within, is_alive, wait_for
 from pydantic import ValidationError
 
 from ovid_native.command.engine import CommandEngine
@@ -20,8 +17,6 @@ from ovid_native.workspace._native_workspace import create_native_workspace
 from ovid_native.workspace.errors import WorkspaceConfigurationError
 from ovid_native.workspace.events import NativeWorkspaceChangeEvents
 from ovid_native.workspace.models import WorkspaceSessionId
-from ovid_native.workspace.operations import WorkspaceOperation
-from ovid_native.workspace.service import NativeWorkspaceSession
 
 
 # The command leader starts a grandchild, writes both process IDs, and sleeps. On Linux, the leader dies with the
@@ -58,9 +53,9 @@ def test_reap_stops_the_processes_of_a_killed_host(tmp_path: Path) -> None:
     host.wait()
 
     if sys.platform == 'win32':
-        assert _has_ended_within((*leaders, *grandchildren), seconds=10)
+        assert has_ended_within((*leaders, *grandchildren), seconds=10)
     if sys.platform == 'linux':  # [UNVERIFIED locally]
-        assert _has_ended_within(leaders, seconds=10)
+        assert has_ended_within(leaders, seconds=10)
     report = _reap(tmp_path)
 
     stopped = {process.pid for process in report.stopped}
@@ -70,7 +65,7 @@ def test_reap_stops_the_processes_of_a_killed_host(tmp_path: Path) -> None:
         assert stopped >= set(grandchildren)
         assert {process.owner_tag for process in report.stopped} == {'job-call', 'command-call'}
         assert all(len(process.command_hash_prefix) == 12 for process in report.stopped)
-    assert _has_ended_within((*leaders, *grandchildren), seconds=10)
+    assert has_ended_within((*leaders, *grandchildren), seconds=10)
     assert not list((tmp_path / 'state' / 'processes').glob('*.record'))
 
 
@@ -80,7 +75,7 @@ def test_reap_skips_the_processes_of_a_live_host(tmp_path: Path) -> None:
         report = _reap(tmp_path)
 
         assert report == WorkspaceReapReport(skipped_live_owners=1)
-        assert all(_is_alive(pid) for pid in (*job, *command))
+        assert all(is_alive(pid) for pid in (*job, *command))
     finally:
         host.kill()
         host.wait()
@@ -110,7 +105,7 @@ def test_reap_never_signals_a_process_that_reuses_a_recorded_pid(tmp_path: Path)
 
 
 def test_jobs_outlive_the_threads_that_start_them(tmp_path: Path) -> None:
-    session = _create_session(tmp_path, state_dir=None)
+    session = create_command_session(tmp_path, state_dir=None)
     pty_marker, background_marker = tmp_path / 'pty.done', tmp_path / 'background.done'
     pty_command = (subprocess.list2cmdline if sys.platform == 'win32' else shlex.join)(
         (sys.executable, '-c', _build_write_later_script(pty_marker))
@@ -127,7 +122,7 @@ def test_jobs_outlive_the_threads_that_start_them(tmp_path: Path) -> None:
             thread.start()
             thread.join()
 
-        assert _wait_for(lambda: pty_marker.exists() and background_marker.exists(), seconds=20)
+        assert wait_for(lambda: pty_marker.exists() and background_marker.exists(), seconds=20)
     finally:
         asyncio.run(session.close())
 
@@ -144,7 +139,7 @@ def test_engine_reaps_nothing_without_a_state_directory_and_rejects_a_closed_wor
             assert await engine.reap_orphans() == WorkspaceReapReport()
         finally:
             await engine.close()
-        session = _create_session(tmp_path, state_dir=tmp_path / 'state')
+        session = create_command_session(tmp_path, state_dir=tmp_path / 'state')
         await session.close()
         with pytest.raises(CommandClosedError):
             await session.reap_orphans()
@@ -166,9 +161,9 @@ def _start_host(root: Path) -> tuple[subprocess.Popen[bytes], tuple[tuple[int, i
     state = root / 'state'
     host = subprocess.Popen([sys.executable, '-c', _HOST, str(root), str(state), *commands])
     try:
-        assert _wait_for(lambda: job_file.exists() and command_file.exists(), seconds=30)
+        assert wait_for(lambda: job_file.exists() and command_file.exists(), seconds=30)
         job, command = (tuple(int(pid) for pid in path.read_text().split()) for path in (job_file, command_file))
-        assert _wait_for(lambda: _is_recorded(state, (*job, *command)), seconds=10)
+        assert wait_for(lambda: _is_recorded(state, (*job, *command)), seconds=10)
     except BaseException:
         host.kill()
         host.wait()
@@ -183,7 +178,7 @@ def _is_recorded(state: Path, pids: tuple[int, ...]) -> bool:
 
 def _reap(root: Path) -> WorkspaceReapReport:
     async def run() -> WorkspaceReapReport:
-        session = _create_session(root, state_dir=root / 'state')
+        session = create_command_session(root, state_dir=root / 'state')
         try:
             return await session.reap_orphans()
         finally:
@@ -192,46 +187,5 @@ def _reap(root: Path) -> WorkspaceReapReport:
     return asyncio.run(run())
 
 
-def _create_session(root: Path, *, state_dir: Path | None) -> NativeWorkspaceSession:
-    operations = frozenset((WorkspaceOperation.COMMAND, WorkspaceOperation.COMMAND_JOBS))
-    return NativeWorkspaceSession(root=root, state_dir=state_dir, enabled_operations=operations)
-
-
-def _wait_for(condition: Callable[[], bool], *, seconds: float) -> bool:
-    deadline = time.monotonic() + seconds
-    while not condition():
-        if time.monotonic() >= deadline:
-            return False
-        time.sleep(0.05)
-    return True
-
-
 def _build_write_later_script(marker: Path) -> str:
     return f'import time; from pathlib import Path; time.sleep(2); Path({str(marker)!r}).write_text("x")'
-
-
-def _has_ended_within(pids: tuple[int, ...], *, seconds: float) -> bool:
-    return _wait_for(lambda: not any(_is_alive(pid) for pid in pids), seconds=seconds)
-
-
-def _is_alive(pid: int) -> bool:
-    if sys.platform == 'win32':
-        kernel = ctypes.windll.kernel32
-        handle = kernel.OpenProcess(0x00100000, False, pid)
-        if not handle:
-            return False
-        try:
-            return kernel.WaitForSingleObject(handle, 0) != 0
-        finally:
-            kernel.CloseHandle(handle)
-    if sys.platform == 'linux':
-        try:
-            state = Path(f'/proc/{pid}/stat').read_text().rpartition(')')[2].split()[0]
-        except FileNotFoundError, ProcessLookupError:
-            return False
-        return state not in {'Z', 'X'}
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    return True

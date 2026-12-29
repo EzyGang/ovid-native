@@ -1,16 +1,12 @@
 mod language;
 mod matches;
-mod python;
+pub(crate) mod python;
 mod rewrite;
 mod search;
 mod source;
 #[cfg(test)]
 mod tests;
 mod types;
-
-use pyo3::prelude::*;
-
-pub use python::register;
 
 #[derive(Debug)]
 pub enum AstError {
@@ -47,27 +43,4 @@ impl From<ovid_native_core::WorkspaceError> for AstError {
     fn from(error: ovid_native_core::WorkspaceError) -> Self {
         crate::workspace::WorkspaceError::from(error).into()
     }
-}
-
-pub fn compute_source_range(source: &str, range: std::ops::Range<usize>) -> types::Range {
-    (
-        compute_position(source, range.start),
-        compute_position(source, range.end),
-    )
-}
-
-pub fn register_module(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    register(module)
-}
-
-fn compute_position(source: &str, offset: usize) -> types::Position {
-    let prefix = &source[..offset];
-    let line = prefix.bytes().filter(|byte| *byte == b'\n').count() + 1;
-    let column = prefix
-        .rsplit_once('\n')
-        .map_or(prefix, |(_, current_line)| current_line)
-        .chars()
-        .count()
-        + 1;
-    (line, column, offset)
 }

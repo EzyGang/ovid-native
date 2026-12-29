@@ -1,22 +1,21 @@
-use std::{fs, ops::Range};
+use std::fs;
+use std::ops::{Range, RangeInclusive};
 
 use grep_searcher::Searcher;
 use ovid_native_core::{WorkControl, WorkStopped, WorkspaceEntry};
 
+use crate::line_index::LineIndex;
 use crate::search::{
     SearchError,
     grep_matcher::{CompiledMatcher, collect_matches},
-    types::{
-        GrepRequest, NativeGrepContextLine, NativeGrepFileMatches, NativeGrepMatch,
-        NativeGrepPosition, NativeGrepRange,
-    },
+    types::{GrepCoverage, GrepFileMatches, GrepLine, GrepMatch, GrepRequest},
 };
-use crate::workspace::{ReadExtent, WorkspaceError, read_content};
+use crate::workspace::{WorkspaceError, read_content};
 
 pub(crate) enum FileSearch {
     Binary,
     Encoding,
-    Searched(NativeGrepFileMatches),
+    Searched(GrepFileMatches),
 }
 
 /// The result of the search of one walked entry.
@@ -74,10 +73,7 @@ fn search_file(
     searcher: &mut Searcher,
     control: &WorkControl,
 ) -> Result<FileSearch, WorkspaceError> {
-    let extent = ReadExtent::Prefix {
-        max_bytes: request.max_file_bytes as u64,
-    };
-    let content = read_content(&entry.path, extent, control)?;
+    let content = read_content(&entry.path, request.max_file_bytes as u64, control)?;
     if content.binary {
         return Ok(FileSearch::Binary);
     }
@@ -91,7 +87,6 @@ fn search_file(
         }
         Err(_) => return Ok(FileSearch::Encoding),
     };
-    let line_starts = find_line_starts(source);
     let collected = match matcher {
         CompiledMatcher::Rust(matcher) => {
             collect_matches(matcher, searcher, source.as_bytes(), request, control)?
@@ -100,128 +95,77 @@ fn search_file(
             collect_matches(matcher, searcher, source.as_bytes(), request, control)?
         }
     };
-    let retained = collected
-        .ranges
-        .iter()
-        .take(request.matches_per_file)
-        .map(|range| build_match(source, &line_starts, range.clone(), request))
-        .collect::<Vec<_>>();
-    let matches_truncated =
-        retained.len() < collected.total_matches || !collected.total_matches_exact;
+    let retained = if collected.ranges.is_empty() {
+        Vec::new()
+    } else {
+        let lines = LineIndex::new(source);
+        collected
+            .ranges
+            .iter()
+            .take(request.matches_per_file)
+            .map(|range| build_match(source, &lines, range.clone(), request))
+            .collect()
+    };
+    let total_matches = collected.ranges.len();
 
-    Ok(FileSearch::Searched((
-        entry.relative.clone(),
-        retained,
-        collected.total_matches,
-        matches_truncated,
-        collected.total_matches_exact,
-        (searched_bytes, content.total_bytes, content.complete),
-    )))
+    Ok(FileSearch::Searched(GrepFileMatches {
+        path: entry.relative.clone(),
+        matches_truncated: retained.len() < total_matches || !collected.is_exact,
+        matches: retained,
+        total_matches,
+        total_matches_exact: collected.is_exact,
+        coverage: GrepCoverage {
+            searched_bytes,
+            total_bytes: content.total_bytes,
+            complete: content.complete,
+        },
+    }))
 }
 
 fn build_match(
     source: &str,
-    line_starts: &[usize],
+    lines: &LineIndex<'_>,
     range: Range<usize>,
     request: &GrepRequest,
-) -> NativeGrepMatch {
-    let start_line = find_line_index(line_starts, range.start);
-    let matched_end = if range.end > range.start {
-        range.end - 1
-    } else {
-        range.start
+) -> GrepMatch {
+    let start = lines.find_line_number(range.start);
+    let end = lines.find_line_number(range.end.saturating_sub(1).max(range.start));
+    let first_before = start.saturating_sub(request.context_before).max(1);
+    let last_after = end.saturating_add(request.context_after);
+    let collect_lines = |numbers: RangeInclusive<usize>| {
+        numbers
+            .map_while(|number| {
+                let line = lines.get_line(number)?;
+                Some(cut_line(number, line, request.max_line_characters))
+            })
+            .collect::<Vec<_>>()
     };
-    let end_line = find_line_index(line_starts, matched_end);
-    let (line_text, line_truncated) =
-        build_display_line(source, line_starts, start_line, request.max_line_characters);
-    let matched_lines = collect_context_lines(
-        source,
-        line_starts,
-        start_line..end_line + 1,
-        request.max_line_characters,
-    );
-    let context_before = collect_context_lines(
-        source,
-        line_starts,
-        start_line.saturating_sub(request.context_before)..start_line,
-        request.max_line_characters,
-    );
-    let context_after = collect_context_lines(
-        source,
-        line_starts,
-        (end_line + 1)..(end_line + 1 + request.context_after).min(line_starts.len()),
-        request.max_line_characters,
-    );
+    let matched_lines = collect_lines(start..=end);
+    let (line_text, line_truncated) = matched_lines
+        .first()
+        .map_or((String::new(), false), |line| {
+            (line.text.clone(), line.truncated)
+        });
 
-    (
-        source[range.clone()].to_owned(),
-        (
-            compute_position(source, line_starts, range.start),
-            compute_position(source, line_starts, range.end),
-        ) as NativeGrepRange,
+    GrepMatch {
+        text: source[range.clone()].to_owned(),
+        range: lines.locate(range),
         line_text,
         line_truncated,
         matched_lines,
-        context_before,
-        context_after,
-    )
+        context_before: collect_lines(first_before..=start - 1),
+        context_after: collect_lines(end + 1..=last_after),
+    }
 }
 
-fn find_line_starts(source: &str) -> Vec<usize> {
-    let mut starts = vec![0];
-    starts.extend(
-        source
-            .bytes()
-            .enumerate()
-            .filter_map(|(index, byte)| (byte == b'\n').then_some(index + 1)),
-    );
-    starts
-}
-
-fn find_line_index(starts: &[usize], offset: usize) -> usize {
-    starts
-        .partition_point(|start| *start <= offset)
-        .saturating_sub(1)
-}
-
-fn compute_position(source: &str, starts: &[usize], offset: usize) -> NativeGrepPosition {
-    let index = find_line_index(starts, offset);
-    let column = source[starts[index]..offset].chars().count() + 1;
-    (index + 1, column, offset)
-}
-
-fn collect_context_lines(
-    source: &str,
-    starts: &[usize],
-    range: Range<usize>,
-    max_characters: usize,
-) -> Vec<NativeGrepContextLine> {
-    range
-        .filter(|index| *index < starts.len())
-        .map(|index| {
-            let (text, truncated) = build_display_line(source, starts, index, max_characters);
-            (index + 1, text, truncated)
-        })
-        .collect()
-}
-
-fn build_display_line(
-    source: &str,
-    starts: &[usize],
-    index: usize,
-    max_characters: usize,
-) -> (String, bool) {
-    let start = starts[index];
-    let end = starts
-        .get(index + 1)
-        .copied()
-        .unwrap_or(source.len())
-        .saturating_sub(usize::from(starts.get(index + 1).is_some()));
-    let line = source[start..end]
-        .strip_suffix('\r')
-        .unwrap_or(&source[start..end]);
+/// Returns the text of a line without its line ending, with at most `max_characters`.
+fn cut_line(number: usize, line: &str, max_characters: usize) -> GrepLine {
+    let line = line.strip_suffix('\n').unwrap_or(line);
+    let line = line.strip_suffix('\r').unwrap_or(line);
     let mut characters = line.chars();
-    let text = characters.by_ref().take(max_characters).collect::<String>();
-    let truncated = characters.next().is_some();
-    (text, truncated)
+    GrepLine {
+        number,
+        text: characters.by_ref().take(max_characters).collect(),
+        truncated: characters.next().is_some(),
+    }
 }

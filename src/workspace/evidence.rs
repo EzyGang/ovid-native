@@ -3,8 +3,8 @@ use std::collections::HashMap;
 use ovid_native_core::{LineEnding, NormalizedText, ObservationReceipt, RenderedLine, Workspace};
 
 use crate::workspace::WorkspaceError;
-use crate::workspace::line_hash::compute_short_line_hash;
-use crate::workspace::workflows::load_current;
+use crate::workspace::line_hash::render_line;
+use crate::workspace::workflows::{load_current, record_lines};
 
 pub(crate) fn observe_source_lines(
     workspace: &Workspace,
@@ -14,8 +14,8 @@ pub(crate) fn observe_source_lines(
     complete_presentation: bool,
 ) -> Result<(ObservationReceipt, Vec<RenderedLine>), WorkspaceError> {
     let path = workspace.normalize_path(path)?;
-    let policy = workspace.get_policy()?;
-    let (_, text) = load_current(workspace, &path, &policy.policy)?;
+    let policy = workspace.get_policy()?.policy;
+    let (_, text) = load_current(workspace, &path, &policy)?;
     let mut claimed = HashMap::new();
     for (line, value) in claims {
         if *line == 0 {
@@ -55,25 +55,17 @@ pub(crate) fn observe_source_lines(
                     "source evidence changed before presentation: {path}:{number}"
                 )));
             }
-            Ok(RenderedLine {
-                number,
-                short_hash: format!("{:02X}", compute_short_line_hash(current.as_bytes())),
-                text: current.to_owned(),
-            })
+            Ok(render_line(number, current.to_owned()))
         })
         .collect::<Result<Vec<_>, WorkspaceError>>()?;
     lines.sort_unstable_by_key(|line| line.number);
-    let generation = workspace.get_file_generation(&path)?;
-    let receipt = workspace.lock_observations()?.record(
+    let receipt = record_lines(
+        workspace,
+        &policy,
         &path,
         &text,
-        generation,
         &lines,
         complete_presentation,
-        (
-            policy.policy.max_observation_entries,
-            policy.policy.max_observation_store_bytes,
-        ),
     )?;
     Ok((receipt, lines))
 }
@@ -84,30 +76,30 @@ fn validate_spans(
     claimed: &HashMap<usize, &str>,
     spans: &[(usize, usize, usize, usize)],
 ) -> Result<(), WorkspaceError> {
-    let serialized = text.serialize();
-    let source = std::str::from_utf8(&serialized)
-        .map_err(|_| WorkspaceError::Encoding("workspace file is not valid UTF-8".to_owned()))?;
     for &(start_line, start_byte, end_line, end_byte) in spans {
         let end_byte = normalize_terminal_span_end(text, end_line, end_byte);
-        let valid_order = start_line > 0
-            && end_line >= start_line
-            && end_byte >= start_byte
-            && source.is_char_boundary(start_byte)
-            && source.is_char_boundary(end_byte);
-        let start_bounds = text.get_serialized_line_bounds(start_line);
-        let end_bounds = text.get_serialized_line_bounds(end_line);
-        let valid_boundaries = start_bounds.zip(end_bounds).is_some_and(|(start, end)| {
-            (start.contains(&start_byte) || start_byte == start.end)
-                && (end.contains(&end_byte) || end_byte == end.end)
-        });
-        let complete_claims = (start_line..=end_line).all(|line| claimed.contains_key(&line));
-        if !valid_order || !valid_boundaries || !complete_claims {
+        let is_valid = start_line <= end_line
+            && start_byte <= end_byte
+            && is_character_boundary(text, start_line, start_byte)
+            && is_character_boundary(text, end_line, end_byte)
+            && (start_line..=end_line).all(|line| claimed.contains_key(&line));
+        if !is_valid {
             return Err(WorkspaceError::ObservationNotFound(format!(
                 "source evidence has an invalid UTF-8 span: {path}:{start_line}"
             )));
         }
     }
     Ok(())
+}
+
+/// Returns `true` when the file offset `byte` is in `line` or at its end, and starts a character.
+fn is_character_boundary(text: &NormalizedText, line: usize, byte: usize) -> bool {
+    let (Some(source), Some(bounds)) = (text.get_line(line), text.get_serialized_line_bounds(line))
+    else {
+        return false;
+    };
+    byte.checked_sub(bounds.start)
+        .is_some_and(|offset| source.is_char_boundary(offset))
 }
 
 fn normalize_terminal_span_end(text: &NormalizedText, end_line: usize, end_byte: usize) -> usize {

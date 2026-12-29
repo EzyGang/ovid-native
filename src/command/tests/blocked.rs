@@ -1,10 +1,7 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ovid_native_core::Workspace;
-use tempfile::TempDir;
-
-use super::build_request;
+use super::{build_request, create_workspace};
 use crate::command::jobs::{
     CommandJobLimits, CommandJobRegistry, CommandJobRequest, CommandJobSignal, CommandJobStatus,
 };
@@ -119,16 +116,6 @@ fn kill_ends_a_write_that_the_job_does_not_read() {
             "{written:?}"
         );
     });
-}
-
-fn create_workspace() -> (TempDir, Workspace) {
-    let temporary = TempDir::new().expect("temporary directory should exist");
-    let workspace = Workspace::new(
-        temporary.path().to_str().expect("path should be UTF-8"),
-        None,
-    )
-    .expect("workspace should exist");
-    (temporary, workspace)
 }
 
 fn start_job(registry: &CommandJobRegistry, command: &str, timeout: Option<Duration>) -> u64 {

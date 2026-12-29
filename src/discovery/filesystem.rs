@@ -2,7 +2,7 @@ use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
-use ovid_native_core::{WorkControl, WorkStopped};
+use ovid_native_core::{WorkControl, WorkStopped, normalize_line_endings};
 
 use crate::discovery::types::{DiscoveryError, MAX_TEXT_FILES, TextFileBatch, validate_entry_name};
 
@@ -68,11 +68,7 @@ fn read_text_file(path: &str, max_bytes: u64) -> io::Result<String> {
     }
 
     let content = String::from_utf8(bytes).map_err(|_| io::Error::other("not valid UTF-8 text"))?;
-    if content.contains('\r') {
-        return Ok(content.replace("\r\n", "\n").replace('\r', "\n"));
-    }
-
-    Ok(content)
+    Ok(normalize_line_endings(content.into()).into_owned())
 }
 
 fn convert_stopped_to_error(stopped: WorkStopped) -> DiscoveryError {

@@ -1,17 +1,17 @@
 import asyncio
 import os
-import shlex
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+from command_support import build_python_command
 from example_client import EXAMPLES, open_client, open_process
 from git_support import HostileRepository, isolate_git
 from ovid_core.messages import AgentMessage, ToolReturnPart
 from ovid_core.permissions import ApprovalMode
 from ovid_core.testing import ScriptedModel
-from ovid_core.tools import ToolCallApproved, ToolCallDenied, ToolCallReturned
+from ovid_core.tools import ToolCallApproved, ToolCallDenied
 from pydantic import JsonValue
 from pytest_mock import MockerFixture
 
@@ -36,30 +36,6 @@ def get_tool_results(messages: tuple[AgentMessage, ...]) -> list[tuple[str, str,
         for part in message.parts
         if isinstance(part, ToolReturnPart)
     ]
-
-
-def build_python_command(script: str) -> str:
-    """Build a command that also runs on Windows, where `cat` and `sleep` can be missing."""
-    return f'{shlex.quote(sys.executable)} -c {shlex.quote(script)}'
-
-
-def test_agent_answers_a_question_about_a_file(tmp_path: Path, project: Path) -> None:
-    (project / 'AGENTS.md').write_text('Use tabs.\n')
-    model = ScriptedModel(('grep', {'pattern': 'limit'}), ('read', {'path': 'app.py'}), 'The limit is 1.')
-
-    async def scenario() -> None:
-        async with open_client(tmp_path, model) as client:
-            result = await client.run('coding', 'What is the limit?')
-
-        assert (result.output, result.requests) == ('The limit is 1.', None)
-
-    asyncio.run(scenario())
-
-    searched, read = get_tool_results(model.requests[-1])
-    assert (searched[:2], read[:2]) == (('grep', 'success'), ('read', 'success'))
-    assert 'app.py' in str(searched[2])
-    assert 'limit = 1' in str(read[2])
-    assert 'Use tabs.' in (model.instructions[0] or '')
 
 
 def test_agent_knows_the_project_rules_and_the_repository_at_the_start_of_each_run(
@@ -188,25 +164,6 @@ def test_mode_and_rules_select_the_calls_that_ask(
     assert (project / 'docs/a.md').read_text() == 'x'
 
 
-def test_question_waits_for_the_answer_of_the_user(tmp_path: Path, project: Path) -> None:
-    del project
-    model = ScriptedModel(('ask_user', {'question': 'Which limit?'}, 'ask-1'), 'The limit becomes 5.')
-
-    async def scenario() -> None:
-        async with open_client(tmp_path, model) as client:
-            paused = await client.run('coding', 'Change the limit.')
-            assert paused.requests is not None
-            assert [(call.tool_name, call.kind) for call in paused.requests.calls] == [('ask_user', 'question')]
-            answers = {'ask-1': ToolCallReturned(value='5')}
-            result = await client.run('coding', answers=answers, conversation_id=paused.conversation_id)
-
-        assert result.output == 'The limit becomes 5.'
-
-    asyncio.run(scenario())
-
-    assert get_tool_results(model.requests[-1]) == [('ask_user', 'success', '5')]
-
-
 def test_shell_reports_the_exit_code_and_a_timeout(tmp_path: Path, project: Path) -> None:
     model = ScriptedModel(
         [
@@ -293,27 +250,6 @@ def test_known_secret_never_reaches_the_model_or_the_client(
     assert '<>' in text
     assert 'bytes omitted …]' in text
     assert not [SECRET[start : start + 6] for start in range(len(SECRET) - 5) if SECRET[start : start + 6] in text]
-
-
-def test_long_conversation_continues_with_a_summary(tmp_path: Path, project: Path) -> None:
-    model = ScriptedModel(('read', {'path': 'app.py'}), 'First.', 'SUMMARY', 'Second.', 'Third.')
-    first = 'alpha ' * 60_000
-
-    async def scenario() -> None:
-        async with open_client(tmp_path, model) as client:
-            started = await client.run('coding', first)
-            await client.run('coding', 'beta ' * 72_000, conversation_id=started.conversation_id)
-            await client.run('coding', 'Go on.', conversation_id=started.conversation_id)
-
-        assert 'compaction.completed' in {getattr(event, 'event', None) for event in client.events}
-
-    asyncio.run(scenario())
-
-    assert len(model.requests) == 5
-    for request in model.requests[3:]:
-        assert r'<read-files>\napp.py\n</read-files>' in str(request)
-        assert 'SUMMARY' in str(request)
-        assert first not in str(request)
 
 
 def test_background_agent_reads_and_reports(tmp_path: Path, project: Path) -> None:

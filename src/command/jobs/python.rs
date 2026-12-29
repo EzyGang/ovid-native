@@ -3,32 +3,15 @@ use std::time::Duration;
 use ovid_native_process::TerminalSize;
 use pyo3::prelude::*;
 
-use crate::command::CommandError;
 use crate::command::jobs::{
     CommandJobLimits, CommandJobRegistry, CommandJobRequest, CommandJobSignal, CommandJobSnapshot,
 };
-use crate::command::python::{NativeCommandCancellation, to_python_error};
+use crate::command::python::to_python_error;
+use crate::command::{CommandCancellation, CommandError};
 use crate::workspace::NativeWorkspace;
 
-type SnapshotTuple = (
-    u64,
-    &'static str,
-    Option<i32>,
-    String,
-    String,
-    u64,
-    u64,
-    u64,
-    u64,
-);
-
-#[pyclass(frozen)]
-pub(in crate::command) struct NativeCommandJobRequest {
-    inner: CommandJobRequest,
-}
-
 #[pymethods]
-impl NativeCommandJobRequest {
+impl CommandJobRequest {
     #[new]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -41,21 +24,15 @@ impl NativeCommandJobRequest {
         max_buffer_bytes: usize,
         owner_tag: Option<String>,
     ) -> PyResult<Self> {
-        let timeout = timeout_seconds
-            .map(Duration::try_from_secs_f64)
-            .transpose()
-            .map_err(|error| to_python_error(CommandError::Configuration(error.to_string())))?;
         Ok(Self {
-            inner: CommandJobRequest {
-                command,
-                cwd,
-                env,
-                env_remove,
-                timeout,
-                terminal: terminal.map(|(cols, rows)| TerminalSize { cols, rows }),
-                max_buffer_bytes,
-                owner_tag,
-            },
+            command,
+            cwd,
+            env,
+            env_remove,
+            timeout: timeout_seconds.map(convert_timeout).transpose()?,
+            terminal: terminal.map(|(cols, rows)| TerminalSize { cols, rows }),
+            max_buffer_bytes,
+            owner_tag,
         })
     }
 }
@@ -68,20 +45,14 @@ pub(in crate::command) struct NativeCommandJobs {
 #[pymethods]
 impl NativeCommandJobs {
     #[new]
-    fn new(workspace: PyRef<'_, NativeWorkspace>) -> Self {
+    fn new(workspace: &NativeWorkspace) -> Self {
         Self {
             registry: CommandJobRegistry::new(workspace.inner.clone(), CommandJobLimits::default()),
         }
     }
 
-    fn start(
-        &self,
-        py: Python<'_>,
-        request: PyRef<'_, NativeCommandJobRequest>,
-    ) -> PyResult<SnapshotTuple> {
-        let request = request.inner.clone();
-        py.detach(|| self.registry.start(request))
-            .map(convert_snapshot_to_tuple)
+    fn start(&self, py: Python<'_>, request: &CommandJobRequest) -> PyResult<CommandJobSnapshot> {
+        py.detach(|| self.registry.start(request.clone()))
             .map_err(to_python_error)
     }
 
@@ -91,13 +62,12 @@ impl NativeCommandJobs {
         job_id: u64,
         offset: u64,
         strip_ansi: bool,
-    ) -> PyResult<SnapshotTuple> {
+    ) -> PyResult<CommandJobSnapshot> {
         py.detach(|| self.registry.poll(job_id, offset, strip_ansi))
-            .map(convert_snapshot_to_tuple)
             .map_err(to_python_error)
     }
 
-    fn write(&self, py: Python<'_>, job_id: u64, data: String) -> PyResult<()> {
+    fn write(&self, py: Python<'_>, job_id: u64, data: &str) -> PyResult<()> {
         py.detach(|| self.registry.write(job_id, data.as_bytes()))
             .map_err(to_python_error)
     }
@@ -120,28 +90,18 @@ impl NativeCommandJobs {
         offset: u64,
         strip_ansi: bool,
         timeout_seconds: f64,
-        cancellation: PyRef<'_, NativeCommandCancellation>,
-    ) -> PyResult<SnapshotTuple> {
-        let timeout = Duration::try_from_secs_f64(timeout_seconds)
-            .map_err(|error| to_python_error(CommandError::Configuration(error.to_string())))?;
-        let cancellation = cancellation.inner.clone();
+        cancellation: &CommandCancellation,
+    ) -> PyResult<CommandJobSnapshot> {
+        let timeout = convert_timeout(timeout_seconds)?;
         py.detach(|| {
             self.registry
-                .wait(job_id, offset, strip_ansi, timeout, &cancellation)
+                .wait(job_id, offset, strip_ansi, timeout, cancellation)
         })
-        .map(convert_snapshot_to_tuple)
         .map_err(to_python_error)
     }
 
-    fn list_jobs(&self, py: Python<'_>) -> PyResult<Vec<SnapshotTuple>> {
-        py.detach(|| self.registry.list())
-            .map(|snapshots| {
-                snapshots
-                    .into_iter()
-                    .map(convert_snapshot_to_tuple)
-                    .collect()
-            })
-            .map_err(to_python_error)
+    fn list_jobs(&self, py: Python<'_>) -> PyResult<Vec<CommandJobSnapshot>> {
+        py.detach(|| self.registry.list()).map_err(to_python_error)
     }
 
     fn close(&self, py: Python<'_>) {
@@ -149,16 +109,7 @@ impl NativeCommandJobs {
     }
 }
 
-fn convert_snapshot_to_tuple(snapshot: CommandJobSnapshot) -> SnapshotTuple {
-    (
-        snapshot.job_id,
-        snapshot.status.as_str(),
-        snapshot.exit_code,
-        snapshot.head,
-        snapshot.tail,
-        snapshot.omitted_bytes,
-        snapshot.next_offset,
-        snapshot.truncated_before,
-        snapshot.wall_time_ms,
-    )
+fn convert_timeout(seconds: f64) -> PyResult<Duration> {
+    Duration::try_from_secs_f64(seconds)
+        .map_err(|error| to_python_error(CommandError::Configuration(error.to_string())))
 }

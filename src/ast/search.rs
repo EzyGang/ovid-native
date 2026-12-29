@@ -8,8 +8,12 @@ use crate::ast::{
     source::{Selection, select},
     types::{Issue, SearchRequest, SearchResult},
 };
+use crate::line_index::LineIndex;
 
-pub fn search(root: &std::path::Path, request: SearchRequest) -> Result<SearchResult, AstError> {
+pub(crate) fn search(
+    root: &std::path::Path,
+    request: &SearchRequest,
+) -> Result<SearchResult, AstError> {
     if request.pattern.is_empty() || request.pattern.contains('\0') {
         return Err(AstError::Pattern(
             "AST patterns must be non-empty and contain no NUL bytes".to_owned(),
@@ -54,6 +58,7 @@ pub fn search(root: &std::path::Path, request: SearchRequest) -> Result<SearchRe
         let source = tree.source();
         let before_file = total_matches;
         let pattern = &patterns[&language];
+        let mut lines = None;
         for matched in tree.root().find_all(pattern) {
             if request.scope.cancellation.is_cancelled() {
                 return Err(AstError::Cancelled);
@@ -73,6 +78,7 @@ pub fn search(root: &std::path::Path, request: SearchRequest) -> Result<SearchRe
                     &candidate,
                     language,
                     source,
+                    lines.get_or_insert_with(|| LineIndex::new(source)),
                     &matched,
                     request.include_captures,
                 ));
@@ -84,22 +90,22 @@ pub fn search(root: &std::path::Path, request: SearchRequest) -> Result<SearchRe
         }
     }
     let truncated = limit_reached || total_matches.saturating_sub(request.offset) > matches.len();
-    Ok((
+    Ok(SearchResult {
         matches,
         total_matches,
-        reader.files_searched,
+        files_searched: reader.files_searched,
         files_with_matches,
         unsupported_files,
         truncated,
-        reader.issues,
-    ))
+        issues: reader.issues,
+    })
 }
 
 fn build_limit_issue(max_matches: usize) -> Issue {
-    (
-        None,
-        None,
-        "limit_reached".to_owned(),
-        format!("search stopped at the {max_matches} match limit"),
-    )
+    Issue {
+        path: None,
+        language: None,
+        kind: "limit_reached",
+        message: format!("search stopped at the {max_matches} match limit"),
+    }
 }

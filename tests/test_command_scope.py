@@ -8,10 +8,9 @@ import time
 from pathlib import Path
 
 import pytest
+from command_support import build_python_command, create_command_session
 
 from ovid_native.command.models import WorkspaceCommandRequest, WorkspaceCommandResult
-from ovid_native.workspace.operations import WorkspaceOperation
-from ovid_native.workspace.service import NativeWorkspaceSession
 
 
 _GRANDCHILD = (
@@ -39,9 +38,9 @@ _STUB_SERVER = (
 
 def test_commands_from_two_sessions_run_at_the_same_time(tmp_path: Path) -> None:
     async def run() -> None:
-        first = _create_session(tmp_path)
-        second = _create_session(tmp_path)
-        request = WorkspaceCommandRequest(command=_build_python_command('import time; time.sleep(2)'))
+        first = create_command_session(tmp_path)
+        second = create_command_session(tmp_path)
+        request = WorkspaceCommandRequest(command=build_python_command('import time; time.sleep(2)'))
         started = time.monotonic()
         try:
             results = await asyncio.gather(first.command.execute(request), second.command.execute(request))
@@ -64,11 +63,11 @@ def test_host_process_survives_the_command(
     tmp_path: Path, command_seconds: int, timeout_seconds: int, cancel: bool
 ) -> None:
     async def run() -> None:
-        session = _create_session(tmp_path)
+        session = create_command_session(tmp_path)
         task = asyncio.create_task(
             session.command.execute(
                 WorkspaceCommandRequest(
-                    command=_build_python_command(f'import time; time.sleep({command_seconds})'),
+                    command=build_python_command(f'import time; time.sleep({command_seconds})'),
                     timeout_seconds=timeout_seconds,
                 )
             )
@@ -109,8 +108,8 @@ def test_timed_out_command_leaves_no_process_from_its_tree(tmp_path: Path, comma
 
 
 def test_pipeline_of_external_commands_passes_output(tmp_path: Path) -> None:
-    producer = _build_python_command("print('alpha')")
-    consumer = _build_python_command('import sys; print(sys.stdin.read().strip().upper())')
+    producer = build_python_command("print('alpha')")
+    consumer = build_python_command('import sys; print(sys.stdin.read().strip().upper())')
 
     result = _execute(tmp_path, f'{producer} | {consumer}')
 
@@ -123,7 +122,7 @@ def test_pipeline_of_external_commands_passes_output(tmp_path: Path) -> None:
     ('redirect', 'output_open'), (('> stub.out 2>&1', False), ('', True)), ids=('redirected', 'inherited')
 )
 def test_command_returns_while_a_detached_server_runs(tmp_path: Path, redirect: str, output_open: bool) -> None:
-    command = f'(nohup {_build_python_command(_STUB_SERVER)} {redirect} & wait)\n'
+    command = f'(nohup {build_python_command(_STUB_SERVER)} {redirect} & wait)\n'
     pid_file = tmp_path / 'stub.pid'
     started = time.monotonic()
     try:
@@ -137,17 +136,9 @@ def test_command_returns_while_a_detached_server_runs(tmp_path: Path, redirect: 
     assert (result.exit_code, result.tail, result.output_open) == (0, 'status\n', output_open)
 
 
-def _create_session(root: Path) -> NativeWorkspaceSession:
-    return NativeWorkspaceSession(root=root, enabled_operations=frozenset((WorkspaceOperation.COMMAND,)))
-
-
-def _build_python_command(script: str) -> str:
-    return f'{shlex.quote(sys.executable)} -c {shlex.quote(script)}'
-
-
 def _execute(root: Path, command: str, *, timeout_seconds: float = 30) -> WorkspaceCommandResult:
     async def run() -> WorkspaceCommandResult:
-        session = _create_session(root)
+        session = create_command_session(root)
         try:
             return await session.command.execute(
                 WorkspaceCommandRequest(command=command, timeout_seconds=timeout_seconds)

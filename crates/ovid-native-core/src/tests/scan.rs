@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
 
+use super::build_scan_request;
 use crate::{
     Cancellation, MetadataLevel, ScanFileKind, ScanOrder, ScanRequest, ScanResult, WorkCompletion,
     WorkControl, Workspace, WorkspaceError,
@@ -108,19 +109,6 @@ pub(crate) fn scan_sequentially(
     })
 }
 
-pub(crate) fn build_request(selections: &[&str]) -> ScanRequest {
-    ScanRequest {
-        selections: selections.iter().map(|value| (*value).to_owned()).collect(),
-        include_hidden: false,
-        respect_gitignore: true,
-        exclude_directories: Vec::new(),
-        file_kind: ScanFileKind::Files,
-        metadata: MetadataLevel::Size,
-        order: ScanOrder::Path,
-        max_files: 100_000,
-    }
-}
-
 fn build_random_request(rng: &mut Rng, fixture: &Fixture) -> ScanRequest {
     let mut pool = vec![".", "*.rs", "**/*.txt", "**/a*", "z/**"];
     pool.extend(fixture.exact.iter().map(String::as_str));
@@ -147,7 +135,7 @@ fn build_random_request(rng: &mut Rng, fixture: &Fixture) -> ScanRequest {
         order: [ScanOrder::Path, ScanOrder::Path, ScanOrder::Unordered][rng.next_below(3)],
         max_files: [1 + rng.next_below(3), 1 + rng.next_below(fixture.files + 4)]
             [rng.next_below(2)],
-        ..build_request(&selections)
+        ..build_scan_request(&selections)
     }
 }
 

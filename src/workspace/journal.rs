@@ -10,11 +10,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use ovid_native_core::{Workspace, compute_sha256};
 
-use crate::workspace::WorkspaceError;
+use crate::workspace::{WorkspaceError, write_synced_temporary};
 
 use record::{RECORD_HEADER, encode, read_records};
 
-pub(crate) use recovery::recover;
+pub(crate) use recovery::{RecoveryReport, recover};
 
 /// One file effect of a mutation, as the write-ahead record stores it.
 ///
@@ -174,14 +174,9 @@ fn write_synced(directory: &Path, target: &Path, bytes: &[u8]) -> Result<File, W
     let journal_error = |error: std::io::Error| {
         WorkspaceError::Write(format!("cannot write the mutation journal: {error}"))
     };
-    let mut temporary = tempfile::NamedTempFile::new_in(directory).map_err(journal_error)?;
-    temporary
-        .write_all(bytes)
-        .and_then(|()| temporary.as_file().sync_all())
-        .map_err(journal_error)?;
-    temporary
-        .persist(target)
-        .map_err(|error| journal_error(error.error))
+    write_synced_temporary(directory, bytes)
+        .and_then(|temporary| temporary.persist(target).map_err(|error| error.error))
+        .map_err(journal_error)
 }
 
 fn generate_mutation_id() -> String {

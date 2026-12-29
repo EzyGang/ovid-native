@@ -20,7 +20,7 @@ use crate::command::jobs::ring::{BufferBudget, OutputRing};
 use crate::command::jobs::types::JOB_HEAD_BYTES;
 use crate::command::{CommandCancellation, CommandError, resolve_cwd};
 
-pub(super) use python::{NativeCommandJobRequest, NativeCommandJobs};
+pub(super) use python::NativeCommandJobs;
 pub(crate) use types::{
     CommandJobLimits, CommandJobRequest, CommandJobSignal, CommandJobSnapshot, CommandJobStatus,
 };

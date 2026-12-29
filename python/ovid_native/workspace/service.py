@@ -12,14 +12,10 @@ from ovid_native.command.engine import reap_orphans
 from ovid_native.command.models import WorkspaceReapReport
 from ovid_native.files.edit_modes import EditMode, EditModeId, EditModeProvider, EditModeState
 from ovid_native.files.policy import EditPolicy, EditPolicyState
+from ovid_native.files.state import FilesState
 from ovid_native.workspace._extension_registry import NativeWorkspaceExtensions, validate_edit_mode_providers
 from ovid_native.workspace._native_workspace import create_native_workspace
-from ovid_native.workspace._services import (
-    NativeWorkspaceIdentity,
-    NativeWorkspaceServices,
-    WorkspaceProviderOverrides,
-    initialize_workspace_state,
-)
+from ovid_native.workspace._services import NativeWorkspaceServices, WorkspaceProviderOverrides
 from ovid_native.workspace.errors import (
     WorkspaceClosedError,
     WorkspaceConfigurationError,
@@ -94,8 +90,13 @@ class NativeWorkspaceSession:
 
         self._id = WorkspaceSessionId(secrets.token_urlsafe(24))
         self._change_events = NativeWorkspaceChangeEvents(session_id=self._id)
-        self._policy, self._files = initialize_workspace_state(
-            self._native, self._operations, providers, edit_mode=edit_mode, policy=policy, edit_policy=edit_policy
+        self._policy = WorkspacePolicyState(self._native)
+        if policy is not None:
+            self._policy.set(policy)
+        self._files = (
+            FilesState(self._native, providers=providers, edit_mode=edit_mode, edit_policy=edit_policy)
+            if WorkspaceOperation.FILES in self._operations
+            else None
         )
         overrides = WorkspaceProviderOverrides(
             files=files_provider,
@@ -106,11 +107,11 @@ class NativeWorkspaceSession:
             fff=fff_provider,
             view=view_provider,
         )
-        identity = NativeWorkspaceIdentity(
-            workspace=self._native, root=resolved_root, session_id=self._id, change_events=self._change_events
-        )
         self._services = NativeWorkspaceServices(
-            identity=identity,
+            workspace=self._native,
+            root=resolved_root,
+            session_id=self._id,
+            change_events=self._change_events,
             operations=self._operations,
             overrides=overrides,
             ast_limits=ast_limits,

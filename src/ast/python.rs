@@ -1,4 +1,3 @@
-use ovid_native_core::Workspace;
 use pyo3::prelude::*;
 
 use crate::ast::AstError;
@@ -6,10 +5,10 @@ use crate::ast::language::{LanguageInfo, list_supported_languages};
 use crate::ast::rewrite::{apply, preview};
 use crate::ast::search::search;
 use crate::ast::types::{
-    ApplyResult, Limits, NativeAstCancellation, NativeAstRewriteComputation, PreviewResult,
-    RewriteRequest, ScanOptions, SearchRequest, SearchResult, SourceScope,
+    ApplyResult, Limits, PreviewResult, RewriteComputation, RewriteRequest, ScanOptions,
+    SearchRequest, SearchResult, SourceScope,
 };
-use crate::python_boundary::{python_errors, register_exports};
+use crate::python_boundary::{NativeCancellation, python_errors, register_exports};
 use crate::workspace::NativeWorkspace;
 
 python_errors! {
@@ -24,14 +23,8 @@ python_errors! {
     NativeAstCancelledError: AstError::Cancelled => "AST operation cancelled",
 }
 
-#[pyclass(frozen)]
-#[derive(Clone)]
-struct NativeAstLimits {
-    inner: Limits,
-}
-
 #[pymethods]
-impl NativeAstLimits {
+impl Limits {
     #[new]
     fn new(
         max_matches: usize,
@@ -41,25 +34,17 @@ impl NativeAstLimits {
         max_changed_files: usize,
     ) -> Self {
         Self {
-            inner: Limits {
-                max_matches,
-                max_files,
-                max_file_bytes,
-                max_replacements,
-                max_changed_files,
-            },
+            max_matches,
+            max_files,
+            max_file_bytes,
+            max_replacements,
+            max_changed_files,
         }
     }
 }
 
-#[pyclass(frozen)]
-#[derive(Clone)]
-struct NativeAstScanOptions {
-    inner: ScanOptions,
-}
-
 #[pymethods]
-impl NativeAstScanOptions {
+impl ScanOptions {
     #[new]
     fn new(
         paths: Vec<String>,
@@ -68,82 +53,67 @@ impl NativeAstScanOptions {
         exclude_directories: Vec<String>,
     ) -> Self {
         Self {
-            inner: ScanOptions {
-                paths,
-                include_hidden,
-                respect_gitignore,
-                exclude_directories,
-            },
+            paths,
+            include_hidden,
+            respect_gitignore,
+            exclude_directories,
         }
     }
 }
 
-#[pyclass(frozen)]
-struct NativeAstSearchRequest {
-    inner: SearchRequest,
-}
-
 #[pymethods]
-impl NativeAstSearchRequest {
+impl SearchRequest {
     #[new]
     fn new(
         pattern: String,
-        scan: PyRef<'_, NativeAstScanOptions>,
+        scan: &ScanOptions,
         language: Option<String>,
         strictness: String,
         options: (usize, usize, bool),
-        limits: PyRef<'_, NativeAstLimits>,
-        cancellation: PyRef<'_, NativeAstCancellation>,
+        limits: &Limits,
+        cancellation: &NativeCancellation,
     ) -> Self {
+        let (offset, limit, include_captures) = options;
         Self {
-            inner: SearchRequest {
-                pattern,
-                scope: build_source_scope(&scan, language, strictness, &limits, &cancellation),
-                offset: options.0,
-                limit: options.1,
-                include_captures: options.2,
-            },
+            pattern,
+            scope: build_source_scope(scan, language, strictness, limits, cancellation),
+            offset,
+            limit,
+            include_captures,
         }
     }
 }
 
-#[pyclass(frozen)]
-struct NativeAstRewriteRequest {
-    inner: RewriteRequest,
-}
-
 #[pymethods]
-impl NativeAstRewriteRequest {
+impl RewriteRequest {
     #[new]
     fn new(
         operations: Vec<(String, String)>,
-        scan: PyRef<'_, NativeAstScanOptions>,
+        scan: &ScanOptions,
         language: Option<String>,
         strictness: String,
-        limits: PyRef<'_, NativeAstLimits>,
-        cancellation: PyRef<'_, NativeAstCancellation>,
+        limits: &Limits,
+        cancellation: &NativeCancellation,
     ) -> Self {
         Self {
-            inner: RewriteRequest {
-                operations,
-                scope: build_source_scope(&scan, language, strictness, &limits, &cancellation),
-            },
+            operations,
+            scope: build_source_scope(scan, language, strictness, limits, cancellation),
         }
     }
 }
 
 fn build_source_scope(
-    scan: &NativeAstScanOptions,
+    scan: &ScanOptions,
     language: Option<String>,
     strictness: String,
-    limits: &NativeAstLimits,
-    cancellation: &NativeAstCancellation,
+    limits: &Limits,
+    cancellation: &NativeCancellation,
 ) -> SourceScope {
     SourceScope {
-        scan: scan.inner.clone(),
+        scan: scan.clone(),
         language,
         strictness,
-        limits: limits.inner,
+        limits: *limits,
         cancellation: cancellation.token(),
     }
 }
@@ -153,79 +123,61 @@ fn list_ast_supported_languages() -> Vec<LanguageInfo> {
     list_supported_languages()
 }
 
+/// Returns the version of the `ast-grep-core` pin in `Cargo.toml`. A Python test compares them.
 #[pyfunction]
 fn get_ast_grep_version() -> &'static str {
-    "0.45.1"
+    "0.51.4"
 }
 
 #[pyfunction]
 fn search_ast(
     py: Python<'_>,
-    workspace: PyRef<'_, NativeWorkspace>,
-    request: PyRef<'_, NativeAstSearchRequest>,
+    workspace: &NativeWorkspace,
+    request: &SearchRequest,
 ) -> PyResult<SearchResult> {
-    run_read_operation(py, &workspace.inner, &request.inner, search)
+    py.detach(|| {
+        workspace.inner.ensure_open()?;
+        search(workspace.inner.root(), request)
+    })
+    .map_err(to_python_error)
 }
 
 #[pyfunction]
 fn preview_ast_rewrite(
     py: Python<'_>,
-    workspace: PyRef<'_, NativeWorkspace>,
-    request: PyRef<'_, NativeAstRewriteRequest>,
+    workspace: &NativeWorkspace,
+    request: &RewriteRequest,
 ) -> PyResult<PreviewResult> {
-    run_read_operation(py, &workspace.inner, &request.inner, preview)
+    py.detach(|| {
+        workspace.inner.ensure_open()?;
+        preview(workspace.inner.root(), request)
+    })
+    .map_err(to_python_error)
 }
 
 #[pyfunction]
 fn apply_ast_rewrite(
     py: Python<'_>,
-    workspace: PyRef<'_, NativeWorkspace>,
-    computation: PyRef<'_, NativeAstRewriteComputation>,
-    cancellation: PyRef<'_, NativeAstCancellation>,
+    workspace: &NativeWorkspace,
+    computation: &RewriteComputation,
+    cancellation: &NativeCancellation,
 ) -> PyResult<ApplyResult> {
-    let workspace = workspace.inner.clone();
-    let computation = computation.inner.clone();
-    let cancellation = cancellation.token();
-    py.detach(move || {
-        workspace.ensure_open().map_err(AstError::from)?;
-        let _coordinator = workspace.acquire_write_guard().map_err(AstError::from)?;
-        let result = apply(workspace.root(), computation, &cancellation)?;
-        for file in &result.0 {
-            workspace
-                .mark_file_changed(&file.0)
-                .map_err(AstError::from)?;
+    py.detach(|| {
+        let workspace = &workspace.inner;
+        let _coordinator = workspace.acquire_write_guard()?;
+        let result = apply(workspace.root(), computation, &cancellation.token())?;
+        for file in &result.files {
+            workspace.mark_file_changed(&file.path)?;
         }
         Ok(result)
     })
     .map_err(to_python_error)
 }
 
-pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     register_exports!(module,
-        classes [NativeAstCancellation, NativeAstLimits, NativeAstScanOptions, NativeAstSearchRequest, NativeAstRewriteRequest, NativeAstRewriteComputation],
+        classes [Limits, ScanOptions, SearchRequest, RewriteRequest, RewriteComputation],
         functions [list_ast_supported_languages, get_ast_grep_version, search_ast, preview_ast_rewrite, apply_ast_rewrite]
     );
     add_exceptions(module)
-}
-
-fn run_read_operation<T, R>(
-    py: Python<'_>,
-    workspace: &Workspace,
-    request: &T,
-    operation: fn(&std::path::Path, T) -> Result<R, AstError>,
-) -> PyResult<R>
-where
-    T: Clone + Send,
-    R: Send,
-{
-    crate::python_boundary::run_request_operation(
-        py,
-        workspace,
-        request,
-        move |workspace, request| {
-            workspace.ensure_open().map_err(AstError::from)?;
-            operation(workspace.root(), request)
-        },
-        to_python_error,
-    )
 }

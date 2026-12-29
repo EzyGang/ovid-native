@@ -1,12 +1,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use ovid_native_core::{NormalizedText, compute_sha256};
-
-use crate::workspace::hashline_types::HashlineFilePlan;
 use crate::workspace::journal::{CrashPoint, is_crash_requested};
 use crate::workspace::{
-    FileIdentity, WorkspaceError, ensure_current_file, replace_path_atomically,
+    FileIdentity, WorkspaceError, ensure_current_file, overwrite_path_atomically,
 };
 
 pub(crate) struct StagedHashlineFile {
@@ -32,35 +29,22 @@ impl StagedHashlineFile {
         self,
         destination: &Path,
         destination_relative: &str,
-        replacement: Option<Vec<u8>>,
+        replacement: Option<&[u8]>,
     ) -> Result<(), WorkspaceError> {
         let final_source = match replacement {
             Some(bytes) => {
                 let final_source = self.directory.path().join("final");
-                if let Err(error) = fs::copy(&self.source, &final_source) {
-                    return Err(self.restore_or(WorkspaceError::Write(format!(
-                        "cannot prepare move to {destination_relative}: {error}"
-                    ))));
-                }
-                let before = fs::read(&final_source)
-                    .map(|source| {
-                        NormalizedText::decode(source)
-                            .map(|text| compute_sha256(text.source.as_bytes()))
-                            .map_err(WorkspaceError::from)
-                    })
+                // The copy keeps the permissions of the source for the new content.
+                let prepared = fs::copy(&self.source, &final_source)
                     .map_err(|error| {
                         WorkspaceError::Write(format!(
-                            "cannot inspect move source for {destination_relative}: {error}"
+                            "cannot prepare move to {destination_relative}: {error}"
                         ))
                     })
-                    .and_then(|result| result);
-                let before = match before {
-                    Ok(before) => before,
-                    Err(error) => return Err(self.restore_or(error)),
-                };
-                if let Err(error) =
-                    replace_path_atomically(&final_source, destination_relative, &before, &bytes)
-                {
+                    .and_then(|_| {
+                        overwrite_path_atomically(&final_source, destination_relative, bytes)
+                    });
+                if let Err(error) = prepared {
                     return Err(self.restore_or(error));
                 }
                 final_source
@@ -118,34 +102,30 @@ impl StagedHashlineFile {
 
 /// Moves the file into a `.ovid-hashline-*` directory. A journalled mutation passes the
 /// directory name that its record names, so recovery can find the staged original.
+///
+/// The function takes the identity, because it holds the file open and Windows does not move or
+/// delete an open file.
 pub(crate) fn stage_hashline_file(
-    file: &HashlineFilePlan,
+    target: &Path,
+    relative: &str,
     expected_sha256: &str,
-    expected_identity: &FileIdentity,
+    expected_identity: FileIdentity,
     staging: Option<&str>,
 ) -> Result<StagedHashlineFile, WorkspaceError> {
-    let parent = file
-        .target
+    let parent = target
         .parent()
-        .ok_or_else(|| WorkspaceError::Write(format!("path has no parent: {}", file.path)))?;
+        .ok_or_else(|| WorkspaceError::Write(format!("path has no parent: {relative}")))?;
     let mut builder = tempfile::Builder::new();
     builder.prefix(staging.unwrap_or(".ovid-hashline-"));
     if staging.is_some() {
         builder.rand_bytes(0);
     }
-    let directory = builder.tempdir_in(parent).map_err(|error| {
-        WorkspaceError::Write(format!(
-            "cannot stage Hashline source {}: {error}",
-            file.path
-        ))
-    })?;
+    let stage_error = |error: std::io::Error| {
+        WorkspaceError::Write(format!("cannot stage Hashline source {relative}: {error}"))
+    };
+    let directory = builder.tempdir_in(parent).map_err(stage_error)?;
     let source = directory.path().join("source");
-    fs::rename(&file.target, &source).map_err(|error| {
-        WorkspaceError::Write(format!(
-            "cannot stage Hashline source {}: {error}",
-            file.path
-        ))
-    })?;
+    fs::rename(target, &source).map_err(stage_error)?;
     if is_crash_requested(CrashPoint::Staged) {
         let _kept = directory.keep();
         panic!("simulated process loss after staging");
@@ -153,14 +133,14 @@ pub(crate) fn stage_hashline_file(
     let staged = StagedHashlineFile {
         directory,
         source,
-        original: file.target.clone(),
-        relative: file.path.clone(),
+        original: target.to_path_buf(),
+        relative: relative.to_owned(),
     };
     if let Err(error) = ensure_current_file(
         &staged.source,
-        &file.path,
+        relative,
         expected_sha256,
-        expected_identity,
+        &expected_identity,
     ) {
         return Err(staged.restore_or(error));
     }

@@ -67,10 +67,7 @@ def test_session_identity_binding_and_shared_native_handle(tmp_path: Path) -> No
 
 def test_builder_overrides_one_provider_and_rejects_invalid_choices(tmp_path: Path, mocker: MockerFixture) -> None:
     search = mocker.Mock()
-    search.glob = mocker.AsyncMock()
-    search.grep = mocker.AsyncMock()
     command = mocker.Mock()
-    command.execute = mocker.AsyncMock()
     builder = (
         WorkspaceSessionBuilder.create_native(root=tmp_path).with_command_provider(command).with_search_provider(search)
     )
@@ -89,24 +86,26 @@ def test_builder_overrides_one_provider_and_rejects_invalid_choices(tmp_path: Pa
 
     with pytest.raises(WorkspaceConfigurationError, match='already selected'):
         WorkspaceSessionBuilder.create_native(root=tmp_path).with_search_provider(search).with_search_provider(search)
-    with pytest.raises(WorkspaceConfigurationError, match='missing required operations'):
-        WorkspaceSessionBuilder.create_native(root=tmp_path).with_ast_provider(mocker.Mock(spec=[]))
-    with pytest.raises(WorkspaceConfigurationError, match='missing required operations'):
-        WorkspaceSessionBuilder.create_native(root=tmp_path).with_command_provider(mocker.Mock(spec=[]))
-    with pytest.raises(WorkspaceConfigurationError, match='missing required operations'):
-        WorkspaceSessionBuilder.create_native(root=tmp_path).with_command_jobs_provider(mocker.Mock(spec=[]))
+    empty = mocker.Mock(spec=[])
+    native = WorkspaceSessionBuilder.create_native(root=tmp_path)
+    missing = (
+        (native.with_command_provider, 'COMMAND', 'execute'),
+        (native.with_command_jobs_provider, 'COMMAND_JOBS', 'start, poll, write, resize, signal, wait, list'),
+        (
+            native.with_files_provider,
+            'FILES',
+            'read, read_file, read_bytes, list_directory, read_directory_tree, write_file, delete_file, move_file, '
+            'replace, patch, apply_patch, apply_hashline',
+        ),
+        (native.with_ast_provider, 'AST', 'search, preview_rewrite, apply_rewrite, list_rewrite_paths'),
+        (native.with_fff_provider, 'FFF', 'start, wait_ready, find, grep, grep_multiple, close'),
+        (native.with_view_provider, 'VIEW', 'acquire_view, get_current_revision'),
+    )
+    for select, name, methods in missing:
+        with pytest.raises(WorkspaceConfigurationError, match=f'^{name} provider is missing .* operations: {methods}$'):
+            select(empty)
     ast = mocker.Mock()
-    ast.search = mocker.AsyncMock()
-    ast.preview_rewrite = mocker.AsyncMock()
-    ast.apply_rewrite = mocker.AsyncMock()
-    ast.list_rewrite_paths = mocker.AsyncMock()
-    fff = mocker.Mock()
-    fff.start = mocker.AsyncMock()
-    fff.wait_ready = mocker.AsyncMock()
-    fff.find = mocker.AsyncMock()
-    fff.grep = mocker.AsyncMock()
-    fff.grep_multiple = mocker.AsyncMock()
-    fff.close = mocker.AsyncMock()
+    fff = mocker.Mock(close=mocker.AsyncMock())
     configured = WorkspaceSessionBuilder.create_native(root=tmp_path).with_ast_provider(ast).with_fff_provider(fff)
     configured_session = configured.build()
     assert configured_session.ast is ast

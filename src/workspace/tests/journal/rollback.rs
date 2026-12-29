@@ -1,7 +1,8 @@
 use std::fs;
 
+use crate::files::patch::{apply_patch_operations, parse_apply_patch};
 use crate::workspace::journal::CrashPoint;
-use crate::workspace::{apply_patch_operations, parse_apply_patch, read_file};
+use crate::workspace::read_file;
 
 use super::{
     apply_hashline_sections, build_section, capture_context, convert_paths, crash_at,

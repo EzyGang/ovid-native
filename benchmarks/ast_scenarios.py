@@ -2,9 +2,9 @@ import asyncio
 import shutil
 from pathlib import Path
 from time import perf_counter
-from typing import TYPE_CHECKING
 
 from benchmarks.fixtures import AST_APPLY_FILE_COUNT
+from benchmarks.models import AsyncMeasure, Scenario
 from ovid_native.ast.engine import AstEngine
 from ovid_native.ast.models import (
     AstLimits,
@@ -16,16 +16,12 @@ from ovid_native.ast.models import (
 )
 
 
-if TYPE_CHECKING:
-    from benchmarks.scenarios import AsyncMeasure, BenchmarkCase
-
-
 def build_ast_benchmark_cases(
     fixture_root: Path,
     work_root: Path,
     loop: asyncio.AbstractEventLoop,
     measure: AsyncMeasure,
-) -> tuple[BenchmarkCase, ...]:
+) -> tuple[Scenario, ...]:
     ast_root = fixture_root / 'ast'
     ast_engine = AstEngine(
         root=ast_root,
@@ -112,10 +108,10 @@ def build_ast_benchmark_cases(
     )
     return (
         *(
-            (name, 'ast', purpose, measure(lambda request=request: ast_engine.search(request)), count, 'files')
+            Scenario(name, 'ast', purpose, measure(lambda request=request: ast_engine.search(request)), count, 'files')
             for name, purpose, count, request in ast_cases
         ),
-        (
+        Scenario(
             'ast.preview_sparse.2k',
             'ast',
             'Rewrite parsing, hashing, and edit construction',
@@ -123,7 +119,7 @@ def build_ast_benchmark_cases(
             2_000,
             'files',
         ),
-        (
+        Scenario(
             'ast.apply.100',
             'ast',
             'Apply 100 staged file changes',

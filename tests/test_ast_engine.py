@@ -1,13 +1,11 @@
 import asyncio
 import os
 import stat
-import time
 from pathlib import Path
 
 import pytest
 from pytest_mock import MockerFixture
 
-from ovid_native import _native
 from ovid_native.ast import (
     AstConfigurationError,
     AstEngine,
@@ -24,10 +22,7 @@ from ovid_native.ast import (
     AstRewritePreviewRequest,
     AstScanOptions,
     AstSearchRequest,
-    AstWriteError,
 )
-from ovid_native.ast.engine import _ERROR_TRANSLATOR
-from ovid_native.execution import run_native_translated
 
 
 def build_preview_request(*paths: str) -> AstRewritePreviewRequest:
@@ -146,53 +141,3 @@ def test_configuration_and_native_errors_are_narrow(tmp_path: Path) -> None:
     limit_engine = AstEngine(root=tmp_path, limits=AstLimits(max_files=1))
     with pytest.raises(AstLimitError):
         asyncio.run(limit_engine.search(AstSearchRequest(pattern='print($A)')))
-
-
-def test_native_work_runs_off_the_event_loop(tmp_path: Path, mocker: MockerFixture) -> None:
-    engine = AstEngine(root=tmp_path)
-
-    def search_slowly(root: str, request: _native.NativeAstSearchRequest) -> _native.NativeAstSearchResult:
-        del root, request
-        time.sleep(0.05)
-        return ([], 0, 0, 0, 0, False, [])
-
-    mocker.patch('ovid_native.ast.engine._native.search_ast', side_effect=search_slowly)
-
-    async def run_scenario() -> None:
-        task = asyncio.create_task(engine.search(AstSearchRequest(pattern='$A')))
-        await asyncio.sleep(0.01)
-        assert not task.done()
-        await task
-        cancelled = asyncio.create_task(engine.search(AstSearchRequest(pattern='$A')))
-        await asyncio.sleep(0.01)
-        cancelled.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await cancelled
-
-    asyncio.run(run_scenario())
-
-
-def test_translated_native_runner_preserves_public_cause_and_cancellation(mocker: MockerFixture) -> None:
-    failure = mocker.Mock(side_effect=_native.NativeAstWriteError('write failed'))
-    with pytest.raises(AstWriteError) as captured:
-        asyncio.run(
-            run_native_translated(
-                failure,
-                translator=_ERROR_TRANSLATOR,
-            )
-        )
-    assert isinstance(captured.value.__cause__, _native.NativeAstWriteError)
-
-    async def cancel_without_token() -> None:
-        task = asyncio.create_task(
-            run_native_translated(
-                lambda: time.sleep(0.05),
-                translator=_ERROR_TRANSLATOR,
-            )
-        )
-        await asyncio.sleep(0.01)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-
-    asyncio.run(cancel_without_token())

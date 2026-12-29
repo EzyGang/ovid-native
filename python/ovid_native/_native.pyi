@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from pathlib import Path
 from types import CapsuleType
 from typing import Literal
@@ -102,11 +103,11 @@ type NativeHashlineOperation = tuple[
     str | None,
     int | None,
     str | None,
-    list[str],
+    Sequence[str],
     str | None,
     str | None,
 ]
-type NativeHashlineSection = tuple[str, str, list[NativeHashlineOperation]]
+type NativeHashlineSection = tuple[str, str, Sequence[NativeHashlineOperation]]
 type NativeWorkspaceObservedSource = tuple[NativeWorkspaceObservationReceipt, list[NativeWorkspaceRenderedLine]]
 
 type NativeAstPosition = tuple[int, int, int]
@@ -199,11 +200,10 @@ class NativeCommandSyntaxError(Exception): ...
 class NativeCommandParseLimitError(Exception): ...
 
 
-class NativeDiscoveryError(Exception): ...
-class NativeDiscoveryConfigurationError(NativeDiscoveryError): ...
-class NativeDiscoveryPathError(NativeDiscoveryError): ...
-class NativeDiscoveryReadError(NativeDiscoveryError): ...
-class NativeDiscoveryCancelledError(NativeDiscoveryError): ...
+class NativeDiscoveryConfigurationError(Exception): ...
+class NativeDiscoveryPathError(Exception): ...
+class NativeDiscoveryReadError(Exception): ...
+class NativeDiscoveryCancelledError(Exception): ...
 class NativeAstConfigurationError(Exception): ...
 class NativeAstPathError(Exception): ...
 class NativeAstLanguageError(Exception): ...
@@ -302,14 +302,11 @@ class NativeCommandJobs:
     def close(self) -> None: ...
 
 
-class NativeDiscoveryCancellation:
-    def __new__(cls) -> NativeDiscoveryCancellation: ...
+class NativeCancellation:
+    def __new__(cls) -> NativeCancellation: ...
     def cancel(self) -> None: ...
-    def is_cancelled(self) -> bool: ...
 
-class NativeAstCancellation:
-    def __new__(cls) -> NativeAstCancellation: ...
-    def cancel(self) -> None: ...
+
 class NativeWorkspace:
     def __ovid_capsule__(self) -> CapsuleType: ...
 class NativeFilesState: ...
@@ -324,23 +321,8 @@ class NativeWorkspaceMutation:
     @property
     def edit_policy_generation(self) -> int: ...
 
-class NativeWorkspaceCancellation:
-    def __new__(cls) -> NativeWorkspaceCancellation: ...
-    def cancel(self) -> None: ...
-
-
-
-class NativeSearchCancellation:
-    def __new__(cls) -> NativeSearchCancellation: ...
-    def cancel(self) -> None: ...
-
 
 class NativeFffEngine: ...
-
-
-class NativeFffCancellation:
-    def __new__(cls) -> NativeFffCancellation: ...
-    def cancel(self) -> None: ...
 
 
 class NativeFffConfig:
@@ -405,7 +387,7 @@ class NativeGlobRequest:
         patterns: list[str],
         scan_flags: tuple[bool, bool, list[str]],
         options: tuple[str, str, int, int, float],
-        cancellation: NativeSearchCancellation,
+        cancellation: NativeCancellation,
     ) -> NativeGlobRequest: ...
 
 
@@ -418,7 +400,7 @@ class NativeGrepRequest:
         pagination: tuple[int, int, int],
         content: tuple[int, int, int, str, float],
         limits: tuple[int, int, int, int],
-        cancellation: NativeSearchCancellation,
+        cancellation: NativeCancellation,
     ) -> NativeGrepRequest: ...
 
 
@@ -452,7 +434,7 @@ class NativeAstSearchRequest:
         strictness: str,
         options: tuple[int, int, bool],
         limits: NativeAstLimits,
-        cancellation: NativeAstCancellation,
+        cancellation: NativeCancellation,
     ) -> NativeAstSearchRequest: ...
 
 
@@ -464,7 +446,7 @@ class NativeAstRewriteRequest:
         language: str | None,
         strictness: str,
         limits: NativeAstLimits,
-        cancellation: NativeAstCancellation,
+        cancellation: NativeCancellation,
     ) -> NativeAstRewriteRequest: ...
 
 
@@ -477,14 +459,14 @@ def find_discovery_ancestor_entry(start: str, name: str) -> str | None: ...
 def read_discovery_text_files(
     paths: list[str],
     max_bytes: int,
-    cancellation: NativeDiscoveryCancellation,
+    cancellation: NativeCancellation,
 ) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]: ...
 def find_discovery_named_files(
     root: str,
     filename: str,
     exclude_directories: list[str],
     limits: tuple[int, int, float],
-    cancellation: NativeDiscoveryCancellation,
+    cancellation: NativeCancellation,
 ) -> NativeNamedFileDiscoveryResult: ...
 def create_workspace(root: str, state_dir: Path | None = None) -> NativeWorkspace: ...
 def recover_workspace(workspace: NativeWorkspace) -> list[tuple[str, list[str], list[str]]]: ...
@@ -558,45 +540,45 @@ def write_workspace_file(
     files: NativeFilesState,
     path: str,
     content: str,
-    cancellation: NativeWorkspaceCancellation,
+    cancellation: NativeCancellation,
 ) -> NativeWorkspaceEditResult: ...
 def replace_workspace_text(
     files: NativeFilesState,
     mutation: NativeWorkspaceMutation,
     path: str,
     replacement: tuple[str, str, bool],
-    cancellation: NativeWorkspaceCancellation,
+    cancellation: NativeCancellation,
 ) -> NativeWorkspaceEditResult: ...
 def patch_workspace_file(
     files: NativeFilesState,
     mutation: NativeWorkspaceMutation,
     path: str,
     edits: list[tuple[str, str | None, str | None]],
-    cancellation: NativeWorkspaceCancellation,
+    cancellation: NativeCancellation,
 ) -> NativeWorkspaceEditResult: ...
 def apply_workspace_patch(
     files: NativeFilesState,
     mutation: NativeWorkspaceMutation,
     input: str,
-    cancellation: NativeWorkspaceCancellation,
+    cancellation: NativeCancellation,
 ) -> NativeWorkspaceEditResult: ...
 def list_workspace_patch_paths(input: str) -> list[str]: ...
 def apply_workspace_hashline(
     files: NativeFilesState,
     mutation: NativeWorkspaceMutation,
-    sections: list[NativeHashlineSection],
-    cancellation: NativeWorkspaceCancellation,
+    sections: Sequence[NativeHashlineSection],
+    cancellation: NativeCancellation,
 ) -> NativeWorkspaceEditResult: ...
 def delete_workspace_file(
     files: NativeFilesState,
     path: str,
-    cancellation: NativeWorkspaceCancellation,
+    cancellation: NativeCancellation,
 ) -> NativeWorkspaceEditResult: ...
 def move_workspace_file(
     files: NativeFilesState,
     path: str,
     destination: str,
-    cancellation: NativeWorkspaceCancellation,
+    cancellation: NativeCancellation,
 ) -> NativeWorkspaceEditResult: ...
 def execute_command(workspace: NativeWorkspace, request: NativeCommandRequest) -> NativeCommandResult: ...
 def reap_command_orphans(workspace: NativeWorkspace) -> NativeCommandReapReport: ...
@@ -615,12 +597,12 @@ def find_fff_paths(engine: NativeFffEngine, request: NativeFffFindRequest) -> Na
 def grep_fff(
     engine: NativeFffEngine,
     request: NativeFffGrepRequest,
-    cancellation: NativeFffCancellation,
+    cancellation: NativeCancellation,
 ) -> NativeFffGrepResult: ...
 def grep_fff_multiple(
     engine: NativeFffEngine,
     request: NativeFffMultiGrepRequest,
-    cancellation: NativeFffCancellation,
+    cancellation: NativeCancellation,
 ) -> NativeFffGrepResult: ...
 def get_fff_version() -> str: ...
 def list_ast_supported_languages() -> list[NativeAstLanguageInfo]: ...
@@ -640,5 +622,5 @@ def preview_ast_rewrite(
 def apply_ast_rewrite(
     workspace: NativeWorkspace,
     computation: NativeAstRewriteComputation,
-    cancellation: NativeAstCancellation,
+    cancellation: NativeCancellation,
 ) -> tuple[list[NativeAstFileChange], int]: ...

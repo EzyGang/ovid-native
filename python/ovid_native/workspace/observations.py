@@ -5,8 +5,8 @@ from ovid_core.models import BaseModel
 from pydantic import Field
 
 from ovid_native import _native
-from ovid_native.execution import run_native
-from ovid_native.workspace.errors import _ERROR_TRANSLATOR, WorkspaceStaleError, translate_native_workspace_error
+from ovid_native.execution import run_native_translated
+from ovid_native.workspace.errors import _ERROR_TRANSLATOR, WorkspaceStaleError
 from ovid_native.workspace.events import NativeWorkspaceChangeEvents as NativeWorkspaceChangeEvents
 from ovid_native.workspace.events import WorkspaceChangeEvent as WorkspaceChangeEvent
 from ovid_native.workspace.events import WorkspaceChangeEvents as WorkspaceChangeEvents
@@ -131,8 +131,8 @@ class NativeWorkspaceObservationService:
         path, receipt, lines, total_lines, complete, editable, _, _, _ = native
         return ObservedWorkspaceFile(
             path=path,
-            observation=None if receipt is None else self._convert_receipt(receipt),
-            lines=tuple(WorkspaceRenderedLine(line_number=line[0], short_hash=line[1], text=line[2]) for line in lines),
+            observation=None if receipt is None else convert_receipt(receipt, session_id=self._session_id),
+            lines=convert_rendered_lines(lines),
             total_lines=total_lines,
             complete_presentation=complete,
             editable=editable,
@@ -157,8 +157,8 @@ class NativeWorkspaceObservationService:
         )
         return ObservedWorkspaceFile(
             path=path,
-            observation=self._convert_receipt(receipt),
-            lines=tuple(WorkspaceRenderedLine(line_number=line[0], short_hash=line[1], text=line[2]) for line in lines),
+            observation=convert_receipt(receipt, session_id=self._session_id),
+            lines=convert_rendered_lines(lines),
             total_lines=len(lines),
             complete_presentation=complete_presentation,
             editable=True,
@@ -166,7 +166,7 @@ class NativeWorkspaceObservationService:
 
     async def resolve_observation(self, path: str, tag: str) -> WorkspaceObservationReceipt:
         native = await self._call(lambda: _native.resolve_workspace_observation(self._workspace, path, tag))
-        return self._convert_receipt(native)
+        return convert_receipt(native, session_id=self._session_id)
 
     async def validate_observed_lines(
         self,
@@ -180,7 +180,7 @@ class NativeWorkspaceObservationService:
                 list(request.line_numbers),
             )
         )
-        return WorkspaceLineValidationResult(observation=self._convert_receipt(native))
+        return WorkspaceLineValidationResult(observation=convert_receipt(native, session_id=self._session_id))
 
     async def rehydrate(self, requests: Sequence[WorkspaceRehydrationRequest]) -> WorkspaceRehydrationReport:
         return await rehydrate_newest_first(requests, self._restore)
@@ -196,20 +196,27 @@ class NativeWorkspaceObservationService:
             )
         )
 
-    def _convert_receipt(self, native: _native.NativeWorkspaceObservationReceipt) -> WorkspaceObservationReceipt:
-        path, tag, content_sha256, generation, ranges, complete = native
-        return WorkspaceObservationReceipt(
-            session_id=self._session_id,
-            path=path,
-            tag=tag,
-            content_sha256=content_sha256,
-            generation=generation,
-            visible_ranges=tuple(WorkspaceLineRange(start=start, end=end) for start, end in ranges),
-            complete_presentation=complete,
-        )
-
     async def _call[Result](self, operation: Callable[[], Result]) -> Result:
-        try:
-            return await run_native(operation)
-        except _ERROR_TRANSLATOR.native_errors as error:
-            raise translate_native_workspace_error(error) from error
+        return await run_native_translated(operation, translator=_ERROR_TRANSLATOR)
+
+
+def convert_receipt(
+    native: _native.NativeWorkspaceObservationReceipt, *, session_id: WorkspaceSessionId
+) -> WorkspaceObservationReceipt:
+    path, tag, content_sha256, generation, ranges, complete = native
+    return WorkspaceObservationReceipt(
+        session_id=session_id,
+        path=path,
+        tag=tag,
+        content_sha256=content_sha256,
+        generation=generation,
+        visible_ranges=tuple(WorkspaceLineRange(start=start, end=end) for start, end in ranges),
+        complete_presentation=complete,
+    )
+
+
+def convert_rendered_lines(lines: list[_native.NativeWorkspaceRenderedLine]) -> tuple[WorkspaceRenderedLine, ...]:
+    return tuple(
+        WorkspaceRenderedLine(line_number=line_number, short_hash=short_hash, text=text)
+        for line_number, short_hash, text in lines
+    )

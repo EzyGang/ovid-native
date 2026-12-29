@@ -1,7 +1,4 @@
-use crate::fff::engine::NativeFffEngine;
-use crate::fff::find::find;
-use crate::fff::tests::{build_constraints, create_outside, create_workspace, format_path};
-use crate::fff::types::{FffFindRequest, NativeFffFindResult};
+use crate::fff::tests::{create_folder, create_workspace, format_path, run_find};
 
 #[test]
 fn find_files_pages_absolute_workspace_paths_before_outside_folders() {
@@ -9,41 +6,25 @@ fn find_files_pages_absolute_workspace_paths_before_outside_folders() {
         ("credential_resolver.py", "x\n"),
         ("nested/inner_resolver.py", "x\n"),
     ]);
-    let outside = create_outside(&[
+    let outside = create_folder(&[
         ("musicxml/xmlToM21.py", "x\n"),
         ("musicxml/notes.txt", "x\n"),
     ]);
     let (root, other) = (format_path(&workspace), format_path(&outside));
     let mixed = [format!("{other}/musicxml"), format!("{root}/nested")];
 
-    let first = find_page(&engine, "resolver", &mixed, 0);
-    let second = find_page(&engine, "xmltom21", &mixed, 0);
-    let glob = find_page(&engine, "notes", &[format!("{other}/**/*.txt")], 0);
-    let next = find_page(&engine, "", &mixed, 1);
+    let first = run_find(&engine, "resolver", &mixed, (0, 1));
+    let second = run_find(&engine, "xmltom21", &mixed, (0, 1));
+    let glob = run_find(&engine, "notes", &[format!("{other}/**/*.txt")], (0, 1));
+    let next = run_find(&engine, "", &mixed, (1, 1));
 
+    assert_eq!(first.matches[0].path, "nested/inner_resolver.py");
+    assert_eq!(first.next_offset, None);
     assert_eq!(
-        (first.0[0].0.as_str(), first.2),
-        ("nested/inner_resolver.py", None)
+        second.matches[0].path,
+        format!("{other}/musicxml/xmlToM21.py")
     );
-    assert_eq!(second.0[0].0, format!("{other}/musicxml/xmlToM21.py"));
-    assert_eq!(glob.0[0].0, format!("{other}/musicxml/notes.txt"));
-    assert_eq!((next.0[0].0.starts_with(&other), next.1), (true, 3));
-}
-
-fn find_page(
-    engine: &NativeFffEngine,
-    query: &str,
-    include: &[String],
-    offset: usize,
-) -> NativeFffFindResult {
-    let mut constraints = build_constraints();
-    constraints.include = include.to_vec();
-    let request = FffFindRequest {
-        query: query.to_owned(),
-        constraints,
-        kind: "file".to_owned(),
-        offset,
-        limit: 1,
-    };
-    find(&engine.inner, request).unwrap()
+    assert_eq!(glob.matches[0].path, format!("{other}/musicxml/notes.txt"));
+    assert!(next.matches[0].path.starts_with(&other));
+    assert_eq!(next.total_matches, 3);
 }

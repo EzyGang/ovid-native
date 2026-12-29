@@ -1,24 +1,19 @@
 use std::fs;
 
-use ovid_native_core::{Workspace, WorkspacePolicy, compute_sha256};
+use ovid_native_core::{WorkspacePolicy, compute_sha256};
 
+use crate::files::hashline::types::{HashlineOperation, HashlineSection};
 use crate::files::{EditPolicy, FilesState};
-use crate::workspace::hashline_types::{HashlineOperation, HashlineSection};
+use crate::workspace::tests::create_workspace;
 use crate::workspace::{EditResult, WorkspaceError, read_file};
 
-fn build_register_operation(kind: &str, line: usize, hash: &str) -> HashlineOperation {
-    let ranged = kind == "cut_range";
-    HashlineOperation {
-        kind: kind.to_owned(),
-        start: Some(line),
-        start_hash: Some(hash.to_owned()),
-        end: ranged.then_some(line),
-        end_hash: ranged.then(|| hash.to_owned()),
-        body: Vec::new(),
-        register: Some("moved".to_owned()),
-        destination: None,
-    }
-}
+mod change;
+mod hashline;
+mod hashline_rejection;
+mod observation_carry;
+mod patch_paths;
+mod replace;
+mod workflow;
 
 fn apply_register_operation(
     files: &FilesState,
@@ -27,7 +22,17 @@ fn apply_register_operation(
     line: usize,
 ) -> Result<EditResult, WorkspaceError> {
     let read = read_file(files.workspace(), path, &[], None)?;
-    let operation = build_register_operation(kind, line, &read.lines[line - 1].short_hash);
+    let hash = read.lines[line - 1].short_hash.clone();
+    let is_range = kind == "cut_range";
+    let operation = HashlineOperation {
+        kind: kind.to_owned(),
+        start: Some(line),
+        start_hash: Some(hash.clone()),
+        end: is_range.then_some(line),
+        end_hash: is_range.then_some(hash),
+        register: Some("moved".to_owned()),
+        ..HashlineOperation::default()
+    };
     let context = files.capture_mutation(Some("hashline".to_owned()))?;
     files.apply_hashline(
         &[HashlineSection {
@@ -41,10 +46,8 @@ fn apply_register_operation(
 
 #[test]
 fn named_registers_persist_across_calls_until_the_files_state_closes() {
-    let root = tempfile::tempdir().expect("workspace");
-    fs::write(root.path().join("source.txt"), "keep\nmove\n").expect("source");
-    fs::write(root.path().join("target.txt"), "target\n").expect("target");
-    let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
+    let (root, workspace) =
+        create_workspace(&[("source.txt", "keep\nmove\n"), ("target.txt", "target\n")]);
     let files = FilesState::new(workspace.clone());
 
     apply_register_operation(&files, "source.txt", "cut_range", 2).expect("cut");
@@ -66,8 +69,7 @@ fn named_registers_persist_across_calls_until_the_files_state_closes() {
 
 #[test]
 fn edit_mode_and_edit_policy_changes_do_not_open_the_workspace_lock() {
-    let root = tempfile::tempdir().expect("workspace");
-    let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
+    let (_root, workspace) = create_workspace(&[]);
     let digest = compute_sha256(workspace.root().to_string_lossy().as_bytes());
     let lock = std::env::temp_dir().join(format!("ovid-native-workspace-{digest}.lock"));
     let files = FilesState::new(workspace.clone());
@@ -100,8 +102,7 @@ fn edit_mode_and_edit_policy_changes_do_not_open_the_workspace_lock() {
 
 #[test]
 fn edit_modes_require_registration_and_an_open_workspace() {
-    let root = tempfile::tempdir().expect("workspace");
-    let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
+    let (_root, workspace) = create_workspace(&[]);
     let files = FilesState::new(workspace.clone());
 
     let unregistered = files.set_edit_mode("example.mode");

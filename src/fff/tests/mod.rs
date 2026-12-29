@@ -1,23 +1,24 @@
 use std::fs;
 
-use ovid_native_core::Workspace;
+use ovid_native_core::{Cancellation, Workspace};
 use tempfile::TempDir;
 
-use crate::fff::engine::NativeFffEngine;
+use crate::fff::FffError;
+use crate::fff::engine::FffEngine;
 use crate::fff::find::find;
 use crate::fff::grep::grep;
-use crate::fff::multi_grep::grep_multiple;
 use crate::fff::types::{
-    FffConfig, FffConstraints, FffFindRequest, FffGrepRequest, FffLimits, FffMultiGrepRequest,
+    FffConfig, FffConstraints, FffFindRequest, FffFindResult, FffGrepOptions, FffGrepRequest,
+    FffGrepResult, FffLimits,
 };
 
 mod find_routes;
 mod grep_routes;
 mod update;
 
-pub(super) fn create_engine(root: &str) -> NativeFffEngine {
-    NativeFffEngine::new(
-        Workspace::new(root, None).unwrap(),
+fn create_engine(root: &TempDir) -> FffEngine {
+    FffEngine::new(
+        Workspace::new(root.path().to_str().unwrap(), None).unwrap(),
         FffConfig {
             watch: false,
             enable_content_indexing: true,
@@ -39,22 +40,15 @@ pub(super) fn create_engine(root: &str) -> NativeFffEngine {
     .unwrap()
 }
 
-pub(super) fn build_constraints() -> FffConstraints {
-    FffConstraints {
-        include: vec![],
-        exclude: vec![],
-        git_status: None,
-    }
-}
-
-pub(super) fn create_workspace(files: &[(&str, &str)]) -> (TempDir, NativeFffEngine) {
-    let workspace = create_outside(files);
-    let engine = create_engine(workspace.path().to_str().unwrap());
-    engine.inner.wait_ready(10.0).unwrap();
+/// Returns a folder with `files` and an engine with a complete index of the folder.
+fn create_workspace(files: &[(&str, &str)]) -> (TempDir, FffEngine) {
+    let workspace = create_folder(files);
+    let engine = create_engine(&workspace);
+    engine.wait_ready(10.0).unwrap();
     (workspace, engine)
 }
 
-pub(super) fn create_outside(files: &[(&str, &str)]) -> TempDir {
+fn create_folder(files: &[(&str, &str)]) -> TempDir {
     let directory = TempDir::new().unwrap();
     for (path, text) in files {
         let path = directory.path().join(path);
@@ -64,95 +58,63 @@ pub(super) fn create_outside(files: &[(&str, &str)]) -> TempDir {
     directory
 }
 
-pub(super) fn format_path(directory: &TempDir) -> String {
+fn build_options(include: &[String]) -> FffGrepOptions {
+    FffGrepOptions {
+        constraints: FffConstraints {
+            include: include.to_vec(),
+            ..FffConstraints::default()
+        },
+        smart_case: true,
+        file_offset: 0,
+        limit: 20,
+        matches_per_file: 10,
+        context_before: 0,
+        context_after: 1,
+        max_file_bytes: 1024,
+        timeout_seconds: 5.0,
+        classify_definitions: false,
+    }
+}
+
+fn run_grep(
+    engine: &FffEngine,
+    query: &str,
+    mode: &str,
+    options: FffGrepOptions,
+) -> Result<FffGrepResult, FffError> {
+    let request = FffGrepRequest {
+        query: query.to_owned(),
+        mode: mode.to_owned(),
+        options,
+    };
+    grep(engine, &request, &Cancellation::new())
+}
+
+fn run_find(
+    engine: &FffEngine,
+    query: &str,
+    include: &[String],
+    (offset, limit): (usize, usize),
+) -> FffFindResult {
+    let request = FffFindRequest {
+        query: query.to_owned(),
+        constraints: build_options(include).constraints,
+        kind: "file".to_owned(),
+        offset,
+        limit,
+    };
+    find(engine, &request).unwrap()
+}
+
+fn format_path(directory: &TempDir) -> String {
     directory.path().display().to_string().replace('\\', "/")
 }
 
 #[test]
 fn close_prevents_starting_an_index() {
     let directory = TempDir::new().unwrap();
-    let engine = create_engine(directory.path().to_str().unwrap());
-    engine.inner.close().unwrap();
+    let engine = create_engine(&directory);
+    engine.close().unwrap();
 
-    assert!(engine.inner.start().is_err());
-}
-
-#[test]
-fn indexes_and_searches_paths_and_content() {
-    let directory = TempDir::new().unwrap();
-    fs::write(
-        directory.path().join("credential_resolver.py"),
-        "class CredentialResolver:\n    pass\n",
-    )
-    .unwrap();
-    let engine = create_engine(directory.path().to_str().unwrap());
-    engine.inner.wait_ready(10.0).unwrap();
-
-    let found = find(
-        &engine.inner,
-        FffFindRequest {
-            query: "credentail resolver".to_owned(),
-            constraints: build_constraints(),
-            kind: "file".to_owned(),
-            offset: 0,
-            limit: 20,
-        },
-    )
-    .unwrap();
-    assert_eq!(found.0[0].0, "credential_resolver.py");
-
-    let result = grep(
-        &engine.inner,
-        FffGrepRequest {
-            query: "CredentialResolver".to_owned(),
-            constraints: build_constraints(),
-            mode: "plain".to_owned(),
-            smart_case: true,
-            file_offset: 0,
-            limit: 20,
-            matches_per_file: 10,
-            context_before: 0,
-            context_after: 0,
-            max_file_bytes: 1024,
-            timeout_seconds: 5.0,
-            classify_definitions: true,
-        },
-        Default::default(),
-    )
-    .unwrap();
-    assert_eq!(result.0[0].0, "credential_resolver.py");
-    assert!(result.0[0].9);
-}
-
-#[test]
-fn multi_grep_treats_patterns_as_literals() {
-    let directory = TempDir::new().unwrap();
-    fs::write(
-        directory.path().join("names.txt"),
-        "credential_resolver\nCredentialResolver\na+b\n",
-    )
-    .unwrap();
-    let engine = create_engine(directory.path().to_str().unwrap());
-    engine.inner.wait_ready(10.0).unwrap();
-
-    let result = grep_multiple(
-        &engine.inner,
-        FffMultiGrepRequest {
-            patterns: vec!["credential_resolver".to_owned(), "a+b".to_owned()],
-            constraints: build_constraints(),
-            smart_case: true,
-            file_offset: 0,
-            limit: 20,
-            matches_per_file: 10,
-            context_before: 0,
-            context_after: 0,
-            max_file_bytes: 1024,
-            timeout_seconds: 5.0,
-            classify_definitions: false,
-        },
-        Default::default(),
-    )
-    .unwrap();
-
-    assert_eq!(result.0.len(), 2);
+    assert!(engine.start().is_err());
 }

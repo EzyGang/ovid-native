@@ -3,10 +3,10 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from ovid_core.runtime.context import RunContext
 from ovid_core.services import AgentServices
-from ovid_core.tools.base import ToolExecutionContext
 from pytest_mock import MockerFixture
+from shell_support import build_context
+from tool_support import create_source_toolset
 
 from ovid_native.fff import FffByteRange, FffCapability, FffConfigurationError, FffGrepMatch, FffGrepResult
 from ovid_native.fff.models import FffGrepToolRequest, FffMultiGrepToolRequest
@@ -15,26 +15,17 @@ from ovid_native.files.edit_modes import EditMode
 from ovid_native.workspace.service import NativeWorkspaceSession, create_workspace_binding
 
 
-def create_tool_context() -> ToolExecutionContext[None]:
-    return ToolExecutionContext(run=cast('RunContext[None]', None), tool_call_id='call-1')
-
-
 def test_source_toolset_captures_plain_context_and_rejects_approximate_hashline(tmp_path: Path) -> None:
     async def run() -> None:
         (tmp_path / 'variants.txt').write_text('before\ncredential_resolver\nafter\na+b\n')
         workspace = NativeWorkspaceSession(root=tmp_path, edit_mode=EditMode.APPLY_PATCH)
         await workspace.fff.start()
         await workspace.fff.wait_ready(timeout_seconds=10.0)
-        toolset = FffSourceToolset[None](
-            provider=workspace.fff,
-            state=workspace.edit_mode,
-            observations=workspace.observations,
-            tools={FffGrepTool: {}, FffMultiGrepTool: {}},
-        )
-        run_context = cast('RunContext[None]', None)
+        toolset = create_source_toolset(FffSourceToolset, workspace, workspace.fff, FffGrepTool, FffMultiGrepTool)
+        run_context = build_context().run
         grep, multi = await toolset.get_tools(run_context)
         plain = await grep.execute(
-            create_tool_context(),
+            build_context(),
             FffGrepToolRequest(
                 query='credential_resolver',
                 mode='plain',
@@ -42,14 +33,14 @@ def test_source_toolset_captures_plain_context_and_rejects_approximate_hashline(
                 context_after=1,
             ),
         )
-        literal = await multi.execute(create_tool_context(), FffMultiGrepToolRequest(patterns=('a+b',)))
+        literal = await multi.execute(build_context(), FffMultiGrepToolRequest(patterns=('a+b',)))
         assert plain.content['result']['matches'][0]['line'] == 'credential_resolver'
         assert literal.content['result']['matches'][0]['line'] == 'a+b'
 
         workspace.edit_mode.set(EditMode.HASHLINE)
         hashline_grep = (await toolset.get_tools(run_context))[0]
         approximate = await hashline_grep.execute(
-            create_tool_context(),
+            build_context(),
             FffGrepToolRequest(query='credential_resolve', mode='fuzzy'),
         )
         assert '[uneditable: FFF match is approximate' in cast(str, approximate.content)
@@ -64,15 +55,10 @@ def test_hashline_grep_tags_a_match_after_multibyte_text(tmp_path: Path) -> None
         workspace = NativeWorkspaceSession(root=tmp_path, edit_mode=EditMode.HASHLINE)
         await workspace.fff.start()
         await workspace.fff.wait_ready(timeout_seconds=10.0)
-        toolset = FffSourceToolset[None](
-            provider=workspace.fff,
-            state=workspace.edit_mode,
-            observations=workspace.observations,
-            tools={FffGrepTool: {}},
-        )
-        grep = (await toolset.get_tools(cast('RunContext[None]', None)))[0]
+        toolset = create_source_toolset(FffSourceToolset, workspace, workspace.fff, FffGrepTool)
+        [grep] = await toolset.get_tools(build_context().run)
 
-        result = await grep.execute(create_tool_context(), FffGrepToolRequest(query='REP', mode='plain'))
+        result = await grep.execute(build_context(), FffGrepToolRequest(query='REP', mode='plain'))
 
         assert cast(str, result.content).splitlines()[1].endswith('|éé = REP')
         await workspace.close()
@@ -102,17 +88,12 @@ def test_exact_provider_match_requires_a_current_absolute_source_span(
         )
         provider.close = mocker.AsyncMock()
         workspace = NativeWorkspaceSession(root=tmp_path, fff_provider=provider, edit_mode=EditMode.HASHLINE)
-        toolset = FffSourceToolset[None](
-            provider=provider,
-            state=workspace.edit_mode,
-            observations=workspace.observations,
-            tools={FffGrepTool: {}},
-        )
-        grep = (await toolset.get_tools(cast('RunContext[None]', None)))[0]
+        toolset = create_source_toolset(FffSourceToolset, workspace, provider, FffGrepTool)
+        [grep] = await toolset.get_tools(build_context().run)
 
-        current = await grep.execute(create_tool_context(), FffGrepToolRequest(query='et'))
-        wrong_offset = await grep.execute(create_tool_context(), FffGrepToolRequest(query='et'))
-        no_span = await grep.execute(create_tool_context(), FffGrepToolRequest(query='et'))
+        current = await grep.execute(build_context(), FffGrepToolRequest(query='et'))
+        wrong_offset = await grep.execute(build_context(), FffGrepToolRequest(query='et'))
+        no_span = await grep.execute(build_context(), FffGrepToolRequest(query='et'))
 
         assert cast(str, current.content).splitlines()[1].endswith('|beta')
         assert '[uneditable: source evidence has an invalid UTF-8 span' in cast(str, wrong_offset.content)
@@ -154,21 +135,19 @@ def test_hashline_grep_content_reports_fallbacks_incomplete_indexes_and_paginati
         provider.grep = mocker.AsyncMock(side_effect=(page, fallback))
         provider.close = mocker.AsyncMock()
         workspace = NativeWorkspaceSession(root=tmp_path, fff_provider=provider, edit_mode=EditMode.HASHLINE)
-        toolset = FffSourceToolset[None](
-            provider=provider,
-            state=workspace.edit_mode,
-            observations=workspace.observations,
-            tools={FffGrepTool: {}},
-        )
-        grep = (await toolset.get_tools(cast('RunContext[None]', None)))[0]
+        toolset = create_source_toolset(FffSourceToolset, workspace, provider, FffGrepTool)
+        [grep] = await toolset.get_tools(build_context().run)
 
-        paged = await grep.execute(create_tool_context(), FffGrepToolRequest(query='beta'))
-        fell_back = await grep.execute(create_tool_context(), FffGrepToolRequest(query='btea'))
+        paged = await grep.execute(build_context(), FffGrepToolRequest(query='beta'))
+        fell_back = await grep.execute(build_context(), FffGrepToolRequest(query='btea'))
 
         assert cast(str, paged.content).split('\n\n')[-1].splitlines() == [
             'Incomplete: the file index is still building, so some files were not searched.',
             'More files may match: continue with file_offset=3.',
         ]
+        # A rendered result keeps its data in the metadata and out of the text that the model gets.
+        assert paged.metadata['result']['next_file_offset'] == 3
+        assert 'next_file_offset' not in cast(str, paged.content)
         assert fell_back.content == (
             'No matches (1 files searched).\n'
             'No plain matches, so fuzzy matching was used.\n'
@@ -212,7 +191,7 @@ def test_capability_omits_disabled_tools_and_instructions(tmp_path: Path) -> Non
     ).bind(services)
     assert grep_only.contributions.tools == ()
     assert [toolset.id for toolset in grep_only.contributions.toolsets] == ['ovid_native.fff.source']
-    run_context = cast('RunContext[None]', None)
+    run_context = build_context().run
     grep_tools = asyncio.run(grep_only.contributions.toolsets[0].get_tools(run_context))
     assert [tool.id for tool in grep_tools] == ['ovid_native.fff.grep']
     multi_only: FffCapability[None] = FffCapability(

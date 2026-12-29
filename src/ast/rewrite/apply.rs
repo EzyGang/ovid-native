@@ -1,15 +1,14 @@
 use std::path::Path;
-use std::sync::Arc;
 
 use ovid_native_core::Cancellation;
 
 use crate::ast::AstError;
-use crate::ast::types::{ApplyResult, FileChange, RewriteComputation};
+use crate::ast::types::{ApplyResult, RewriteComputation};
 use crate::workspace::{WorkspaceError, preflight_write, replace_file};
 
-pub fn apply(
+pub(crate) fn apply(
     root: &Path,
-    computation: Arc<RewriteComputation>,
+    computation: &RewriteComputation,
     cancellation: &Cancellation,
 ) -> Result<ApplyResult, AstError> {
     if computation.root != root {
@@ -70,15 +69,8 @@ pub fn apply(
         applied.push(file.path.clone());
     }
 
-    let files = computation.files.iter().map(build_file_change).collect();
-    Ok((files, computation.total_replacements))
-}
-
-fn build_file_change(file: &crate::ast::types::FileComputation) -> FileChange {
-    (
-        file.path.clone(),
-        file.original_sha256.clone(),
-        file.updated_sha256.clone(),
-        file.replacements,
-    )
+    Ok(ApplyResult {
+        files: computation.list_changes(),
+        total_replacements: computation.total_replacements,
+    })
 }

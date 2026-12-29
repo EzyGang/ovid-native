@@ -97,7 +97,18 @@ class WorkspacePartialCommitError(WorkspaceError):
         self.pending = pending
 
 
-_ERROR_TRANSLATOR = NativeErrorTranslator(
+class _WorkspaceErrorTranslator(NativeErrorTranslator[WorkspaceError]):
+    def __call__(self, error: Exception) -> WorkspaceError:
+        if isinstance(error, _native.NativeWorkspacePartialCommitError):
+            _, landed, pending, _ = error.args
+            return WorkspacePartialCommitError(landed=tuple(landed), pending=tuple(pending))
+        if isinstance(error, _native.NativeWorkspaceHashlineRejectedError):
+            message, path, tag, rows = error.args
+            return WorkspaceHashlineRejectedError(message, path=path, tag=tag, rows=tuple(rows))
+        return super().__call__(error)
+
+
+_ERROR_TRANSLATOR = _WorkspaceErrorTranslator(
     {
         _native.NativeWorkspaceReadError: WorkspaceReadError,
         _native.NativeWorkspaceEncodingError: WorkspaceEncodingError,
@@ -110,8 +121,8 @@ _ERROR_TRANSLATOR = NativeErrorTranslator(
         _native.NativeWorkspaceStaleError: WorkspaceStaleError,
         _native.NativeWorkspaceEditModeError: WorkspaceEditModeError,
         _native.NativeWorkspacePatchError: WorkspacePatchError,
-        _native.NativeWorkspacePartialCommitError: WorkspaceError,
-        _native.NativeWorkspaceHashlineRejectedError: WorkspaceError,
+        _native.NativeWorkspacePartialCommitError: WorkspacePartialCommitError,
+        _native.NativeWorkspaceHashlineRejectedError: WorkspaceHashlineRejectedError,
         _native.NativeWorkspaceWriteError: WorkspaceWriteError,
         _native.NativeWorkspacePathError: WorkspacePathError,
         _native.NativeWorkspaceClosedError: WorkspaceClosedError,
@@ -120,10 +131,4 @@ _ERROR_TRANSLATOR = NativeErrorTranslator(
 
 
 def translate_native_workspace_error(error: Exception) -> WorkspaceError:
-    if isinstance(error, _native.NativeWorkspacePartialCommitError):
-        _, landed, pending, _ = error.args
-        return WorkspacePartialCommitError(landed=tuple(landed), pending=tuple(pending))
-    if isinstance(error, _native.NativeWorkspaceHashlineRejectedError):
-        message, path, tag, rows = error.args
-        return WorkspaceHashlineRejectedError(message, path=path, tag=tag, rows=tuple(rows))
     return _ERROR_TRANSLATOR(error)

@@ -99,122 +99,59 @@ def test_provider_observations_map_absolute_paths_inside_and_outside_the_root(
 
 
 def test_provider_observations_reject_invalid_or_stale_evidence(mocker: MockerFixture) -> None:
+    current = _build_read_result()
+    changed = _build_read_result(lines=(WorkspaceRenderedLine(line_number=1, short_hash='11', text='changed'),))
+    utf = _build_read_result(
+        receipt=_build_receipt(digest=sha256('é'.encode()).hexdigest()),
+        lines=(WorkspaceRenderedLine(line_number=1, short_hash='22', text='é'),),
+        total_bytes=5,
+        serialization=WorkspaceTextSerialization(bom=True, line_ending='lf', terminal_newline=False),
+    )
+    paths, stale, missing = WorkspacePathError, WorkspaceStaleError, WorkspaceObservationNotFoundError
+    incomplete = 'Complete source evidence is unavailable'
+    # The file that the provider returns, the claim that is not the default one, and the error.
+    cases = (
+        (current, {'path': 'C:source.py'}, paths, 'remain relative|identify a file'),
+        (current, {'path': '../source.py'}, paths, 'remain relative|identify a file'),
+        (current, {'path': '.'}, paths, 'remain relative|identify a file'),
+        (_build_read_result(path='other.py'), {}, stale, 'mismatched canonical path'),
+        (
+            _build_read_result(receipt=_build_receipt(path='./source.py')),
+            {},
+            stale,
+            'non-canonical observation path',
+        ),
+        (current, {'claims': ((1, 'alpha'), (1, 'alpha'))}, missing, 'duplicate lines'),
+        (current, {'spans': ((2, 5, 1, 0),)}, missing, 'invalid span'),
+        (changed, {}, stale, 'changed before presentation'),
+        (_build_read_result(complete=False), {'complete_presentation': True}, missing, incomplete),
+        (_build_read_result(total_lines=2), {}, missing, incomplete),
+        (_build_read_result(serialization=None), {}, missing, incomplete),
+        (
+            _build_read_result(receipt=_build_receipt(digest='d' * 64)),
+            {},
+            stale,
+            'Complete source identity changed',
+        ),
+        (utf, {'claims': ((1, 'é'),), 'spans': ((1, 4, 1, 5),)}, missing, 'invalid UTF-8 span'),
+        (_build_read_result(receipt=None, editable=False), {}, missing, 'returned no observation'),
+    )
+
     async def run() -> None:
         files = mocker.Mock()
-        files.read_file = mocker.AsyncMock(return_value=_build_read_result())
+        files.read_file = mocker.AsyncMock()
         service = ProviderWorkspaceObservationService(files, session_id=WorkspaceSessionId('outer'))
+        claim = {'path': 'source.py', 'claims': ((1, 'alpha'),), 'spans': (), 'complete_presentation': False}
+        for result, fields, error, message in cases:
+            files.read_file.return_value = result
+            with pytest.raises(error, match=message):
+                await service.observe_claims(**{**claim, **fields})
 
+        uneditable = await service.observe_file(WorkspaceObservationRequest(path='source.py', visible_ranges=()))
+        assert (uneditable.observation, uneditable.editable) == (None, False)
         with pytest.raises(WorkspaceStaleError, match='cannot validate revision'):
             await service.observe_file(
                 WorkspaceObservationRequest(path='source.py', expected_revision='old', visible_ranges=())
-            )
-        for path in ('C:source.py', '../source.py', '.'):
-            with pytest.raises(WorkspacePathError, match='remain relative|identify a file'):
-                await service.observe_claims(
-                    path=path,
-                    claims=((1, 'alpha'),),
-                    spans=(),
-                    complete_presentation=False,
-                )
-
-        files.read_file.return_value = _build_read_result(path='other.py')
-        with pytest.raises(WorkspaceStaleError, match='mismatched canonical path'):
-            await service.observe_claims(
-                path='source.py',
-                claims=((1, 'alpha'),),
-                spans=(),
-                complete_presentation=False,
-            )
-
-        files.read_file.return_value = _build_read_result(receipt=_build_receipt(path='./source.py'))
-        with pytest.raises(WorkspaceStaleError, match='non-canonical observation path'):
-            await service.observe_claims(
-                path='source.py',
-                claims=((1, 'alpha'),),
-                spans=(),
-                complete_presentation=False,
-            )
-
-        files.read_file.return_value = _build_read_result()
-        with pytest.raises(WorkspaceObservationNotFoundError, match='duplicate lines'):
-            await service.observe_claims(
-                path='source.py',
-                claims=((1, 'alpha'), (1, 'alpha')),
-                spans=(),
-                complete_presentation=False,
-            )
-        with pytest.raises(WorkspaceObservationNotFoundError, match='invalid span'):
-            await service.observe_claims(
-                path='source.py',
-                claims=((1, 'alpha'),),
-                spans=((2, 5, 1, 0),),
-                complete_presentation=False,
-            )
-
-        files.read_file.return_value = _build_read_result(
-            lines=(WorkspaceRenderedLine(line_number=1, short_hash='11', text='changed'),)
-        )
-        with pytest.raises(WorkspaceStaleError, match='changed before presentation'):
-            await service.observe_claims(
-                path='source.py',
-                claims=((1, 'alpha'),),
-                spans=(),
-                complete_presentation=False,
-            )
-
-        files.read_file.return_value = _build_read_result(complete=False)
-        with pytest.raises(WorkspaceObservationNotFoundError, match='Complete source evidence is unavailable'):
-            await service.observe_claims(
-                path='source.py',
-                claims=((1, 'alpha'),),
-                spans=(),
-                complete_presentation=True,
-            )
-        for incomplete in (_build_read_result(total_lines=2), _build_read_result(serialization=None)):
-            files.read_file.return_value = incomplete
-            with pytest.raises(WorkspaceObservationNotFoundError, match='Complete source evidence is unavailable'):
-                await service.observe_claims(
-                    path='source.py',
-                    claims=((1, 'alpha'),),
-                    spans=(),
-                    complete_presentation=False,
-                )
-
-        files.read_file.return_value = _build_read_result(receipt=_build_receipt(digest='d' * 64))
-        with pytest.raises(WorkspaceStaleError, match='Complete source identity changed'):
-            await service.observe_claims(
-                path='source.py',
-                claims=((1, 'alpha'),),
-                spans=(),
-                complete_presentation=False,
-            )
-
-        utf_line = WorkspaceRenderedLine(line_number=1, short_hash='22', text='é')
-        utf_receipt = _build_receipt(digest=sha256('é'.encode()).hexdigest())
-        files.read_file.return_value = _build_read_result(
-            receipt=utf_receipt,
-            lines=(utf_line,),
-            total_bytes=5,
-            serialization=WorkspaceTextSerialization(bom=True, line_ending='lf', terminal_newline=False),
-        )
-        with pytest.raises(WorkspaceObservationNotFoundError, match='invalid UTF-8 span'):
-            await service.observe_claims(
-                path='source.py',
-                claims=((1, 'é'),),
-                spans=((1, 4, 1, 5),),
-                complete_presentation=False,
-            )
-
-        files.read_file.return_value = _build_read_result(receipt=None, editable=False)
-        uneditable = await service.observe_file(WorkspaceObservationRequest(path='source.py', visible_ranges=()))
-        assert uneditable.observation is None
-        assert uneditable.editable is False
-        with pytest.raises(WorkspaceObservationNotFoundError, match='returned no observation'):
-            await service.observe_claims(
-                path='source.py',
-                claims=((1, 'alpha'),),
-                spans=(),
-                complete_presentation=False,
             )
         with pytest.raises(WorkspaceObservationNotFoundError, match='was not retained'):
             await service.resolve_observation('source.py', 'ffff')

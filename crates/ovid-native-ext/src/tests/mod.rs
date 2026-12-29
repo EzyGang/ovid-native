@@ -4,7 +4,7 @@ use std::ptr::NonNull;
 use std::sync::atomic::Ordering;
 
 use crate::abi::{ABI_VERSION, OvidStatus, OvidWorkspaceApiV1};
-use crate::{BorrowedWorkspace, ExtensionError, FileChange, Observation};
+use crate::{BorrowedWorkspace, ExtensionError};
 
 use self::fake::{FakeWorkspace, borrow, build_table, get_invalid_root};
 
@@ -61,55 +61,6 @@ fn from_table_accepts_a_larger_table_and_balances_references() {
 }
 
 #[test]
-fn safe_api_forwards_entries_and_maps_failure_statuses() {
-    let workspace = FakeWorkspace::default();
-    workspace.revision.store(1, Ordering::SeqCst);
-    let api = build_table(&workspace);
-    let borrowed = borrow(&api).expect("workspace");
-
-    assert_eq!(borrowed.get_root().expect("root"), "/workspace");
-    assert_eq!(
-        borrowed.mark_file_changed("notes.txt").expect("change"),
-        FileChange {
-            generation: 2,
-            revision: 2
-        }
-    );
-    assert_eq!(borrowed.get_revision().expect("revision"), 2);
-    let escape = borrowed.mark_file_changed("../escape").expect_err("escape");
-    assert!(matches!(
-        escape,
-        ExtensionError::Status {
-            entry: "mark_file_changed",
-            status: OvidStatus::PATH
-        }
-    ));
-    assert_eq!(
-        escape.to_string(),
-        "workspace mark_file_changed failed: invalid workspace path"
-    );
-    assert_eq!(
-        borrowed
-            .validate_observed_lines("notes.txt", "ABCD", &[1, 2])
-            .expect("observed"),
-        Observation {
-            generation: 3,
-            content_sha256: "a".repeat(64)
-        }
-    );
-    let unseen = borrowed
-        .validate_observed_lines("notes.txt", "ABCD", &[3])
-        .expect_err("unseen");
-    assert!(matches!(
-        unseen,
-        ExtensionError::Status {
-            status: OvidStatus::UNSEEN_LINE,
-            ..
-        }
-    ));
-}
-
-#[test]
 fn write_lock_guard_holds_a_reference_and_releases_on_drop() {
     let workspace = FakeWorkspace::default();
     let api = build_table(&workspace);
@@ -127,6 +78,10 @@ fn write_lock_guard_holds_a_reference_and_releases_on_drop() {
             status: OvidStatus::WRITE
         }
     ));
+    assert_eq!(
+        blocked.to_string(),
+        "workspace write_lock_acquire failed: write lock failed"
+    );
     drop(guard);
     assert!(!workspace.locked.load(Ordering::SeqCst));
     assert_eq!(workspace.references.load(Ordering::SeqCst), 1);

@@ -6,145 +6,139 @@ use pyo3::prelude::*;
 use crate::python_boundary::register_exports;
 use crate::workspace::python::NativeWorkspace;
 use crate::workspace::python::results::{
-    NativeDirectoryRead, NativeDirectoryTreeRead, NativeFileRead, NativeObservationReceipt,
-    NativeObservedSource, convert_native_lines, convert_native_receipt,
+    NativeObservationReceipt, NativeRenderedLine, convert_lines, convert_receipt,
 };
 use crate::workspace::{
-    ReadExtent, RehydrationStatus, list_directory, observe_source_lines, read_bytes,
-    read_directory_tree, read_file, rehydrate_observation, resolve_observation,
-    validate_observed_lines,
+    RehydrationStatus, WorkspaceDirectoryRead, WorkspaceDirectoryTreeRead, WorkspaceFileRead,
+    list_directory, observe_source_lines, read_bytes, read_directory_tree, read_file,
+    rehydrate_observation, resolve_observation, validate_observed_lines,
 };
 
 #[pyfunction]
 fn read_workspace_file(
     py: Python<'_>,
-    workspace: PyRef<'_, NativeWorkspace>,
-    path: String,
+    workspace: &NativeWorkspace,
+    path: &str,
     ranges: Vec<(usize, Option<usize>)>,
     max_rendered: Option<u64>,
-) -> PyResult<NativeFileRead> {
-    workspace.run(py, move |workspace| {
-        let ranges = ranges
-            .into_iter()
-            .map(|(start, end)| LineRange {
-                start,
-                end: end.unwrap_or(usize::MAX),
-            })
-            .collect::<Vec<_>>();
-        read_file(&workspace, &path, &ranges, max_rendered)
+) -> PyResult<WorkspaceFileRead> {
+    let ranges = ranges
+        .into_iter()
+        .map(|(start, end)| LineRange {
+            start,
+            end: end.unwrap_or(usize::MAX),
+        })
+        .collect::<Vec<_>>();
+    workspace.run(py, |workspace| {
+        read_file(workspace, path, &ranges, max_rendered)
     })
 }
 
 #[pyfunction]
 fn read_workspace_bytes(
     py: Python<'_>,
-    workspace: PyRef<'_, NativeWorkspace>,
-    path: String,
+    workspace: &NativeWorkspace,
+    path: &str,
     max_bytes: u64,
     prefix: bool,
 ) -> PyResult<(String, Cow<'static, [u8]>, u64)> {
-    workspace.run(py, move |workspace| {
-        let extent = if prefix {
-            ReadExtent::Prefix { max_bytes }
-        } else {
-            ReadExtent::Complete { max_bytes }
-        };
-        read_bytes(&workspace, &path, extent)
-            .map(|read| (read.path, Cow::Owned(read.bytes), read.size))
-    })
+    workspace
+        .run(py, |workspace| {
+            read_bytes(workspace, path, max_bytes, prefix)
+        })
+        .map(|read| (read.path, Cow::Owned(read.bytes), read.size))
 }
 
 #[pyfunction]
 fn list_workspace_directory(
     py: Python<'_>,
-    workspace: PyRef<'_, NativeWorkspace>,
-    path: String,
+    workspace: &NativeWorkspace,
+    path: &str,
     depth: usize,
-) -> PyResult<NativeDirectoryRead> {
-    workspace.run(py, move |workspace| {
-        list_directory(&workspace, &path, depth)
-    })
+) -> PyResult<WorkspaceDirectoryRead> {
+    workspace.run(py, |workspace| list_directory(workspace, path, depth))
 }
 
 #[pyfunction]
 fn read_workspace_directory_tree(
     py: Python<'_>,
-    workspace: PyRef<'_, NativeWorkspace>,
-    path: String,
+    workspace: &NativeWorkspace,
+    path: &str,
     depth: usize,
     child_limit: usize,
-) -> PyResult<NativeDirectoryTreeRead> {
-    workspace.run(py, move |workspace| {
-        read_directory_tree(&workspace, &path, depth, child_limit)
+) -> PyResult<WorkspaceDirectoryTreeRead> {
+    workspace.run(py, |workspace| {
+        read_directory_tree(workspace, path, depth, child_limit)
     })
 }
 
 #[pyfunction]
 fn resolve_workspace_observation(
     py: Python<'_>,
-    workspace: PyRef<'_, NativeWorkspace>,
-    path: String,
-    tag: String,
+    workspace: &NativeWorkspace,
+    path: &str,
+    tag: &str,
 ) -> PyResult<NativeObservationReceipt> {
-    workspace.run(py, move |workspace| {
-        resolve_observation(&workspace, &path, &tag).map(convert_native_receipt)
-    })
+    workspace
+        .run(py, |workspace| resolve_observation(workspace, path, tag))
+        .map(convert_receipt)
 }
 
 #[pyfunction]
 fn validate_workspace_observed_lines(
     py: Python<'_>,
-    workspace: PyRef<'_, NativeWorkspace>,
-    path: String,
-    tag: String,
+    workspace: &NativeWorkspace,
+    path: &str,
+    tag: &str,
     lines: Vec<usize>,
 ) -> PyResult<NativeObservationReceipt> {
-    workspace.run(py, move |workspace| {
-        validate_observed_lines(&workspace, &path, &tag, &lines).map(convert_native_receipt)
-    })
+    workspace
+        .run(py, |workspace| {
+            validate_observed_lines(workspace, path, tag, &lines)
+        })
+        .map(convert_receipt)
 }
 
 #[pyfunction]
 fn observe_workspace_source_lines(
     py: Python<'_>,
-    workspace: PyRef<'_, NativeWorkspace>,
-    path: String,
+    workspace: &NativeWorkspace,
+    path: &str,
     claims: Vec<(usize, String)>,
     spans: Vec<(usize, usize, usize, usize)>,
     complete_presentation: bool,
-) -> PyResult<NativeObservedSource> {
-    workspace.run(py, move |workspace| {
-        observe_source_lines(&workspace, &path, &claims, &spans, complete_presentation).map(
-            |(receipt, lines)| -> NativeObservedSource {
-                (convert_native_receipt(receipt), convert_native_lines(lines))
-            },
-        )
-    })
+) -> PyResult<(NativeObservationReceipt, Vec<NativeRenderedLine>)> {
+    workspace
+        .run(py, |workspace| {
+            observe_source_lines(workspace, path, &claims, &spans, complete_presentation)
+        })
+        .map(|(receipt, lines)| (convert_receipt(receipt), convert_lines(lines)))
 }
 
 #[pyfunction]
 fn rehydrate_workspace_observation(
     py: Python<'_>,
-    workspace: PyRef<'_, NativeWorkspace>,
-    path: String,
-    content_sha256: String,
+    workspace: &NativeWorkspace,
+    path: &str,
+    content_sha256: &str,
     line_numbers: Vec<usize>,
     complete_presentation: bool,
 ) -> PyResult<&'static str> {
-    workspace.run(py, move |workspace| {
-        rehydrate_observation(
-            &workspace,
-            &path,
-            &content_sha256,
-            &line_numbers,
-            complete_presentation,
-        )
+    workspace
+        .run(py, |workspace| {
+            rehydrate_observation(
+                workspace,
+                path,
+                content_sha256,
+                &line_numbers,
+                complete_presentation,
+            )
+        })
         .map(|status| match status {
             RehydrationStatus::Restored => "restored",
             RehydrationStatus::Stale => "stale",
             RehydrationStatus::Skipped => "skipped",
         })
-    })
 }
 
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {

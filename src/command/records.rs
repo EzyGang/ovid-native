@@ -4,13 +4,15 @@ mod sampler;
 mod tests;
 
 use std::fs;
-use std::io::{self, ErrorKind, Write};
+use std::io::{self, ErrorKind};
 use std::path::Path;
 use std::sync::LazyLock;
 
 use ovid_native_process::{ProcessIdentity, read_boot_id};
 
-pub(crate) use reap::reap_orphans;
+use crate::workspace::write_synced_temporary;
+
+pub(crate) use reap::{ReapReport, ReapedProcess, reap_orphans};
 pub(crate) use sampler::{terminate, track};
 
 /// What owns a recorded process scope.
@@ -121,10 +123,7 @@ fn write_record(directory: &Path, record: &HostRecord) -> io::Result<()> {
         return remove_record(&path);
     }
     fs::create_dir_all(directory)?;
-    let mut temporary = tempfile::NamedTempFile::new_in(directory)?;
-    temporary.write_all(record.encode().as_bytes())?;
-    temporary.as_file().sync_all()?;
-    temporary
+    write_synced_temporary(directory, record.encode().as_bytes())?
         .persist(&path)
         .map(drop)
         .map_err(|error| error.error)

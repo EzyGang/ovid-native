@@ -1,5 +1,5 @@
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use fff_search::{
@@ -9,10 +9,11 @@ use ovid_native_core::Workspace;
 use pyo3::prelude::*;
 
 use crate::fff::FffError;
-use crate::fff::types::{FffConfig, FffLimits, NativeFffIndexStatus};
+use crate::fff::types::{FffConfig, FffIndexStatus, FffLimits};
 
+#[pyclass(frozen, name = "NativeFffEngine")]
 #[derive(Debug)]
-pub(crate) struct FffEngineState {
+pub(crate) struct FffEngine {
     pub workspace: Workspace,
     pub picker: SharedFilePicker,
     pub frecency: SharedFrecency,
@@ -23,13 +24,7 @@ pub(crate) struct FffEngineState {
     startup_lock: Mutex<()>,
 }
 
-#[pyclass(frozen)]
-#[derive(Clone, Debug)]
-pub(crate) struct NativeFffEngine {
-    pub(crate) inner: Arc<FffEngineState>,
-}
-
-impl NativeFffEngine {
+impl FffEngine {
     pub(crate) fn new(
         workspace: Workspace,
         config: FffConfig,
@@ -38,22 +33,18 @@ impl NativeFffEngine {
         validate_config(&config, &limits)?;
         workspace.ensure_open()?;
         Ok(Self {
-            inner: Arc::new(FffEngineState {
-                workspace,
-                picker: SharedFilePicker::default(),
-                frecency: SharedFrecency::default(),
-                config,
-                limits,
-                started: AtomicBool::new(false),
-                closed: AtomicBool::new(false),
-                startup_lock: Mutex::new(()),
-            }),
+            workspace,
+            picker: SharedFilePicker::default(),
+            frecency: SharedFrecency::default(),
+            config,
+            limits,
+            started: AtomicBool::new(false),
+            closed: AtomicBool::new(false),
+            startup_lock: Mutex::new(()),
         })
     }
-}
 
-impl FffEngineState {
-    pub(crate) fn start(&self) -> Result<NativeFffIndexStatus, FffError> {
+    pub(crate) fn start(&self) -> Result<FffIndexStatus, FffError> {
         let _startup_guard = self
             .startup_lock
             .lock()
@@ -84,10 +75,7 @@ impl FffEngineState {
         self.get_status()
     }
 
-    pub(crate) fn wait_ready(
-        &self,
-        timeout_seconds: f64,
-    ) -> Result<NativeFffIndexStatus, FffError> {
+    pub(crate) fn wait_ready(&self, timeout_seconds: f64) -> Result<FffIndexStatus, FffError> {
         self.start()?;
         let timeout = Duration::from_secs_f64(timeout_seconds);
 
@@ -101,29 +89,24 @@ impl FffEngineState {
         self.get_status()
     }
 
-    pub(crate) fn get_status(&self) -> Result<NativeFffIndexStatus, FffError> {
+    pub(crate) fn get_status(&self) -> Result<FffIndexStatus, FffError> {
         self.ensure_open()?;
-        if !self.started.load(Ordering::Acquire) {
-            return Ok((
-                "new".to_owned(),
-                0,
-                false,
-                self.config.watch,
-                self.config.enable_content_indexing,
-            ));
-        }
+        let (state, indexed_files) = if self.started.load(Ordering::Acquire) {
+            let progress = self.run_with_picker(|picker| Ok(picker.get_scan_progress()))?;
+            let complete = !progress.is_scanning && progress.is_warmup_complete;
+            let state = if complete { "ready" } else { "indexing" };
+            (state, progress.scanned_files_count)
+        } else {
+            ("new", 0)
+        };
 
-        let progress = self.run_with_picker(|picker| Ok(picker.get_scan_progress()))?;
-        let complete = !progress.is_scanning && progress.is_warmup_complete;
-        let state = if complete { "ready" } else { "indexing" };
-
-        Ok((
-            state.to_owned(),
-            progress.scanned_files_count,
-            complete,
-            self.config.watch,
-            self.config.enable_content_indexing,
-        ))
+        Ok(FffIndexStatus {
+            state,
+            indexed_files,
+            complete: state == "ready",
+            watch: self.config.watch,
+            content_indexing: self.config.enable_content_indexing,
+        })
     }
 
     pub(crate) fn run_with_picker<T, F>(&self, operation: F) -> Result<T, FffError>
@@ -171,7 +154,7 @@ impl FffEngineState {
         operation(picker)
     }
 
-    pub(crate) fn rescan(&self) -> Result<NativeFffIndexStatus, FffError> {
+    pub(crate) fn rescan(&self) -> Result<FffIndexStatus, FffError> {
         self.ensure_started()?;
         self.picker
             .trigger_full_rescan_async(&self.frecency)
@@ -204,9 +187,8 @@ impl FffEngineState {
 
     pub(crate) fn ensure_started(&self) -> Result<(), FffError> {
         self.ensure_open()?;
-        self.start()?;
         let status = self.wait_ready(self.config.initial_scan_timeout_seconds)?;
-        if status.0 != "ready" {
+        if !status.complete {
             return Err(FffError::IndexNotReady);
         }
 
@@ -223,7 +205,7 @@ impl FffEngineState {
     }
 }
 
-impl Drop for FffEngineState {
+impl Drop for FffEngine {
     fn drop(&mut self) {
         let _ = self.close();
     }

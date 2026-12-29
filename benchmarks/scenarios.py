@@ -6,24 +6,9 @@ from time import perf_counter
 
 from benchmarks.ast_scenarios import build_ast_benchmark_cases
 from benchmarks.fff_scenarios import build_fff_benchmark_cases
+from benchmarks.models import Measure, Scenario
 from benchmarks.search_scenarios import build_search_benchmark_cases
 from benchmarks.workspace_scenarios import build_workspace_benchmark_cases
-
-
-type Measure = Callable[[int], float]
-type AsyncMeasure = Callable[[Callable[[], Awaitable[object]]], Measure]
-type BenchmarkCase = tuple[str, str, str, Measure, int, str]
-type BenchmarkCases = tuple[tuple[BenchmarkCase, ...], Callable[[], None]]
-
-
-@dataclass(frozen=True, slots=True)
-class Scenario:
-    name: str
-    operation: str
-    purpose: str
-    measure: Callable[[int], float]
-    work_items: int
-    work_unit: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,7 +20,7 @@ class ScenarioSuite:
 def build_scenarios(fixture_root: Path, work_root: Path) -> ScenarioSuite:
     loop = asyncio.new_event_loop()
 
-    def build_async_measure(operation: Callable[[], Awaitable[object]]) -> Callable[[int], float]:
+    def build_async_measure(operation: Callable[[], Awaitable[object]]) -> Measure:
         def measure(loops: int) -> float:
             started = perf_counter()
             for _ in range(loops):
@@ -44,18 +29,13 @@ def build_scenarios(fixture_root: Path, work_root: Path) -> ScenarioSuite:
 
         return measure
 
-    benchmark_cases = [
-        Scenario(*case)
-        for case in (
-            *build_search_benchmark_cases(fixture_root, build_async_measure),
-            *build_ast_benchmark_cases(fixture_root, work_root, loop, build_async_measure),
-            *build_workspace_benchmark_cases(fixture_root, loop),
-        )
-    ]
+    cases = (
+        *build_search_benchmark_cases(fixture_root, build_async_measure),
+        *build_ast_benchmark_cases(fixture_root, work_root, loop, build_async_measure),
+        *build_workspace_benchmark_cases(fixture_root, loop),
+    )
     fff_cases, close = build_fff_benchmark_cases(fixture_root, loop, build_async_measure)
-    benchmark_cases.extend(Scenario(*case) for case in fff_cases)
-
-    return ScenarioSuite(cases=tuple(benchmark_cases), close=close)
+    return ScenarioSuite(cases=(*cases, *fff_cases), close=close)
 
 
 def select_scenarios(all_scenarios: Sequence[Scenario], patterns: Sequence[str]) -> tuple[Scenario, ...]:

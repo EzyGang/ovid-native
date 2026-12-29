@@ -12,7 +12,7 @@ use crate::ast::{
     language::{get_canonical_name, infer_language, parse_strictness, resolve_language},
     types::{Issue, ScanOptions, SourceScope},
 };
-use crate::workspace::{ReadExtent, read_content};
+use crate::workspace::read_content;
 
 pub(crate) struct Selection<'a> {
     pub files: Vec<(WorkspaceEntry, SupportLang)>,
@@ -139,14 +139,7 @@ pub(crate) fn read_source(
     cancellation: &Cancellation,
 ) -> Result<String, Issue> {
     let control = WorkControl::new(cancellation.clone(), None);
-    let content = read_content(
-        &candidate.path,
-        ReadExtent::Complete {
-            max_bytes: max_bytes as u64,
-        },
-        &control,
-    )
-    .map_err(|error| {
+    let content = read_content(&candidate.path, max_bytes as u64, &control).map_err(|error| {
         build_issue(
             candidate,
             "read_error",
@@ -177,21 +170,21 @@ pub(crate) fn read_source(
 }
 
 pub(crate) fn build_parse_issue(candidate: &WorkspaceEntry, language: SupportLang) -> Issue {
-    (
-        Some(candidate.relative.clone()),
-        Some(get_canonical_name(language).to_owned()),
-        "parse_error".to_owned(),
-        "source contains syntax-tree error nodes".to_owned(),
-    )
+    Issue {
+        path: Some(candidate.relative.clone()),
+        language: Some(get_canonical_name(language)),
+        kind: "parse_error",
+        message: "source contains syntax-tree error nodes".to_owned(),
+    }
 }
 
-fn build_issue(candidate: &WorkspaceEntry, kind: &str, message: String) -> Issue {
-    (
-        Some(candidate.relative.clone()),
-        None,
-        kind.to_owned(),
+fn build_issue(candidate: &WorkspaceEntry, kind: &'static str, message: String) -> Issue {
+    Issue {
+        path: Some(candidate.relative.clone()),
+        language: None,
+        kind,
         message,
-    )
+    }
 }
 
 fn format_workspace_read_message(error: crate::workspace::WorkspaceError) -> String {

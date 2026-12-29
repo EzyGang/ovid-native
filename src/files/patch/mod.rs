@@ -1,8 +1,12 @@
-use ovid_native_core::Workspace;
+mod commit;
+mod plan;
+mod unified_diff;
+
+use ovid_native_core::{Workspace, normalize_line_endings};
 
 use crate::files::MutationContext;
-use crate::workspace::patch_commit::commit_patch;
-use crate::workspace::patch_plan::preflight_patch;
+use crate::files::patch::commit::commit_patch;
+use crate::files::patch::plan::preflight_patch;
 use crate::workspace::{EditResult, WorkspaceError};
 
 const MAX_PATCH_OPERATIONS: usize = 256;
@@ -83,7 +87,7 @@ pub(crate) fn parse_apply_patch(input: &str) -> Result<Vec<PatchOperation>, Work
             "workspace patch exceeds byte limit: {MAX_PATCH_BYTES}"
         )));
     }
-    let normalized = normalize_line_endings(input);
+    let normalized = normalize_line_endings(input.into());
     let lines = split_patch_lines(&normalized)?;
     let mut operations = Vec::new();
     let mut index = 1;
@@ -130,7 +134,7 @@ pub(crate) fn parse_apply_patch(input: &str) -> Result<Vec<PatchOperation>, Work
 /// The list does not depend on the order of the headers or on the operation bodies. Thus it also
 /// has the paths of input that [`parse_apply_patch`] rejects for one of these reasons.
 pub(crate) fn list_patch_paths(input: &str) -> Result<Vec<String>, WorkspaceError> {
-    let normalized = normalize_line_endings(input);
+    let normalized = normalize_line_endings(input.into());
     let lines = split_patch_lines(&normalized)?;
     lines[1..lines.len() - 1]
         .iter()
@@ -176,10 +180,6 @@ pub(crate) fn parse_structured_patch(
 enum PatchHeader {
     Operation(PatchOperationKind),
     Move,
-}
-
-fn normalize_line_endings(input: &str) -> String {
-    input.replace("\r\n", "\n").replace('\r', "\n")
 }
 
 fn split_patch_lines(normalized: &str) -> Result<Vec<&str>, WorkspaceError> {

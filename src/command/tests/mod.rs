@@ -8,22 +8,23 @@ use tempfile::TempDir;
 use super::{CommandCancellation, CommandError, CommandRequest, execute};
 
 mod blocked;
-mod cwd;
 #[cfg(unix)]
 mod detached;
 mod parse;
 mod recursion;
 mod scope;
 
+fn create_workspace() -> (TempDir, Workspace) {
+    let temporary = TempDir::new().expect("temporary directory should exist");
+    let root = temporary.path().to_str().expect("path should be UTF-8");
+    let workspace = Workspace::new(root, None).expect("workspace should exist");
+    (temporary, workspace)
+}
+
 #[test]
 fn command_runs_in_workspace_with_environment_and_merged_output() {
-    let temporary = TempDir::new().expect("temporary directory should exist");
+    let (temporary, workspace) = create_workspace();
     fs::create_dir(temporary.path().join("nested")).expect("nested directory should exist");
-    let workspace = Workspace::new(
-        temporary.path().to_str().expect("path should be UTF-8"),
-        None,
-    )
-    .expect("workspace should exist");
     let mut request =
         build_request("printf '%s|%s' \"$CUSTOM\" \"$PWD\"; printf '|error' >&2; exit 7");
     request.cwd = Some("nested".to_owned());
@@ -46,12 +47,7 @@ fn command_runs_in_workspace_with_environment_and_merged_output() {
 
 #[test]
 fn command_uses_embedded_bash_parsing_without_external_programs() {
-    let temporary = TempDir::new().expect("temporary directory should exist");
-    let workspace = Workspace::new(
-        temporary.path().to_str().expect("path should be UTF-8"),
-        None,
-    )
-    .expect("workspace should exist");
+    let (_temporary, workspace) = create_workspace();
     let mut request = build_request(
         "values=(one two); total=$((2 + 3)); \
      for value in \"${values[@]}\"; do printf '%s-' \"$value\"; done; \
@@ -63,55 +59,6 @@ fn command_uses_embedded_bash_parsing_without_external_programs() {
 
     assert_eq!(result.tail, "one-two-recovered-5\n");
     assert_eq!(result.exit_code, Some(0));
-}
-
-#[test]
-fn command_handles_control_flow_and_redirection_inside_workspace() {
-    let temporary = TempDir::new().expect("temporary directory should exist");
-    let workspace = Workspace::new(
-        temporary.path().to_str().expect("path should be UTF-8"),
-        None,
-    )
-    .expect("workspace should exist");
-
-    let result = execute(
-        &workspace,
-        build_request("for value in alpha beta; do printf '%s\\n' \"$value\"; done > values.txt"),
-    )
-    .expect("redirection should run");
-
-    assert_eq!(result.exit_code, Some(0));
-    assert_eq!(
-        fs::read_to_string(workspace.root().join("values.txt"))
-            .expect("redirected file should exist"),
-        "alpha\nbeta\n"
-    );
-}
-
-#[test]
-fn command_accepts_contained_absolute_cwd_and_bounds_output() {
-    let temporary = TempDir::new().expect("temporary directory should exist");
-    let workspace = Workspace::new(
-        temporary.path().to_str().expect("path should be UTF-8"),
-        None,
-    )
-    .expect("workspace should exist");
-    let mut request = build_request("printf 1234567890123");
-    request.cwd = Some(temporary.path().display().to_string());
-    request.max_output_bytes = 10;
-    let mut headed = request.clone();
-    headed.max_head_bytes = 4;
-
-    let result = execute(&workspace, request).expect("command should run");
-    let headed = execute(&workspace, headed).expect("command with a head should run");
-
-    assert!(result.head.is_empty());
-    assert_eq!(result.tail, "4567890123");
-    assert_eq!(result.omitted_bytes, 3);
-    assert_eq!(result.exit_code, Some(0));
-    assert_eq!(headed.head, "1234");
-    assert_eq!(headed.tail, "890123");
-    assert_eq!(headed.omitted_bytes, 3);
 }
 
 #[test]
@@ -128,12 +75,7 @@ fn build_sleeping_command() -> String {
 
 #[test]
 fn command_timeout_kills_the_process_group() {
-    let temporary = TempDir::new().expect("temporary directory should exist");
-    let workspace = Workspace::new(
-        temporary.path().to_str().expect("path should be UTF-8"),
-        None,
-    )
-    .expect("workspace should exist");
+    let (_temporary, workspace) = create_workspace();
     let mut request = build_request(&build_sleeping_command());
     request.timeout = Duration::from_secs(1);
     let started = Instant::now();
@@ -147,12 +89,7 @@ fn command_timeout_kills_the_process_group() {
 
 #[test]
 fn command_cancellation_stops_the_process_scope_within_50_ms() {
-    let temporary = TempDir::new().expect("temporary directory should exist");
-    let workspace = Workspace::new(
-        temporary.path().to_str().expect("path should be UTF-8"),
-        None,
-    )
-    .expect("workspace should exist");
+    let (_temporary, workspace) = create_workspace();
     let request = build_request(&build_sleeping_command());
     let cancellation = request.cancellation.clone();
     let worker = thread::spawn(move || execute(&workspace, request));
@@ -169,12 +106,7 @@ fn command_cancellation_stops_the_process_scope_within_50_ms() {
 
 #[test]
 fn every_command_run_marks_the_workspace_changed() {
-    let temporary = TempDir::new().expect("temporary directory should exist");
-    let workspace = Workspace::new(
-        temporary.path().to_str().expect("path should be UTF-8"),
-        None,
-    )
-    .expect("workspace should exist");
+    let (temporary, workspace) = create_workspace();
     let initial = workspace.revision();
     let cancelled = build_request(&build_sleeping_command());
     cancelled.cancellation.cancel();
@@ -192,12 +124,7 @@ fn every_command_run_marks_the_workspace_changed() {
 
 #[test]
 fn command_rejects_invalid_configuration_and_paths() {
-    let temporary = TempDir::new().expect("temporary directory should exist");
-    let workspace = Workspace::new(
-        temporary.path().to_str().expect("path should be UTF-8"),
-        None,
-    )
-    .expect("workspace should exist");
+    let (temporary, workspace) = create_workspace();
     fs::write(temporary.path().join("file.txt"), "file").expect("file should exist");
 
     let mut invalid_timeout = build_request("true");

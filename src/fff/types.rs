@@ -1,41 +1,8 @@
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-
-use ovid_native_core::Cancellation;
 use pyo3::prelude::*;
 
-pub(crate) type NativeFffIndexStatus = (String, usize, bool, bool, bool);
-pub(crate) type NativeFffPathMatch = (String, String, bool, Option<u64>, Option<u64>, String);
-pub(crate) type NativeFffFindResult = (Vec<NativeFffPathMatch>, usize, Option<usize>, bool);
-pub(crate) type NativeFffByteRange = (usize, usize);
-pub(crate) type NativeFffContextLine = (usize, String);
-pub(crate) type NativeFffGrepMatch = (
-    String,
-    usize,
-    usize,
-    u64,
-    String,
-    Vec<NativeFffByteRange>,
-    Vec<NativeFffContextLine>,
-    Vec<NativeFffContextLine>,
-    bool,
-    bool,
-    String,
-);
-pub(crate) type NativeFffGrepResult = (
-    Vec<NativeFffGrepMatch>,
-    String,
-    Option<String>,
-    bool,
-    String,
-    usize,
-    usize,
-    usize,
-    usize,
-    Option<usize>,
-    bool,
-);
+use crate::python_boundary::native_tuples;
 
+#[pyclass(frozen, name = "NativeFffConfig")]
 #[derive(Clone, Debug)]
 pub(crate) struct FffConfig {
     pub watch: bool,
@@ -45,6 +12,7 @@ pub(crate) struct FffConfig {
     pub search_timeout_seconds: f64,
 }
 
+#[pyclass(frozen, name = "NativeFffLimits")]
 #[derive(Clone, Debug)]
 pub(crate) struct FffLimits {
     pub max_results: usize,
@@ -57,13 +25,14 @@ pub(crate) struct FffLimits {
     pub max_search_timeout_seconds: f64,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct FffConstraints {
     pub include: Vec<String>,
     pub exclude: Vec<String>,
     pub git_status: Option<String>,
 }
 
+#[pyclass(frozen, name = "NativeFffFindRequest")]
 #[derive(Clone, Debug)]
 pub(crate) struct FffFindRequest {
     pub query: String,
@@ -73,25 +42,23 @@ pub(crate) struct FffFindRequest {
     pub limit: usize,
 }
 
+#[pyclass(frozen, name = "NativeFffGrepRequest")]
 #[derive(Clone, Debug)]
 pub(crate) struct FffGrepRequest {
     pub query: String,
-    pub constraints: FffConstraints,
     pub mode: String,
-    pub smart_case: bool,
-    pub file_offset: usize,
-    pub limit: usize,
-    pub matches_per_file: usize,
-    pub context_before: usize,
-    pub context_after: usize,
-    pub max_file_bytes: u64,
-    pub timeout_seconds: f64,
-    pub classify_definitions: bool,
+    pub options: FffGrepOptions,
 }
 
+#[pyclass(frozen, name = "NativeFffMultiGrepRequest")]
 #[derive(Clone, Debug)]
 pub(crate) struct FffMultiGrepRequest {
     pub patterns: Vec<String>,
+    pub options: FffGrepOptions,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct FffGrepOptions {
     pub constraints: FffConstraints,
     pub smart_case: bool,
     pub file_offset: usize,
@@ -104,34 +71,91 @@ pub(crate) struct FffMultiGrepRequest {
     pub classify_definitions: bool,
 }
 
-/// FFF reads an `AtomicBool` and the direct search of paths outside the workspace reads a
-/// [`Cancellation`], so a cancellation sets both flags.
-#[pyclass(frozen)]
-#[derive(Clone, Debug, Default)]
-pub(crate) struct NativeFffCancellation {
-    inner: Arc<AtomicBool>,
-    token: Cancellation,
+#[derive(Debug)]
+pub(crate) struct FffIndexStatus {
+    pub state: &'static str,
+    pub indexed_files: usize,
+    pub complete: bool,
+    pub watch: bool,
+    pub content_indexing: bool,
 }
 
-#[pymethods]
-impl NativeFffCancellation {
-    #[new]
-    fn new() -> Self {
-        Self::default()
-    }
-
-    fn cancel(&self) {
-        self.inner.store(true, Ordering::Release);
-        self.token.cancel();
-    }
+#[derive(Debug)]
+pub(crate) struct FffFindResult {
+    pub matches: Vec<FffPathMatch>,
+    pub total_matches: usize,
+    pub next_offset: Option<usize>,
+    pub index_complete: bool,
 }
 
-impl NativeFffCancellation {
-    pub(crate) fn signal(&self) -> Arc<AtomicBool> {
-        self.inner.clone()
-    }
+#[derive(Debug)]
+pub(crate) struct FffPathMatch {
+    pub path: String,
+    pub file_type: &'static str,
+    pub exact_match: bool,
+    pub size: Option<u64>,
+    pub modified_at: Option<u64>,
+    pub git_status: &'static str,
+}
 
-    pub(crate) fn token(&self) -> Cancellation {
-        self.token.clone()
+#[derive(Debug)]
+pub(crate) struct FffGrepResult {
+    pub matches: Vec<FffGrepMatch>,
+    pub mode: &'static str,
+    pub fallback_from: Option<&'static str>,
+    pub approximate: bool,
+    pub completion: &'static str,
+    pub total_files: usize,
+    pub filtered_files: usize,
+    pub files_searched: usize,
+    pub files_with_matches: usize,
+    pub next_file_offset: Option<usize>,
+    pub index_complete: bool,
+}
+
+#[derive(Debug)]
+pub(crate) struct FffGrepMatch {
+    pub path: String,
+    pub line_number: usize,
+    pub column: usize,
+    pub byte_offset: u64,
+    pub line_text: String,
+    pub ranges: Vec<(usize, usize)>,
+    pub context_before: Vec<(usize, String)>,
+    pub context_after: Vec<(usize, String)>,
+    pub approximate: bool,
+    pub is_definition: bool,
+    pub git_status: &'static str,
+}
+
+native_tuples! {
+    FffIndexStatus { state, indexed_files, complete, watch, content_indexing }
+    FffFindResult { matches, total_matches, next_offset, index_complete }
+    FffPathMatch { path, file_type, exact_match, size, modified_at, git_status }
+    FffGrepResult {
+        matches,
+        mode,
+        fallback_from,
+        approximate,
+        completion,
+        total_files,
+        filtered_files,
+        files_searched,
+        files_with_matches,
+        next_file_offset,
+        index_complete,
+    }
+    FffGrepMatch {
+        path,
+        line_number,
+        column,
+        byte_offset,
+        line_text,
+        ranges,
+        context_before,
+        context_after,
+        approximate,
+        is_definition,
+        git_status,
     }
 }

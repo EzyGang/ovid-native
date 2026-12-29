@@ -6,35 +6,16 @@ use std::time::Duration;
 use crate::{unix, unix_orphans};
 
 #[test]
-fn eperm_without_live_member_is_success() {
-    let result = unix::map_signal_error(io::Error::from_raw_os_error(libc::EPERM), || false);
+fn signal_errors_count_as_success_only_without_a_live_member() {
+    let map_error = |code: i32, has_live_member: bool| {
+        unix::map_signal_error(io::Error::from_raw_os_error(code), || has_live_member)
+            .map_err(|error| error.raw_os_error())
+    };
 
-    assert!(result.is_ok());
-}
-
-#[test]
-fn eperm_with_live_member_stays_permission_denied() {
-    let error = unix::map_signal_error(io::Error::from_raw_os_error(libc::EPERM), || true)
-        .expect_err("a live member should keep the error");
-
-    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
-}
-
-#[test]
-fn esrch_is_success_without_probe() {
-    let result = unix::map_signal_error(io::Error::from_raw_os_error(libc::ESRCH), || {
-        panic!("the probe should not run for ESRCH")
-    });
-
-    assert!(result.is_ok());
-}
-
-#[test]
-fn other_errors_stay_errors() {
-    let error = unix::map_signal_error(io::Error::from_raw_os_error(libc::EINVAL), || false)
-        .expect_err("EINVAL should stay an error");
-
-    assert_eq!(error.raw_os_error(), Some(libc::EINVAL));
+    assert_eq!(map_error(libc::EPERM, false), Ok(()));
+    assert_eq!(map_error(libc::EPERM, true), Err(Some(libc::EPERM)));
+    assert_eq!(map_error(libc::ESRCH, true), Ok(()));
+    assert_eq!(map_error(libc::EINVAL, false), Err(Some(libc::EINVAL)));
 }
 
 #[test]

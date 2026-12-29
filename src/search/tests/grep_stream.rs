@@ -44,9 +44,9 @@ fn grep_returns_the_first_match_while_the_walk_runs() {
     let result = page.finish(&request, &compiled, completion);
 
     assert!(!walk_ended.load(Ordering::Relaxed));
-    assert_eq!(result.0.len(), 1);
-    assert_eq!(result.0[0].0, "match.txt");
-    assert_eq!(result.10, Some(1));
+    assert_eq!(result.files.len(), 1);
+    assert_eq!(result.files[0].path, "match.txt");
+    assert_eq!(result.next_file_offset, Some(1));
 }
 
 #[test]
@@ -77,11 +77,17 @@ fn grep_deadline_returns_a_path_ordered_prefix() {
     let (page, completion) =
         search_stream(walk, &request, &compiled.matcher, &control).expect("search");
     let result = page.finish(&request, &compiled, completion);
-    let expected = (0..result.0.len()).map(|index| format!("{index:08}"));
+    let expected = (0..result.files.len()).map(|index| format!("{index:08}"));
 
     assert_eq!(completion, WorkCompletion::DeadlineReached);
-    assert!(result.0.iter().map(|file| file.0.clone()).eq(expected));
-    assert_eq!(result.10, Some(result.0.len()));
+    assert!(
+        result
+            .files
+            .iter()
+            .map(|file| file.path.clone())
+            .eq(expected)
+    );
+    assert_eq!(result.next_file_offset, Some(result.files.len()));
 }
 
 #[test]

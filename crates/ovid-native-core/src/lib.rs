@@ -41,7 +41,7 @@ pub use path::{
 };
 pub use path_identity::{normalize_relative, normalize_relative_directory};
 pub use policy::{PolicyGeneration, WorkspacePolicy};
-pub use text::{LineEnding, NormalizedText, TextSerialization};
+pub use text::{LineEnding, NormalizedText, TextSerialization, normalize_line_endings};
 pub use types::{
     MetadataLevel, ScanFileKind, ScanOrder, ScanRequest, ScanResult, ScanSummary, WorkCompletion,
     WorkspaceEntry, WorkspaceFileType,

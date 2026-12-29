@@ -11,7 +11,7 @@ use crate::search::grep::{SearchPage, grep, grep_files};
 use crate::search::grep_file::search_entry;
 use crate::search::grep_matcher::{build_searcher, compile_pattern};
 use crate::search::tests::build_grep_request;
-use crate::search::types::{GrepRequest, NativeGrepResult};
+use crate::search::types::{GrepRequest, GrepResult};
 
 const NAMES: [&str; 7] = ["a", "a.rs", "a-b", "b.txt", "B", "z", "z.rs"];
 const LINES: [&str; 4] = ["needle", "other", "needle and needle", "need"];
@@ -32,7 +32,7 @@ fn streamed_grep_equals_sequential_grep_for_random_fixtures() {
         for _ in 0..4 {
             let request = build_random_request(&mut rng, &files);
 
-            let streamed = grep(&workspace, request.clone());
+            let streamed = grep(&workspace, &request);
             let sequential = grep_sequentially(&workspace, &request);
             assert_eq!(
                 format!("{streamed:?}"),
@@ -61,14 +61,14 @@ fn grep_files_searches_a_large_file_outside_the_workspace_under_its_label() {
     let mut request = build_grep_request("line 0250000");
     request.max_file_bytes = 1 << 30;
 
-    let result = grep_files(&[(path.clone(), label.clone())], request.clone()).expect("grep");
-    let missing = grep_files(&[(folder.path().join("missing.txt"), label)], request);
+    let result = grep_files(&[(path.clone(), label.clone())], &request).expect("grep");
+    let missing = grep_files(&[(folder.path().join("missing.txt"), label)], &request);
 
-    assert_eq!(result.0.len(), 1);
-    let file = &result.0[0];
-    assert_eq!(file.0, "artifact://0123456789abcdef");
-    assert_eq!((file.1[0].1).0.0, 250_001);
-    assert!(file.5.2, "the whole file should be searched");
+    assert_eq!(result.files.len(), 1);
+    let file = &result.files[0];
+    assert_eq!(file.path, "artifact://0123456789abcdef");
+    assert_eq!(file.matches[0].range.start.line, 250_001);
+    assert!(file.coverage.complete, "the whole file should be searched");
     assert!(
         matches!(&missing, Err(SearchError::Read(message)) if message.starts_with("cannot read artifact://0123456789abcdef")),
         "{missing:?}"
@@ -78,7 +78,7 @@ fn grep_files_searches_a_large_file_outside_the_workspace_under_its_label() {
 fn grep_sequentially(
     workspace: &Workspace,
     request: &GrepRequest,
-) -> Result<NativeGrepResult, SearchError> {
+) -> Result<GrepResult, SearchError> {
     let compiled = compile_pattern(request)?;
     let control = WorkControl::new(request.cancellation.clone(), None);
     let mut searcher = build_searcher(request);

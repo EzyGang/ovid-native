@@ -1,24 +1,21 @@
 import asyncio
+from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING
 
+from benchmarks.models import AsyncMeasure, Scenario
 from ovid_native.fff import FffConfig, FffEngine, FffFindRequest, FffGrepRequest, FffLimits, FffMultiGrepRequest
 from ovid_native.search import GlobRequest, GrepRequest, SearchEngine, SearchLimits, SearchScanOptions
 
 
-if TYPE_CHECKING:
-    from benchmarks.scenarios import AsyncMeasure, BenchmarkCase, BenchmarkCases
-
-
 def build_fff_benchmark_cases(
     fixture_root: Path, loop: asyncio.AbstractEventLoop, measure: AsyncMeasure
-) -> BenchmarkCases:
+) -> tuple[tuple[Scenario, ...], Callable[[], None]]:
     scales = (
         ('small.100', 100, fixture_root / 'search/src/dir-000', 'file-099.py', 'file 099'),
         ('medium.1k', 1_000, fixture_root / 'search-medium', 'dir-009/file-099.py', 'dir 009 file 099'),
         ('large.10k', 10_000, fixture_root / 'search/src', 'dir-099/file-099.py', 'dir 099 file 099'),
     )
-    cases: list[BenchmarkCase] = []
+    cases: list[Scenario] = []
     engines: list[FffEngine] = []
 
     for scale, file_count, root, exact_path, fuzzy_query in scales:
@@ -64,7 +61,7 @@ def _build_scale_cases(
     native_engine: SearchEngine,
     fff_engine: FffEngine,
     measure: AsyncMeasure,
-) -> tuple[BenchmarkCase, ...]:
+) -> tuple[Scenario, ...]:
     glob_request = GlobRequest(patterns=(exact_path,), order='path', limit=20_000)
     native_grep_request = GrepRequest(
         pattern='needle value', mode='literal', scan=SearchScanOptions(paths=('**/*.py',)), file_limit=20_000
@@ -72,7 +69,7 @@ def _build_scale_cases(
     fff_grep_request = FffGrepRequest(query='needle value', mode='plain', limit=20_000)
 
     return (
-        (
+        Scenario(
             f'glob.exact_file.{scale}',
             'glob',
             'Exact path lookup baseline for fuzzy path discovery',
@@ -80,7 +77,7 @@ def _build_scale_cases(
             file_count,
             'files',
         ),
-        (
+        Scenario(
             f'grep.literal_sparse.{scale}',
             'grep',
             'Native literal sparse-search baseline',
@@ -88,7 +85,7 @@ def _build_scale_cases(
             file_count,
             'files',
         ),
-        (
+        Scenario(
             f'fff.find_typo.{scale}',
             'fff_find',
             'Warm-indexed typo-resistant path ranking',
@@ -96,7 +93,7 @@ def _build_scale_cases(
             file_count,
             'indexed files',
         ),
-        (
+        Scenario(
             f'fff.grep_plain_sparse.{scale}',
             'fff_grep',
             'Warm-indexed sparse plain-text matching',
@@ -107,9 +104,9 @@ def _build_scale_cases(
     )
 
 
-def _build_multi_grep_case(engine: FffEngine, measure: AsyncMeasure) -> BenchmarkCase:
+def _build_multi_grep_case(engine: FffEngine, measure: AsyncMeasure) -> Scenario:
     request = FffMultiGrepRequest(patterns=('needle value', 'unicode café'), limit=20_000)
-    return (
+    return Scenario(
         'fff.multi_grep_literal_or.large.10k',
         'fff_multi_grep',
         'Warm-indexed literal OR matching for naming variants',

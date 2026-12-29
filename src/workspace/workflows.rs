@@ -2,33 +2,18 @@ use std::fs;
 use std::path::PathBuf;
 
 use ovid_native_core::{
-    Authorization, EditSpan, LineRange, NormalizedText, ObservationReceipt, Workspace,
+    Authorization, EditSpan, NormalizedText, ObservationReceipt, RenderedLine, Workspace,
     WorkspacePolicy, compute_sha256, resolve_contained_file,
 };
 
-use crate::files::MutationContext;
-use crate::workspace::read_ranges::{ReadBudget, render_bounded};
-use crate::workspace::{EditResult, FileChange, FileDiff, PostEditSource, WorkspaceError};
-
-pub(crate) struct RecordedEdit {
-    file_generation: u64,
-    revision: u64,
-    post: Option<PostEditSource>,
-}
+use crate::workspace::WorkspaceError;
 
 pub(crate) fn resolve_observation(
     workspace: &Workspace,
     path: &str,
     tag: &str,
 ) -> Result<ObservationReceipt, WorkspaceError> {
-    let path = workspace.normalize_path(path)?;
-    let policy = workspace.get_policy()?;
-    let (_, text) = load_current(workspace, &path, &policy.policy)?;
-    let digest = compute_sha256(text.source.as_bytes());
-    Ok(workspace
-        .lock_observations()?
-        .resolve(&path, tag, &digest)?
-        .receipt)
+    validate_observed_lines(workspace, path, tag, &[])
 }
 
 pub(crate) fn validate_observed_lines(
@@ -38,8 +23,8 @@ pub(crate) fn validate_observed_lines(
     lines: &[usize],
 ) -> Result<ObservationReceipt, WorkspaceError> {
     let path = workspace.normalize_path(path)?;
-    let policy = workspace.get_policy()?;
-    let (_, text) = load_current(workspace, &path, &policy.policy)?;
+    let policy = workspace.get_policy()?.policy;
+    let (_, text) = load_current(workspace, &path, &policy)?;
     let digest = compute_sha256(text.source.as_bytes());
     let authorization = workspace
         .lock_observations()?
@@ -48,81 +33,32 @@ pub(crate) fn validate_observed_lines(
     Ok(authorization.receipt)
 }
 
-pub(crate) fn record_post_edit(
+/// Records the `lines` of the current file content that a result shows.
+pub(crate) fn record_lines(
     workspace: &Workspace,
+    policy: &WorkspacePolicy,
     path: &str,
     text: &NormalizedText,
-    generation: u64,
-    changed: Option<LineRange>,
-    carried: Option<(&Authorization, EditSpan)>,
-    policy: &WorkspacePolicy,
-) -> Result<Option<PostEditSource>, WorkspaceError> {
-    if text.source.len() as u64 > policy.max_observation_file_bytes {
-        return Ok(None);
-    }
-    let range = changed.or_else(|| {
-        (text.count_lines() > 0).then_some(LineRange {
-            start: 1,
-            end: text.count_lines(),
-        })
-    });
-    let ranges = range.into_iter().collect::<Vec<_>>();
-    let budget = ReadBudget {
-        bytes: policy.max_read_bytes,
-        rendered: u64::MAX,
-    };
-    let lines = render_bounded(text, &ranges, budget);
-    let complete_presentation = lines.len() == text.count_lines();
-    let retention = (
-        policy.max_observation_entries,
-        policy.max_observation_store_bytes,
-    );
-    let mut ledger = workspace.lock_observations()?;
-    let observation = match carried {
-        Some(carried) => {
-            ledger.record_carried(path, text, generation, &lines, carried, retention)?
-        }
-        None => ledger.record(
-            path,
-            text,
-            generation,
-            &lines,
-            complete_presentation,
-            retention,
-        )?,
-    };
-
-    Ok(Some(PostEditSource {
-        path: path.to_owned(),
-        observation,
-        lines,
-        complete_presentation,
-    }))
-}
-
-pub(crate) fn record_edit(
-    workspace: &Workspace,
-    path: &str,
-    text: &NormalizedText,
-    changed: Option<LineRange>,
-    carried: Option<(&Authorization, EditSpan)>,
-    policy: &WorkspacePolicy,
-) -> Result<RecordedEdit, WorkspaceError> {
-    let (file_generation, revision) = workspace.mark_file_changed(path)?;
-    let post = record_post_edit(
-        workspace,
+    lines: &[RenderedLine],
+    complete_presentation: bool,
+) -> Result<ObservationReceipt, WorkspaceError> {
+    let generation = workspace.get_file_generation(path)?;
+    Ok(workspace.lock_observations()?.record(
         path,
         text,
-        file_generation,
-        changed,
-        carried,
-        policy,
-    )?;
-    Ok(RecordedEdit {
-        file_generation,
-        revision,
-        post,
-    })
+        generation,
+        lines,
+        complete_presentation,
+        get_retention(policy),
+    )?)
+}
+
+/// Returns the maximum number of observations and of their bytes, as the ledger takes them.
+pub(crate) fn get_retention(policy: &WorkspacePolicy) -> (usize, usize) {
+    (
+        policy.max_observation_entries,
+        policy.max_observation_store_bytes,
+    )
 }
 
 pub(crate) fn find_edit_span(before: &str, after: &str) -> Option<EditSpan> {
@@ -150,6 +86,16 @@ pub(crate) fn find_edit_span(before: &str, after: &str) -> Option<EditSpan> {
     })
 }
 
+/// Pairs the authorization of an edit with its span, so the lines outside the span stay observed.
+pub(crate) fn carry_observation(
+    authorization: Authorization,
+    before: &str,
+    after: &str,
+) -> Option<Box<(Authorization, EditSpan)>> {
+    find_edit_span(before, after).map(|span| Box::new((authorization, span)))
+}
+
+/// Loads a file whose every line the agent saw. Returns its path, text and digest.
 pub(crate) fn load_complete_file(
     workspace: &Workspace,
     path: &str,
@@ -170,68 +116,20 @@ pub(crate) fn load_current(
     policy: &WorkspacePolicy,
 ) -> Result<(PathBuf, NormalizedText), WorkspaceError> {
     let target = resolve_contained_file(workspace.root(), path)?;
+    let check_size = |size: u64| {
+        if size > policy.max_observation_file_bytes {
+            return Err(WorkspaceError::Limit(format!(
+                "workspace file exceeds observation limit: {path} ({size} > {})",
+                policy.max_observation_file_bytes
+            )));
+        }
+        Ok(())
+    };
     let metadata = fs::metadata(&target)
         .map_err(|error| WorkspaceError::Read(format!("cannot inspect {path}: {error}")))?;
-    if metadata.len() > policy.max_observation_file_bytes {
-        return Err(WorkspaceError::Limit(format!(
-            "workspace file exceeds observation limit: {path} ({} > {})",
-            metadata.len(),
-            policy.max_observation_file_bytes
-        )));
-    }
+    check_size(metadata.len())?;
     let bytes = fs::read(&target)
         .map_err(|error| WorkspaceError::Read(format!("cannot read {path}: {error}")))?;
-    if bytes.len() as u64 > policy.max_observation_file_bytes {
-        return Err(WorkspaceError::Limit(format!(
-            "workspace file exceeds observation limit: {path} ({} > {})",
-            bytes.len(),
-            policy.max_observation_file_bytes
-        )));
-    }
+    check_size(bytes.len() as u64)?;
     Ok((target, NormalizedText::decode(bytes)?))
-}
-
-pub(crate) fn build_edit_result(
-    context: &MutationContext,
-    changes: Vec<FileChange>,
-    post_edit_sources: Vec<PostEditSource>,
-    matching_strategy: Option<String>,
-    confidence: Option<f64>,
-) -> EditResult {
-    EditResult {
-        mode: context.mode.clone(),
-        mode_generation: context.mode_generation,
-        policy_generation: context.policy_generation,
-        changes,
-        post_edit_sources,
-        preflight_complete: true,
-        commit_complete: true,
-        matching_strategy,
-        confidence,
-    }
-}
-
-impl RecordedEdit {
-    pub(crate) fn into_change(
-        self,
-        path: String,
-        operation: &str,
-        destination: Option<String>,
-        before_sha256: Option<String>,
-        after_sha256: String,
-        diff: Option<FileDiff>,
-    ) -> (FileChange, Option<PostEditSource>) {
-        let change = FileChange {
-            path,
-            operation: operation.to_owned(),
-            destination,
-            before_sha256,
-            after_sha256: Some(after_sha256),
-            observation: self.post.as_ref().map(|source| source.observation.clone()),
-            file_generation: self.file_generation,
-            revision: self.revision,
-            diff,
-        };
-        (change, self.post)
-    }
 }

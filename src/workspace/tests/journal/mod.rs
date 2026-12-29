@@ -6,8 +6,8 @@ use std::path::Path;
 use ovid_native_core::Workspace;
 use tempfile::TempDir;
 
+use crate::files::hashline::types::{HashlineOperation, HashlineSection};
 use crate::files::{FilesState, MutationContext};
-use crate::workspace::hashline_types::{HashlineOperation, HashlineSection};
 use crate::workspace::journal::{CRASH_HOOK, CrashPoint};
 use crate::workspace::read_file;
 

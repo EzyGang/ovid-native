@@ -7,12 +7,12 @@ use ovid_native_core::{
 };
 
 use crate::search::SearchError;
-use crate::search::types::{GlobRequest, NativeGlobMatch, NativeGlobResult};
+use crate::search::types::{GlobMatch, GlobRequest, GlobResult};
 
 pub(crate) fn glob(
     workspace: &Workspace,
-    request: GlobRequest,
-) -> Result<NativeGlobResult, SearchError> {
+    request: &GlobRequest,
+) -> Result<GlobResult, SearchError> {
     let file_kind = match request.file_type.as_str() {
         "file" => ScanFileKind::Files,
         "directory" => ScanFileKind::Directories,
@@ -33,7 +33,7 @@ pub(crate) fn glob(
         }
     };
     let control = WorkControl::new(
-        request.cancellation,
+        request.cancellation.clone(),
         Some(Duration::from_secs_f64(request.timeout_seconds)),
     );
     let scan = workspace.scan(
@@ -45,7 +45,7 @@ pub(crate) fn glob(
                 .collect::<Result<_, _>>()?,
             include_hidden: request.include_hidden,
             respect_gitignore: request.respect_gitignore,
-            exclude_directories: request.exclude_directories,
+            exclude_directories: request.exclude_directories.clone(),
             file_kind,
             metadata,
             order: scan_order,
@@ -67,37 +67,29 @@ pub(crate) fn glob(
     let matches = entries
         .into_iter()
         .map(|entry| {
-            let file_type = match entry.file_type {
-                WorkspaceFileType::File => "file",
-                WorkspaceFileType::Directory => "directory",
+            let (path, file_type) = match entry.file_type {
+                WorkspaceFileType::File => (entry.relative, "file"),
+                WorkspaceFileType::Directory => (format!("{}/", entry.relative), "directory"),
             };
-            let path = if entry.file_type == WorkspaceFileType::Directory {
-                format!("{}/", entry.relative)
-            } else {
-                entry.relative
-            };
-            let modified = entry
+            let modified_at = entry
                 .modified
                 .and_then(|value| value.duration_since(UNIX_EPOCH).ok())
                 .map(|value| value.as_secs_f64());
 
-            (path, file_type.to_owned(), entry.size, modified) as NativeGlobMatch
+            GlobMatch {
+                path,
+                file_type,
+                size: entry.size,
+                modified_at,
+            }
         })
         .collect();
 
-    Ok((
+    Ok(GlobResult {
         matches,
-        format_completion(scan.completion).to_owned(),
-        scan.scanned_entries,
-        scan.skipped_entries,
+        completion: scan.completion,
+        scanned_entries: scan.scanned_entries,
+        skipped_entries: scan.skipped_entries,
         truncated,
-    ))
-}
-
-pub(crate) fn format_completion(value: WorkCompletion) -> &'static str {
-    match value {
-        WorkCompletion::Complete => "complete",
-        WorkCompletion::FileLimitReached => "file_limit_reached",
-        WorkCompletion::DeadlineReached => "deadline_reached",
-    }
+    })
 }

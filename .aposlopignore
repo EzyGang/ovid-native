@@ -6,29 +6,28 @@ UvzeA
 QU6AB
 # Indexed and basic grep requests differ in query language, constraints, case handling, and limits.
 Pon6K
-# Different FFF request types use the shared grep_operation implementation.
-w8l7c
-# Write/move map different native arguments; write lifecycle and result handling are shared.
-dqAr9
+# Write/delete/move map different native arguments; change lifecycle and result handling are shared.
+k9Spv
 # AstChange and FffIndexStatus are unrelated public model contracts.
 KoeJ_
-# Write/delete/move PyO3 exports preserve distinct argument schemas; workspace.write owns the shared lifecycle.
-J4GVv
+# Write/delete/move PyO3 exports preserve distinct argument schemas; run_write owns the shared lifecycle.
+GkpMc
 # Domain modules register different public exports through the shared register_exports macro.
-wIOTa
+zF8oD
+xr86S
 # FFF and basic search limits describe different engine ceilings and defaults.
 nXyje
 # AST preview, FFF find and basic glob declare different tool operations, schemas, and effects; WorkspaceResultTool owns common execution.
-H1paT
+soQ0l
 # Replace/patch are distinct typed mutation dispatchers; _WorkspaceEditTool owns common execution.
-pN3lN
-# Glob/grep retain separate typed PyO3 exports over the shared request_operation.
-YrSBx
-# FFF/basic search register different export catalogues through the shared registration macro.
-k-_mt
-# AST search/preview retain separate request/result types over the shared read_operation.
-lFaeX
-# Observation, directory-tree, and edit results preserve distinct fixed PyO3 tuple layouts.
-2G_tC
+Vbg6V
+# Glob/grep are separate typed PyO3 exports; each only calls its search function without the GIL.
+845tp
+# AST search/preview are separate typed PyO3 exports; each only calls its function on an open workspace.
+n8Vlj
+# The text file batch and the Hashline patch only check their own item limits with their own errors.
+70H2A
+# The names of FFF grep modes and of work completions belong to unrelated enums.
+tSu_x
 # AST search and basic glob each pass a different native function and mapper to the shared run_native_translated helper.
-pPL9H
+WtbnR

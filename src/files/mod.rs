@@ -1,14 +1,22 @@
+mod file_mutations;
+pub(crate) mod hashline;
+pub(crate) mod patch;
 pub(crate) mod python;
+mod replace;
 #[cfg(test)]
 mod tests;
+mod text_similarity;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard};
 
 use ovid_native_core::{Cancellation, PolicyGeneration, Workspace, WorkspacePolicy};
+use pyo3::prelude::*;
 
-use crate::workspace::hashline_types::{HashlineRegister, HashlineSection};
-use crate::workspace::{EditResult, WorkspaceError, apply_hashline};
+use crate::files::hashline::apply_hashline;
+use crate::files::hashline::types::{HashlineRegister, HashlineSection};
+use crate::python_boundary::native_tuples;
+use crate::workspace::{EditResult, WorkspaceError};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct EditPolicy {
@@ -17,12 +25,19 @@ pub(crate) struct EditPolicy {
     pub create_parent_directories: bool,
 }
 
+/// The edit mode and both policies of one mutation. Python captures it before a slow approval, so
+/// a later change of the mode or a policy does not change the approved mutation.
+#[pyclass(frozen, name = "NativeWorkspaceMutation")]
 #[derive(Clone, Debug)]
 pub(crate) struct MutationContext {
+    #[pyo3(get)]
     pub mode: String,
+    #[pyo3(get)]
     pub mode_generation: u64,
+    #[pyo3(get)]
     pub policy_generation: u64,
     pub policy: WorkspacePolicy,
+    #[pyo3(get)]
     pub edit_policy_generation: u64,
     pub edit_policy: EditPolicy,
     pub cancellation: Cancellation,
@@ -34,8 +49,13 @@ pub(crate) struct EditModeSelection {
     pub generation: u64,
 }
 
+native_tuples! {
+    EditModeSelection { mode, generation }
+}
+
 /// Edit state of one workspace session: the edit mode, the edit policy and the Hashline named
 /// registers. Edit mode and edit policy changes do not take the cross-process workspace lock.
+#[pyclass(frozen, name = "NativeFilesState")]
 #[derive(Debug)]
 pub(crate) struct FilesState {
     workspace: Workspace,

@@ -1,36 +1,14 @@
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use ovid_native_core::Cancellation;
 use pyo3::prelude::*;
 
-pub type Position = (usize, usize, usize);
-pub type Range = (Position, Position);
-pub type Capture = (String, String, Option<Range>);
-pub type Match = (
-    String,
-    String,
-    String,
-    Range,
-    Vec<Capture>,
-    Vec<(usize, String)>,
-);
-pub type Issue = (Option<String>, Option<String>, String, String);
-pub type SearchResult = (Vec<Match>, usize, usize, usize, usize, bool, Vec<Issue>);
-pub type Change = (String, String, String, String, Range);
-pub type FileChange = (String, String, String, usize);
-pub type PreviewResult = (
-    NativeAstRewriteComputation,
-    Vec<Change>,
-    Vec<FileChange>,
-    usize,
-    usize,
-    Vec<Issue>,
-);
-pub type ApplyResult = (Vec<FileChange>, usize);
+use crate::line_index::SourceRange;
+use crate::python_boundary::native_tuples;
 
+#[pyclass(frozen, name = "NativeAstLimits")]
 #[derive(Clone, Copy)]
-pub struct Limits {
+pub(crate) struct Limits {
     pub max_matches: usize,
     pub max_files: usize,
     pub max_file_bytes: usize,
@@ -38,8 +16,9 @@ pub struct Limits {
     pub max_changed_files: usize,
 }
 
+#[pyclass(frozen, name = "NativeAstScanOptions")]
 #[derive(Clone)]
-pub struct ScanOptions {
+pub(crate) struct ScanOptions {
     pub paths: Vec<String>,
     pub include_hidden: bool,
     pub respect_gitignore: bool,
@@ -47,7 +26,7 @@ pub struct ScanOptions {
 }
 
 #[derive(Clone)]
-pub struct SourceScope {
+pub(crate) struct SourceScope {
     pub scan: ScanOptions,
     pub language: Option<String>,
     pub strictness: String,
@@ -55,8 +34,9 @@ pub struct SourceScope {
     pub cancellation: Cancellation,
 }
 
+#[pyclass(frozen, name = "NativeAstSearchRequest")]
 #[derive(Clone)]
-pub struct SearchRequest {
+pub(crate) struct SearchRequest {
     pub pattern: String,
     pub scope: SourceScope,
     pub offset: usize,
@@ -64,14 +44,102 @@ pub struct SearchRequest {
     pub include_captures: bool,
 }
 
+#[pyclass(frozen, name = "NativeAstRewriteRequest")]
 #[derive(Clone)]
-pub struct RewriteRequest {
+pub(crate) struct RewriteRequest {
     pub operations: Vec<(String, String)>,
     pub scope: SourceScope,
 }
 
-#[derive(Clone)]
-pub struct FileComputation {
+pub(crate) struct SearchResult {
+    pub matches: Vec<Match>,
+    pub total_matches: usize,
+    pub files_searched: usize,
+    pub files_with_matches: usize,
+    pub unsupported_files: usize,
+    pub truncated: bool,
+    pub issues: Vec<Issue>,
+}
+
+pub(crate) struct Match {
+    pub path: String,
+    pub language: &'static str,
+    pub text: String,
+    pub range: SourceRange,
+    pub captures: Vec<Capture>,
+    pub source_lines: Vec<(usize, String)>,
+}
+
+pub(crate) struct Capture {
+    pub name: String,
+    pub text: String,
+    pub range: Option<SourceRange>,
+}
+
+pub(crate) struct Issue {
+    pub path: Option<String>,
+    pub language: Option<&'static str>,
+    pub kind: &'static str,
+    pub message: String,
+}
+
+pub(crate) struct PreviewResult {
+    pub computation: RewriteComputation,
+    pub changes: Vec<Change>,
+    pub files: Vec<FileChange>,
+    pub total_replacements: usize,
+    pub files_searched: usize,
+    pub issues: Vec<Issue>,
+}
+
+pub(crate) struct ApplyResult {
+    pub files: Vec<FileChange>,
+    pub total_replacements: usize,
+}
+
+pub(crate) struct Change {
+    pub path: String,
+    pub language: &'static str,
+    pub before: String,
+    pub after: String,
+    pub range: SourceRange,
+}
+
+pub(crate) struct FileChange {
+    pub path: String,
+    pub original_sha256: String,
+    pub updated_sha256: String,
+    pub replacements: usize,
+}
+
+native_tuples! {
+    SearchResult {
+        matches,
+        total_matches,
+        files_searched,
+        files_with_matches,
+        unsupported_files,
+        truncated,
+        issues,
+    }
+    Match { path, language, text, range, captures, source_lines }
+    Capture { name, text, range }
+    Issue { path, language, kind, message }
+    PreviewResult { computation, changes, files, total_replacements, files_searched, issues }
+    ApplyResult { files, total_replacements }
+    Change { path, language, before, after, range }
+    FileChange { path, original_sha256, updated_sha256, replacements }
+}
+
+/// The new content of each file of one rewrite proposal. Python keeps it until the apply.
+#[pyclass(frozen, name = "NativeAstRewriteComputation")]
+pub(crate) struct RewriteComputation {
+    pub root: PathBuf,
+    pub files: Vec<FileComputation>,
+    pub total_replacements: usize,
+}
+
+pub(crate) struct FileComputation {
     pub path: String,
     pub original_sha256: String,
     pub normalized_original_sha256: String,
@@ -80,65 +148,32 @@ pub struct FileComputation {
     pub replacements: usize,
 }
 
-pub struct RewriteComputation {
-    pub root: PathBuf,
-    pub files: Vec<FileComputation>,
-    pub total_replacements: usize,
-}
-
-#[pyclass(frozen)]
-#[derive(Clone)]
-pub struct NativeAstCancellation {
-    inner: Cancellation,
-}
-
 #[pymethods]
-impl NativeAstCancellation {
-    #[new]
-    pub fn new() -> Self {
-        Self {
-            inner: Cancellation::new(),
-        }
-    }
-
-    pub fn cancel(&self) {
-        self.inner.cancel();
-    }
-}
-
-impl NativeAstCancellation {
-    pub(crate) fn token(&self) -> Cancellation {
-        self.inner.clone()
-    }
-}
-
-#[pyclass(frozen)]
-#[derive(Clone)]
-pub struct NativeAstRewriteComputation {
-    pub inner: Arc<RewriteComputation>,
-}
-
-impl NativeAstRewriteComputation {
-    pub fn new(computation: RewriteComputation) -> Self {
-        Self {
-            inner: Arc::new(computation),
-        }
-    }
-}
-
-#[pymethods]
-impl NativeAstRewriteComputation {
-    pub fn list_files(&self) -> Vec<(String, String, String, usize)> {
-        self.inner
-            .files
+impl RewriteComputation {
+    fn list_files(&self) -> Vec<(&str, &str, &str, usize)> {
+        self.files
             .iter()
             .map(|file| {
                 (
-                    file.path.clone(),
-                    file.normalized_original_sha256.clone(),
-                    file.updated.clone(),
+                    file.path.as_str(),
+                    file.normalized_original_sha256.as_str(),
+                    file.updated.as_str(),
                     file.replacements,
                 )
+            })
+            .collect()
+    }
+}
+
+impl RewriteComputation {
+    pub(crate) fn list_changes(&self) -> Vec<FileChange> {
+        self.files
+            .iter()
+            .map(|file| FileChange {
+                path: file.path.clone(),
+                original_sha256: file.original_sha256.clone(),
+                updated_sha256: file.updated_sha256.clone(),
+                replacements: file.replacements,
             })
             .collect()
     }

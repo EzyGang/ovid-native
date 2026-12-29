@@ -1,4 +1,5 @@
-use crate::workspace::{WorkspaceError, list_patch_paths, parse_apply_patch};
+use crate::files::patch::{list_patch_paths, parse_apply_patch};
+use crate::workspace::WorkspaceError;
 
 #[test]
 fn patch_paths_include_each_header_of_input_that_the_patch_parser_rejects() {

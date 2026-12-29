@@ -2,10 +2,9 @@ import asyncio
 from pathlib import Path
 from typing import Any, cast
 
-from ovid_core.runtime.context import RunContext
 from ovid_core.services import AgentServices
-from ovid_core.tools.base import ToolExecutionContext
 from pytest_mock import MockerFixture
+from shell_support import build_context
 
 from ovid_native.files import HashlineEditRequest, WorkspaceFilesCapability
 from ovid_native.search import GrepToolRequest, SearchCapability
@@ -53,8 +52,8 @@ def test_custom_provider_frontends_share_observations_and_hashline(
         services = AgentServices((create_workspace_binding(workspace),))
         search_capability = SearchCapability[None]().bind(services)
         files_capability = WorkspaceFilesCapability[None]().bind(services)
-        run_context = cast('RunContext[None]', None)
-        tool_context = ToolExecutionContext(run=run_context, tool_call_id='call-1')
+        tool_context = build_context()
+        run_context = tool_context.run
         grep = (await search_capability.contributions.toolsets[0].get_tools(run_context))[0]
         observed = await grep.execute(tool_context, GrepToolRequest(pattern='alpha'))
         header, rendered = cast(str, observed.content).splitlines()

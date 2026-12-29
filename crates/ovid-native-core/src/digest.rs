@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 pub fn compute_sha256(contents: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
 
-    let digest = Sha256::digest(contents);
+    let digest = compute_raw_sha256(contents);
     let mut encoded = String::with_capacity(digest.len() * 2);
     for byte in digest {
         encoded.push(HEX[usize::from(byte >> 4)] as char);
@@ -13,4 +13,8 @@ pub fn compute_sha256(contents: &[u8]) -> String {
     }
 
     encoded
+}
+
+pub(crate) fn compute_raw_sha256(contents: &[u8]) -> [u8; 32] {
+    Sha256::digest(contents).into()
 }

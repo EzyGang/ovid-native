@@ -1,52 +1,25 @@
-use std::path::PathBuf;
+use std::path::Path;
 use std::time::Duration;
 
-use ovid_native_core::{Cancellation, WorkCompletion, WorkControl};
-use pyo3::create_exception;
-use pyo3::exceptions::PyException;
+use ovid_native_core::WorkControl;
 use pyo3::prelude::*;
 
 use crate::discovery::{
-    DiscoveryError, NamedFileRequest, NamedFileResult, discover_named_files, find_ancestor_entry,
-    read_text_files,
+    DiscoveryError, NamedFileRequest, discover_named_files, find_ancestor_entry, read_text_files,
 };
-use crate::python_boundary::{add_exceptions, register_exports};
+use crate::python_boundary::{
+    NativeCancellation, format_completion, python_errors, register_exports,
+};
 
-create_exception!(_native, NativeDiscoveryError, PyException);
-create_exception!(
-    _native,
-    NativeDiscoveryConfigurationError,
-    NativeDiscoveryError
-);
-create_exception!(_native, NativeDiscoveryPathError, NativeDiscoveryError);
-create_exception!(_native, NativeDiscoveryReadError, NativeDiscoveryError);
-create_exception!(_native, NativeDiscoveryCancelledError, NativeDiscoveryError);
+python_errors! {
+    DiscoveryError;
+    NativeDiscoveryConfigurationError: DiscoveryError::Configuration(message) => message,
+    NativeDiscoveryPathError: DiscoveryError::Path(message) => message,
+    NativeDiscoveryReadError: DiscoveryError::Read(message) => message,
+    NativeDiscoveryCancelledError: DiscoveryError::Cancelled => "file discovery was cancelled",
+}
 
 type NativeTextFileBatch = (Vec<(String, String)>, Vec<(String, String)>);
-
-#[pyclass]
-struct NativeDiscoveryCancellation {
-    inner: Cancellation,
-}
-
-#[pymethods]
-impl NativeDiscoveryCancellation {
-    #[new]
-    fn new() -> Self {
-        Self {
-            inner: Cancellation::new(),
-        }
-    }
-
-    fn cancel(&self) {
-        self.inner.cancel();
-    }
-
-    #[must_use]
-    fn is_cancelled(&self) -> bool {
-        self.inner.is_cancelled()
-    }
-}
 
 #[pyfunction]
 fn find_discovery_ancestor_entry(
@@ -54,7 +27,7 @@ fn find_discovery_ancestor_entry(
     start: String,
     name: String,
 ) -> PyResult<Option<String>> {
-    py.detach(move || find_ancestor_entry(&PathBuf::from(start), &name))
+    py.detach(|| find_ancestor_entry(Path::new(&start), &name))
         .map(|path| path.map(|value| value.to_string_lossy().into_owned()))
         .map_err(to_python_error)
 }
@@ -64,10 +37,10 @@ fn read_discovery_text_files(
     py: Python<'_>,
     paths: Vec<String>,
     max_bytes: u64,
-    cancellation: PyRef<'_, NativeDiscoveryCancellation>,
+    cancellation: &NativeCancellation,
 ) -> PyResult<NativeTextFileBatch> {
-    let control = WorkControl::new(cancellation.inner.clone(), None);
-    py.detach(move || read_text_files(paths, max_bytes, &control))
+    let control = WorkControl::new(cancellation.token(), None);
+    py.detach(|| read_text_files(paths, max_bytes, &control))
         .map(|batch| (batch.files, batch.skipped))
         .map_err(to_python_error)
 }
@@ -79,8 +52,8 @@ fn find_discovery_named_files(
     filename: String,
     exclude_directories: Vec<String>,
     limits: (usize, usize, f64),
-    cancellation: PyRef<'_, NativeDiscoveryCancellation>,
-) -> PyResult<(Vec<String>, String)> {
+    cancellation: &NativeCancellation,
+) -> PyResult<(Vec<String>, &'static str)> {
     let (max_depth, limit, timeout_seconds) = limits;
     if !timeout_seconds.is_finite() || timeout_seconds <= 0.0 || timeout_seconds > 30.0 {
         return Err(NativeDiscoveryConfigurationError::new_err(
@@ -94,50 +67,18 @@ fn find_discovery_named_files(
         exclude_directories,
     };
     let control = WorkControl::new(
-        cancellation.inner.clone(),
+        cancellation.token(),
         Some(Duration::from_secs_f64(timeout_seconds)),
     );
 
-    py.detach(move || discover_named_files(&PathBuf::from(root), &request, &control))
-        .map(convert_result_to_native)
+    py.detach(|| discover_named_files(Path::new(&root), &request, &control))
+        .map(|result| (result.paths, format_completion(result.completion)))
         .map_err(to_python_error)
 }
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    add_exceptions(
-        module,
-        [
-            module.py().get_type::<NativeDiscoveryError>(),
-            module.py().get_type::<NativeDiscoveryConfigurationError>(),
-            module.py().get_type::<NativeDiscoveryPathError>(),
-            module.py().get_type::<NativeDiscoveryReadError>(),
-            module.py().get_type::<NativeDiscoveryCancelledError>(),
-        ],
-    )?;
-    register_exports!(module, classes [NativeDiscoveryCancellation], functions [
+    register_exports!(module, classes [], functions [
         find_discovery_ancestor_entry, read_discovery_text_files, find_discovery_named_files,
     ]);
-    Ok(())
-}
-
-fn convert_result_to_native(result: NamedFileResult) -> (Vec<String>, String) {
-    let completion = match result.completion {
-        WorkCompletion::Complete => "complete",
-        WorkCompletion::FileLimitReached => "file_limit_reached",
-        WorkCompletion::DeadlineReached => "deadline_reached",
-    };
-    (result.paths, completion.to_owned())
-}
-
-fn to_python_error(error: DiscoveryError) -> PyErr {
-    match error {
-        DiscoveryError::Configuration(message) => {
-            NativeDiscoveryConfigurationError::new_err(message)
-        }
-        DiscoveryError::Path(message) => NativeDiscoveryPathError::new_err(message),
-        DiscoveryError::Read(message) => NativeDiscoveryReadError::new_err(message),
-        DiscoveryError::Cancelled => {
-            NativeDiscoveryCancelledError::new_err("file discovery was cancelled")
-        }
-    }
+    add_exceptions(module)
 }

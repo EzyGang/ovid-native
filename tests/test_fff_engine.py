@@ -2,11 +2,11 @@ import asyncio
 from pathlib import Path
 
 import pytest
-from pytest_mock import MockerFixture
 
 from ovid_native.fff import (
     FffClosedError,
     FffConfig,
+    FffConfigurationError,
     FffConstraints,
     FffEngine,
     FffFindRequest,
@@ -14,7 +14,6 @@ from ovid_native.fff import (
     FffLimitError,
     FffMultiGrepRequest,
     FffPatternError,
-    FffRuntimeError,
 )
 
 
@@ -46,6 +45,11 @@ def test_engine_searches_and_closes(tmp_path: Path) -> None:
             await engine.find(FffFindRequest(query='resolver'))
 
     asyncio.run(run())
+
+
+def test_native_configuration_error_has_the_public_type(tmp_path: Path) -> None:
+    with pytest.raises(FffConfigurationError, match='must be finite and positive'):
+        FffEngine(root=tmp_path, config=FffConfig(search_timeout_seconds=float('inf')))
 
 
 def test_invalid_regex_is_not_literal_fallback(tmp_path: Path) -> None:
@@ -89,16 +93,3 @@ def test_limit_error_names_each_exceeded_limit(tmp_path: Path) -> None:
         assert 'limit + matches_per_file - 1 1199 >' in str(raised.value)
 
     asyncio.run(run())
-
-
-def test_runtime_errors_map_to_public_type(tmp_path: Path, mocker: MockerFixture) -> None:
-    engine = FffEngine(root=tmp_path, config=FffConfig(watch=False))
-    failure = mocker.patch('ovid_native.fff.engine._native.get_fff_status')
-    native_error = __import__(
-        'ovid_native._native',
-        fromlist=['NativeFffRuntimeError'],
-    ).NativeFffRuntimeError
-    failure.side_effect = native_error('runtime failed')
-
-    with pytest.raises(FffRuntimeError, match='runtime failed'):
-        asyncio.run(engine.get_status())

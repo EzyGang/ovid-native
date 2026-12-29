@@ -8,13 +8,14 @@ use tempfile::TempDir;
 
 use crate::{Cancellation, WorkCompletion, WorkControl, Workspace, WorkspaceError};
 
-use super::scan::{build_request, scan_sequentially};
+use super::build_scan_request;
+use super::scan::scan_sequentially;
 
 #[test]
 fn deadline_scan_returns_a_path_ordered_prefix() {
     let root = create_large_fixture();
     let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
-    let request = build_request(&["."]);
+    let request = build_scan_request(&["."]);
     let full = scan_sequentially(&workspace, &request).expect("full scan");
     let mut walk_order = full
         .entries
@@ -23,6 +24,9 @@ fn deadline_scan_returns_a_path_ordered_prefix() {
         .collect::<Vec<_>>();
     walk_order.sort_by(|left, right| Path::new(left).cmp(Path::new(right)));
 
+    let expired = WorkControl::new(Cancellation::new(), Some(Duration::ZERO));
+    let stopped = workspace.scan(&request, &expired).expect("expired scan");
+    assert_eq!(stopped.completion, WorkCompletion::DeadlineReached);
     for micros in [0, 500, 1_000, 2_000, 4_000, 8_000, 16_000] {
         let control = WorkControl::new(Cancellation::new(), Some(Duration::from_micros(micros)));
         let result = workspace.scan(&request, &control).expect("deadline scan");
@@ -50,7 +54,7 @@ fn scan_observes_cancellation_within_50_ms() {
         thread::spawn(move || {
             loop {
                 let _ = started.send(());
-                if let Err(error) = workspace.scan(&build_request(&["."]), &control) {
+                if let Err(error) = workspace.scan(&build_scan_request(&["."]), &control) {
                     return (error, Instant::now());
                 }
             }

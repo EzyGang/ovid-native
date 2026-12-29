@@ -4,9 +4,9 @@ mod capsule;
 pub(crate) mod errors;
 mod lifecycle;
 mod reads;
-pub(crate) mod results;
+mod results;
 
-use ovid_native_core::{Cancellation, Workspace};
+use ovid_native_core::Workspace;
 use pyo3::prelude::*;
 
 use crate::python_boundary::register_exports;
@@ -20,51 +20,19 @@ pub(crate) struct NativeWorkspace {
 }
 
 impl NativeWorkspace {
-    fn new(workspace: Workspace) -> Self {
-        Self { inner: workspace }
-    }
-}
-
-#[pyclass(frozen)]
-#[derive(Clone, Debug)]
-pub(crate) struct NativeWorkspaceCancellation {
-    inner: Cancellation,
-}
-
-#[pymethods]
-impl NativeWorkspaceCancellation {
-    #[new]
-    fn new() -> Self {
-        Self {
-            inner: Cancellation::new(),
-        }
-    }
-
-    fn cancel(&self) {
-        self.inner.cancel();
-    }
-}
-
-impl NativeWorkspaceCancellation {
-    pub(crate) fn token(&self) -> Cancellation {
-        self.inner.clone()
-    }
-}
-
-impl NativeWorkspace {
-    fn run<T, U, F>(&self, py: Python<'_>, operation: F) -> PyResult<U>
+    fn run<T, F>(&self, py: Python<'_>, operation: F) -> PyResult<T>
     where
-        F: FnOnce(Workspace) -> Result<T, WorkspaceError> + Send,
-        U: From<T> + Send,
+        F: FnOnce(&Workspace) -> Result<T, WorkspaceError> + Send,
+        T: Send,
     {
-        let workspace = self.inner.clone();
-        py.detach(move || operation(workspace).map(U::from).map_err(to_python_error))
+        py.detach(|| operation(&self.inner))
+            .map_err(to_python_error)
     }
 }
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    register_exports!(module, classes [NativeWorkspace, NativeWorkspaceCancellation], functions []);
-    errors::register(module)?;
+    register_exports!(module, classes [NativeWorkspace], functions []);
+    errors::add_exceptions(module)?;
     lifecycle::register(module)?;
     reads::register(module)
 }

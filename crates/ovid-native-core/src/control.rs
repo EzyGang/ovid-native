@@ -46,6 +46,12 @@ impl Cancellation {
     pub fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Relaxed)
     }
+
+    /// Returns the flag that all clones share, for a library that polls an [`AtomicBool`].
+    #[must_use]
+    pub fn share_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.cancelled)
+    }
 }
 
 impl WorkControl {

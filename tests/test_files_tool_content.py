@@ -2,14 +2,13 @@ import asyncio
 from pathlib import Path
 from typing import cast
 
-from ovid_core.runtime import RunContext
-from ovid_core.tools.base import ToolExecutionContext
 from read_support import create_core_read
+from shell_support import build_context
+from tool_support import create_edit_toolset
 
 from ovid_native.files import (
     ApplyPatchEditRequest,
     EditMode,
-    EditModeToolset,
     EditPolicy,
     ReplaceEditRequest,
     WorkspaceFileReadRequest,
@@ -19,10 +18,6 @@ from ovid_native.files.edit_tools import build_tool_edit_result
 from ovid_native.workspace.evidence import capture_source_presentation
 from ovid_native.workspace.policy import WorkspacePolicy
 from ovid_native.workspace.service import NativeWorkspaceSession
-
-
-def create_tool_context() -> ToolExecutionContext[None]:
-    return ToolExecutionContext(run=cast('RunContext[None]', None), tool_call_id='call-1')
 
 
 def test_read_content_reports_uneditable_files_and_failed_targets(tmp_path: Path) -> None:
@@ -62,27 +57,19 @@ def test_edit_content_reports_fuzzy_matches_and_unrendered_changes(tmp_path: Pat
     )
     for path in ('source.txt', 'old.txt'):
         asyncio.run(workspace.files.read_file(WorkspaceFileReadRequest(path=path)))
-    toolset = EditModeToolset[None](
-        provider=workspace.files,
-        state=workspace.edit_mode,
-        workspace=workspace,
-        mode_providers=(),
-        tool_text={mode: {} for mode in EditMode},
-    )
-    replace = asyncio.run(toolset.get_tools(cast('RunContext[None]', None)))[0]
+    toolset = create_edit_toolset(workspace)
+    replace = asyncio.run(toolset.get_tools(build_context().run))[0]
 
     fuzzy = asyncio.run(
         replace.execute(
-            create_tool_context(),
+            build_context(),
             ReplaceEditRequest(path='source.txt', old_string='load usr record', new_string='load account record'),
         )
     )
     workspace.edit_mode.set(EditMode.APPLY_PATCH)
-    apply_patch = asyncio.run(toolset.get_tools(cast('RunContext[None]', None)))[0]
+    apply_patch = asyncio.run(toolset.get_tools(build_context().run))[0]
     patch = '*** Begin Patch\n*** Update File: source.txt\n@@\n-return result\n+return 1\n*** Delete File: old.txt\n'
-    patched = asyncio.run(
-        apply_patch.execute(create_tool_context(), ApplyPatchEditRequest(input=f'{patch}*** End Patch'))
-    )
+    patched = asyncio.run(apply_patch.execute(build_context(), ApplyPatchEditRequest(input=f'{patch}*** End Patch')))
 
     confidence = fuzzy.metadata['confidence']
     assert fuzzy.metadata['matching_strategy'] == 'fuzzy'

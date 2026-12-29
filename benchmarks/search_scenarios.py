@@ -1,15 +1,11 @@
 from pathlib import Path
-from typing import TYPE_CHECKING
 
+from benchmarks.models import AsyncMeasure, Scenario
 from ovid_native.search.engine import SearchEngine
 from ovid_native.search.models import GlobRequest, GrepRequest, SearchLimits, SearchScanOptions
 
 
-if TYPE_CHECKING:
-    from benchmarks.scenarios import AsyncMeasure, BenchmarkCase
-
-
-def build_search_benchmark_cases(fixture_root: Path, measure: AsyncMeasure) -> tuple[BenchmarkCase, ...]:
+def build_search_benchmark_cases(fixture_root: Path, measure: AsyncMeasure) -> tuple[Scenario, ...]:
     search_root = fixture_root / 'search'
     search_engine = SearchEngine(
         root=search_root,
@@ -122,11 +118,15 @@ def build_search_benchmark_cases(fixture_root: Path, measure: AsyncMeasure) -> t
     )
     return (
         *(
-            (name, 'glob', purpose, measure(lambda request=request: search_engine.glob(request)), count, 'files')
+            Scenario(
+                name, 'glob', purpose, measure(lambda request=request: search_engine.glob(request)), count, 'files'
+            )
             for name, purpose, count, request in glob_cases
         ),
         *(
-            (name, 'grep', purpose, measure(lambda request=request: search_engine.grep(request)), count, 'files')
+            Scenario(
+                name, 'grep', purpose, measure(lambda request=request: search_engine.grep(request)), count, 'files'
+            )
             for name, purpose, count, request in grep_cases
         ),
     )

@@ -3,7 +3,7 @@ use std::path::Path;
 use ignore::WalkBuilder;
 
 use crate::fff::FffError;
-use crate::fff::engine::FffEngineState;
+use crate::fff::engine::FffEngine;
 
 /// Applies workspace path changes to the index in their order.
 ///
@@ -11,7 +11,7 @@ use crate::fff::engine::FffEngineState;
 /// A new file joins the index only when the FFF scan rules admit it.
 /// Returns `false` when the index rejects a change and needs a full rescan.
 pub(crate) fn update_paths(
-    engine: &FffEngineState,
+    engine: &FffEngine,
     changes: Vec<(String, bool)>,
 ) -> Result<bool, FffError> {
     engine.ensure_open()?;

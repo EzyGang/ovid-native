@@ -3,10 +3,13 @@ use std::time::Duration;
 
 use brush_core::{ExecutionExitCode, ExecutionResult};
 use ovid_native_core::WorkspaceError;
+use pyo3::prelude::*;
 use tokio::sync::watch;
 
 use crate::command::output::OutputArtifact;
+use crate::python_boundary::native_tuples;
 
+#[pyclass(frozen, name = "NativeCommandRequest")]
 #[derive(Clone, Debug)]
 pub(crate) struct CommandRequest {
     pub command: String,
@@ -39,13 +42,32 @@ pub(crate) struct CommandResult {
     pub workspace_revision: u64,
 }
 
+native_tuples! {
+    CommandResult {
+        head,
+        tail,
+        omitted_bytes,
+        exit_code,
+        timed_out,
+        wall_time_ms,
+        workspace_revision,
+        artifact_bytes,
+        artifact_dropped_bytes,
+        artifact_error,
+        output_open,
+    }
+}
+
 /// A cancellation flag that all clones share. A cancellation wakes every waiter at once.
+#[pyclass(frozen, name = "NativeCommandCancellation")]
 #[derive(Clone, Debug, Default)]
 pub(crate) struct CommandCancellation {
     cancelled: Arc<watch::Sender<bool>>,
 }
 
+#[pymethods]
 impl CommandCancellation {
+    #[new]
     pub(crate) fn new() -> Self {
         Self::default()
     }
@@ -53,7 +75,9 @@ impl CommandCancellation {
     pub(crate) fn cancel(&self) {
         self.cancelled.send_replace(true);
     }
+}
 
+impl CommandCancellation {
     pub(crate) fn is_cancelled(&self) -> bool {
         *self.cancelled.borrow()
     }

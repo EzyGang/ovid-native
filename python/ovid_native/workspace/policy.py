@@ -2,7 +2,7 @@ from ovid_core.models import BaseModel
 from pydantic import Field
 
 from ovid_native import _native
-from ovid_native.workspace.errors import WorkspaceClosedError
+from ovid_native.workspace._native_workspace import ensure_workspace_open
 
 
 class WorkspacePolicy(BaseModel):
@@ -25,11 +25,11 @@ class WorkspacePolicyState:
 
     @property
     def current(self) -> WorkspacePolicyGeneration:
-        self._ensure_open()
+        ensure_workspace_open(self._workspace)
         return _convert_policy_generation(_native.get_workspace_policy(self._workspace))
 
     def set(self, policy: WorkspacePolicy) -> WorkspacePolicyGeneration:
-        self._ensure_open()
+        ensure_workspace_open(self._workspace)
         native = _native.set_workspace_policy(
             self._workspace,
             (
@@ -45,10 +45,6 @@ class WorkspacePolicyState:
         values = self.current.policy.model_dump()
         values.update(changes)
         return self.set(WorkspacePolicy.model_validate(values))
-
-    def _ensure_open(self) -> None:
-        if _native.is_workspace_closed(self._workspace):
-            raise WorkspaceClosedError('Workspace session is closed')
 
 
 def _convert_policy_generation(native: _native.NativeWorkspacePolicy) -> WorkspacePolicyGeneration:
