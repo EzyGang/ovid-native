@@ -1,6 +1,8 @@
 use std::error::Error;
 use std::fmt;
 
+use crate::WorkStopped;
+
 /// An expected failure of a workspace operation.
 ///
 /// Each variant with a message carries a description for the user. The message never contains
@@ -59,3 +61,12 @@ impl fmt::Display for WorkspaceError {
 }
 
 impl Error for WorkspaceError {}
+
+impl From<WorkStopped> for WorkspaceError {
+    fn from(stopped: WorkStopped) -> Self {
+        match stopped {
+            WorkStopped::Cancelled => Self::Cancelled,
+            WorkStopped::Deadline => Self::Deadline,
+        }
+    }
+}

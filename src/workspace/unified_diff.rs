@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use ovid_native_core::{LineRange, NormalizedText};
+use ovid_native_core::{LineRange, NormalizedText, normalize_line_endings};
 
 use crate::workspace::WorkspaceError;
 use crate::workspace::text_similarity::compute_similarity;
@@ -89,7 +89,7 @@ impl Hunk {
 }
 
 fn parse_hunks(diff: &str) -> Result<Vec<Hunk>, WorkspaceError> {
-    let normalized = diff.replace("\r\n", "\n").replace('\r', "\n");
+    let normalized = normalize_line_endings(diff.into());
     let mut hunks = Vec::new();
     let mut current: Option<Vec<HunkLine>> = None;
     for line in normalized.lines() {
