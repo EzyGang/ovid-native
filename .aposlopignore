@@ -8,8 +8,8 @@ QU6AB
 Pon6K
 # Different FFF request types use the shared grep_operation implementation.
 w8l7c
-# Write/move map different native arguments; write lifecycle and result handling are shared.
-dqAr9
+# Write/delete/move map different native arguments; change lifecycle and result handling are shared.
+k9Spv
 # AstChange and FffIndexStatus are unrelated public model contracts.
 KoeJ_
 # Write/delete/move PyO3 exports preserve distinct argument schemas; workspace.write owns the shared lifecycle.
@@ -19,9 +19,9 @@ wIOTa
 # FFF and basic search limits describe different engine ceilings and defaults.
 nXyje
 # AST preview, FFF find and basic glob declare different tool operations, schemas, and effects; WorkspaceResultTool owns common execution.
-H1paT
+soQ0l
 # Replace/patch are distinct typed mutation dispatchers; _WorkspaceEditTool owns common execution.
-pN3lN
+Vbg6V
 # Glob/grep retain separate typed PyO3 exports over the shared request_operation.
 YrSBx
 # FFF/basic search register different export catalogues through the shared registration macro.
@@ -31,4 +31,4 @@ lFaeX
 # Observation, directory-tree, and edit results preserve distinct fixed PyO3 tuple layouts.
 2G_tC
 # AST search and basic glob each pass a different native function and mapper to the shared run_native_translated helper.
-pPL9H
+WtbnR
