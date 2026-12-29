@@ -91,7 +91,6 @@ fn search_file(
         }
         Err(_) => return Ok(FileSearch::Encoding),
     };
-    let line_starts = find_line_starts(source);
     let collected = match matcher {
         CompiledMatcher::Rust(matcher) => {
             collect_matches(matcher, searcher, source.as_bytes(), request, control)?
@@ -100,21 +99,26 @@ fn search_file(
             collect_matches(matcher, searcher, source.as_bytes(), request, control)?
         }
     };
-    let retained = collected
-        .ranges
-        .iter()
-        .take(request.matches_per_file)
-        .map(|range| build_match(source, &line_starts, range.clone(), request))
-        .collect::<Vec<_>>();
-    let matches_truncated =
-        retained.len() < collected.total_matches || !collected.total_matches_exact;
+    let retained = if collected.ranges.is_empty() {
+        Vec::new()
+    } else {
+        let line_starts = find_line_starts(source);
+        collected
+            .ranges
+            .iter()
+            .take(request.matches_per_file)
+            .map(|range| build_match(source, &line_starts, range.clone(), request))
+            .collect()
+    };
+    let total_matches = collected.ranges.len();
+    let matches_truncated = retained.len() < total_matches || !collected.is_exact;
 
     Ok(FileSearch::Searched((
         entry.relative.clone(),
         retained,
-        collected.total_matches,
+        total_matches,
         matches_truncated,
-        collected.total_matches_exact,
+        collected.is_exact,
         (searched_bytes, content.total_bytes, content.complete),
     )))
 }

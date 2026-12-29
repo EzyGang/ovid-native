@@ -19,10 +19,10 @@ pub(crate) struct CompiledPattern {
     pub(crate) interpreted_as_literal: bool,
 }
 
+/// The distinct matches of one text. `is_exact` is `false` when the text has more matches.
 pub(crate) struct CollectedMatches {
     pub(crate) ranges: Vec<Range<usize>>,
-    pub(crate) total_matches: usize,
-    pub(crate) total_matches_exact: bool,
+    pub(crate) is_exact: bool,
 }
 
 struct MatchSink<'m, M> {
@@ -72,11 +72,10 @@ where
 }
 
 pub(crate) fn build_searcher(request: &GrepRequest) -> Searcher {
+    // The sink reads neither line numbers nor context, and the searcher would compute both.
     SearcherBuilder::new()
-        .line_number(true)
+        .line_number(false)
         .multi_line(request.multiline)
-        .before_context(request.context_before)
-        .after_context(request.context_after)
         .binary_detection(BinaryDetection::quit(b'\0'))
         .bom_sniffing(false)
         .build()
@@ -111,16 +110,12 @@ where
     }
     sink.ranges.sort_by_key(|range| (range.start, range.end));
     sink.ranges.dedup();
-    let exact = sink.ranges.len() <= request.max_matches_per_file && !sink.limit_reached;
-    if sink.ranges.len() > request.max_matches_per_file {
-        sink.ranges.truncate(request.max_matches_per_file);
-    }
-    let total_matches = sink.ranges.len();
+    let is_exact = sink.ranges.len() <= request.max_matches_per_file && !sink.limit_reached;
+    sink.ranges.truncate(request.max_matches_per_file);
 
     Ok(CollectedMatches {
         ranges: sink.ranges,
-        total_matches,
-        total_matches_exact: exact,
+        is_exact,
     })
 }
 
