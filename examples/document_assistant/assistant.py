@@ -1,8 +1,8 @@
 import secrets
+from collections.abc import Mapping
 
 from ovid_core.agents import AgentDefinition, AgentFactory
 from ovid_core.models import BaseModel
-from ovid_core.persistence import ConversationStore
 from ovid_core.policy import AgentRunPolicy, AgentUsageLimits
 from ovid_core.read import ReadCapability
 from ovid_core.routing import ModelRef
@@ -10,6 +10,7 @@ from ovid_core.server import AgentRegistration, ASGIApplication, AuthorizationRe
 from ovid_core.services import AgentServices
 from pydantic import Field
 
+from document_assistant.store import MessageStore
 from ovid_native.files import WorkspaceFileReadsCapability
 from ovid_native.search import SearchCapability
 from ovid_native.workspace.service import NativeWorkspaceSession, create_workspace_binding
@@ -21,14 +22,18 @@ class Answer(BaseModel):
 
 
 async def build_app(
-    factory: AgentFactory, *, documents: NativeWorkspaceSession, store: ConversationStore, token: str
+    factory: AgentFactory, *, documents: NativeWorkspaceSession, store: MessageStore, tokens: Mapping[str, str]
 ) -> ASGIApplication:
-    """Build the HTTP server. Each client with the `token` can ask, and can continue each conversation."""
+    """Build the HTTP server. `tokens` maps each user to a token. A user can continue only the own conversations."""
 
     async def authorize(context: RequestContext, _agent_id: str, /) -> AuthorizationResult:
-        given = context.get_header('authorization') or ''
-        allowed = secrets.compare_digest(given.encode(), f'Bearer {token}'.encode())
-        return AuthorizationResult(allowed=allowed, principal='reader')
+        given = (context.get_header('authorization') or '').encode()
+        users = [user for user, token in tokens.items() if secrets.compare_digest(given, f'Bearer {token}'.encode())]
+        if not users:
+            return AuthorizationResult(allowed=False)
+        conversation_id = context.conversation_id
+        allowed = conversation_id is None or await store.claim(conversation_id, users[0])
+        return AuthorizationResult(allowed=allowed, principal=users[0])
 
     agent = await factory.build(
         AgentDefinition[None, Answer](
