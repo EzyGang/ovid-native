@@ -9,20 +9,13 @@ use crate::workspace::{
     WorkspaceError, preflight_write, read_bytes, read_content, read_file, replace_file,
 };
 
-mod change;
 mod directory_tree;
 mod file_diff;
-mod hashline;
-mod hashline_rejection;
 mod journal;
 mod observation;
-mod observation_carry;
-mod patch_paths;
 mod rehydration;
-mod replace;
-mod workflow;
 
-fn create_workspace(files: &[(&str, &str)]) -> (TempDir, Workspace) {
+pub(crate) fn create_workspace(files: &[(&str, &str)]) -> (TempDir, Workspace) {
     let root = tempfile::tempdir().expect("workspace folder");
     for (path, text) in files {
         fs::write(root.path().join(path), text).expect("source");
@@ -31,13 +24,13 @@ fn create_workspace(files: &[(&str, &str)]) -> (TempDir, Workspace) {
     (root, workspace)
 }
 
-fn build_source(lines: usize) -> String {
+pub(crate) fn build_source(lines: usize) -> String {
     (1..=lines)
         .map(|number| format!("line {number}\n"))
         .collect()
 }
 
-fn read_text(root: &TempDir, path: &str) -> String {
+pub(crate) fn read_text(root: &TempDir, path: &str) -> String {
     fs::read_to_string(root.path().join(path)).expect("source")
 }
 

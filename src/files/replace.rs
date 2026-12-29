@@ -3,9 +3,9 @@ use std::ops::Range;
 
 use ovid_native_core::{LineRange, NormalizedText, Workspace, compute_sha256};
 
+use crate::files::text_similarity::find_similar_window;
 use crate::files::{EditPolicy, MutationContext};
 use crate::workspace::change::{LandedChange, build_edit_result, record_change};
-use crate::workspace::text_similarity::find_similar_window;
 use crate::workspace::workflows::{carry_observation, load_current};
 use crate::workspace::{EditResult, WorkspaceError, compute_file_diff, replace_path_atomically};
 

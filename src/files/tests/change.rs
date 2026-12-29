@@ -3,11 +3,11 @@ use std::fs;
 use ovid_native_core::NormalizedText;
 
 use crate::files::FilesState;
+use crate::files::tests::workflow::capture_context;
 use crate::workspace::WorkspaceError;
 use crate::workspace::change::{LandedChange, commit_journaled};
 use crate::workspace::journal::JournalEntry;
 use crate::workspace::tests::create_workspace;
-use crate::workspace::tests::workflow::capture_context;
 
 type BuildError = fn() -> WorkspaceError;
 

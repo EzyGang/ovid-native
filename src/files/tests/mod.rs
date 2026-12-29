@@ -1,17 +1,19 @@
 use std::fs;
 
-use ovid_native_core::{Workspace, WorkspacePolicy, compute_sha256};
-use tempfile::TempDir;
+use ovid_native_core::{WorkspacePolicy, compute_sha256};
 
+use crate::files::hashline::types::{HashlineOperation, HashlineSection};
 use crate::files::{EditPolicy, FilesState};
-use crate::workspace::hashline_types::{HashlineOperation, HashlineSection};
+use crate::workspace::tests::create_workspace;
 use crate::workspace::{EditResult, WorkspaceError, read_file};
 
-fn create_workspace() -> (TempDir, Workspace) {
-    let root = tempfile::tempdir().expect("workspace folder");
-    let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
-    (root, workspace)
-}
+mod change;
+mod hashline;
+mod hashline_rejection;
+mod observation_carry;
+mod patch_paths;
+mod replace;
+mod workflow;
 
 fn apply_register_operation(
     files: &FilesState,
@@ -44,9 +46,8 @@ fn apply_register_operation(
 
 #[test]
 fn named_registers_persist_across_calls_until_the_files_state_closes() {
-    let (root, workspace) = create_workspace();
-    fs::write(root.path().join("source.txt"), "keep\nmove\n").expect("source");
-    fs::write(root.path().join("target.txt"), "target\n").expect("target");
+    let (root, workspace) =
+        create_workspace(&[("source.txt", "keep\nmove\n"), ("target.txt", "target\n")]);
     let files = FilesState::new(workspace.clone());
 
     apply_register_operation(&files, "source.txt", "cut_range", 2).expect("cut");
@@ -68,7 +69,7 @@ fn named_registers_persist_across_calls_until_the_files_state_closes() {
 
 #[test]
 fn edit_mode_and_edit_policy_changes_do_not_open_the_workspace_lock() {
-    let (_root, workspace) = create_workspace();
+    let (_root, workspace) = create_workspace(&[]);
     let digest = compute_sha256(workspace.root().to_string_lossy().as_bytes());
     let lock = std::env::temp_dir().join(format!("ovid-native-workspace-{digest}.lock"));
     let files = FilesState::new(workspace.clone());
@@ -101,7 +102,7 @@ fn edit_mode_and_edit_policy_changes_do_not_open_the_workspace_lock() {
 
 #[test]
 fn edit_modes_require_registration_and_an_open_workspace() {
-    let (_root, workspace) = create_workspace();
+    let (_root, workspace) = create_workspace(&[]);
     let files = FilesState::new(workspace.clone());
 
     let unregistered = files.set_edit_mode("example.mode");

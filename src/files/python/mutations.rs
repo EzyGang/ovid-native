@@ -1,14 +1,16 @@
 use ovid_native_core::Workspace;
 use pyo3::prelude::*;
 
+use crate::files::file_mutations::{delete_text_file, move_text_file, write_text_file};
+use crate::files::hashline::types::{HashlineOperation, HashlineSection};
+use crate::files::patch::{
+    apply_patch_operations, list_patch_paths, parse_apply_patch, parse_structured_patch,
+};
+use crate::files::replace::replace_text;
 use crate::files::{FilesState, MutationContext};
 use crate::python_boundary::{NativeCancellation, register_exports};
-use crate::workspace::hashline_types::{HashlineOperation, HashlineSection};
 use crate::workspace::python::errors::to_python_error;
-use crate::workspace::{
-    EditResult, WorkspaceError, apply_patch_operations, delete_text_file, list_patch_paths,
-    move_text_file, parse_apply_patch, parse_structured_patch, replace_text, write_text_file,
-};
+use crate::workspace::{EditResult, WorkspaceError};
 
 type NativeHashlineOperation = (
     String,

@@ -7,12 +7,12 @@ use ovid_native_core::{
 };
 
 use crate::files::MutationContext;
-use crate::workspace::hashline_apply::apply_edits;
-use crate::workspace::hashline_locator::resolve_operations;
-use crate::workspace::hashline_rejection::{
+use crate::files::hashline::apply::apply_edits;
+use crate::files::hashline::locator::resolve_operations;
+use crate::files::hashline::rejection::{
     AnchorScope, RowScope, reject_empty_section, reject_unknown_tag,
 };
-use crate::workspace::hashline_types::{
+use crate::files::hashline::types::{
     HashlineEffect, HashlineFilePlan, HashlineOperation, HashlineRegisters, HashlineSection,
     ResolvedEdit,
 };

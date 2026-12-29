@@ -5,9 +5,9 @@ use ovid_native_core::{
     Authorization, LineRange, NormalizedText, Workspace, WorkspacePolicy, compute_sha256,
 };
 
+use crate::files::hashline::block::resolve_syntax_block;
+use crate::files::hashline::types::HashlineOperation;
 use crate::workspace::WorkspaceError;
-use crate::workspace::hashline_block::resolve_syntax_block;
-use crate::workspace::hashline_types::HashlineOperation;
 use crate::workspace::line_hash::format_line_hash;
 use crate::workspace::read_ranges::{ReadBudget, render_bounded};
 use crate::workspace::workflows::record_lines;

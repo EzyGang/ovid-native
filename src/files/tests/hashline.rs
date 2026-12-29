@@ -3,7 +3,7 @@ use std::fs;
 use ovid_native_core::{Workspace, compute_sha256};
 
 use crate::files::FilesState;
-use crate::workspace::hashline_types::{HashlineOperation, HashlineSection};
+use crate::files::hashline::types::{HashlineOperation, HashlineSection};
 use crate::workspace::tests::{create_workspace, read_text};
 use crate::workspace::{
     EditResult, WorkspaceError, ensure_current_file, read_file, read_file_identity,

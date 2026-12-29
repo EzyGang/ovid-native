@@ -4,15 +4,16 @@ use ovid_native_core::{LineRange, Workspace};
 use tempfile::TempDir;
 
 use crate::files::FilesState;
-use crate::workspace::hashline_types::HashlineSection;
+use crate::files::file_mutations::write_text_file;
+use crate::files::hashline::types::HashlineSection;
+use crate::files::patch::{apply_patch_operations, parse_apply_patch};
+use crate::files::replace::replace_text;
+use crate::files::tests::hashline::{apply_hashline_sections, build_range};
+use crate::files::tests::hashline_rejection::reject;
+use crate::files::tests::workflow::{capture_context, capture_write_context};
 use crate::workspace::line_hash::format_line_hash;
-use crate::workspace::tests::hashline::{apply_hashline_sections, build_range};
-use crate::workspace::tests::hashline_rejection::reject;
-use crate::workspace::tests::workflow::{capture_context, capture_write_context};
 use crate::workspace::tests::{build_source, create_workspace, read_text};
-use crate::workspace::{
-    EditResult, apply_patch_operations, parse_apply_patch, read_file, replace_text, write_text_file,
-};
+use crate::workspace::{EditResult, read_file};
 
 /// Returns a workspace with a file of 50 lines and the tag of a read of `ranges`.
 fn read_source(ranges: &[LineRange]) -> (TempDir, Workspace, String) {

@@ -1,9 +1,9 @@
 use std::ops::{Range, RangeInclusive};
 
+use crate::files::hashline::block::resolve_syntax_block;
+use crate::files::hashline::rejection::{AnchorScope, reject_anchors, reject_hashless_anchors};
+use crate::files::hashline::types::{EditAction, HashlineOperation, ResolvedEdit};
 use crate::workspace::WorkspaceError;
-use crate::workspace::hashline_block::resolve_syntax_block;
-use crate::workspace::hashline_rejection::{AnchorScope, reject_anchors, reject_hashless_anchors};
-use crate::workspace::hashline_types::{EditAction, HashlineOperation, ResolvedEdit};
 use crate::workspace::line_hash::format_line_hash;
 
 /// Finds the lines of each statement and checks that the agent saw their current content.

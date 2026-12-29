@@ -2,9 +2,9 @@ use std::fs;
 
 use ovid_native_core::{LineRange, RenderedLine, Workspace};
 
-use crate::workspace::hashline_types::{HashlineOperation, HashlineSection};
+use crate::files::hashline::types::{HashlineOperation, HashlineSection};
+use crate::files::tests::hashline::{apply_hashline_sections, build_range};
 use crate::workspace::line_hash::format_line_hash;
-use crate::workspace::tests::hashline::{apply_hashline_sections, build_range};
 use crate::workspace::tests::{build_source, create_workspace, read_text};
 use crate::workspace::{WorkspaceError, read_file};
 

@@ -1,8 +1,12 @@
+mod commit;
+mod plan;
+mod unified_diff;
+
 use ovid_native_core::{Workspace, normalize_line_endings};
 
 use crate::files::MutationContext;
-use crate::workspace::patch_commit::commit_patch;
-use crate::workspace::patch_plan::preflight_patch;
+use crate::files::patch::commit::commit_patch;
+use crate::files::patch::plan::preflight_patch;
 use crate::workspace::{EditResult, WorkspaceError};
 
 const MAX_PATCH_OPERATIONS: usize = 256;

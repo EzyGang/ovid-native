@@ -3,8 +3,8 @@ use std::fs;
 use ovid_native_core::Workspace;
 
 use crate::files::MutationContext;
+use crate::files::patch::plan::PreparedOperation;
 use crate::workspace::change::{LandedChange, commit_journaled};
-use crate::workspace::patch_plan::PreparedOperation;
 use crate::workspace::{
     EditResult, WorkspaceError, compute_file_diff, create_file, move_file_noclobber,
     replace_path_atomically,

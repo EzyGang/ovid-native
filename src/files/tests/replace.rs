@@ -1,7 +1,8 @@
+use crate::files::replace::replace_text;
+use crate::files::tests::workflow::capture_context;
 use crate::files::{EditPolicy, FilesState};
-use crate::workspace::tests::workflow::capture_context;
 use crate::workspace::tests::{create_workspace, read_text};
-use crate::workspace::{EditResult, WorkspaceError, read_file, replace_text};
+use crate::workspace::{EditResult, WorkspaceError, read_file};
 
 /// Replaces `old` in a completely read file and returns the new text of the file.
 fn replace(source: &str, old: &str, new: &str) -> (Result<EditResult, WorkspaceError>, String) {

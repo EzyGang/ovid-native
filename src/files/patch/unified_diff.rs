@@ -2,8 +2,8 @@ use std::collections::HashSet;
 
 use ovid_native_core::{LineRange, NormalizedText, normalize_line_endings};
 
+use crate::files::text_similarity::find_similar_window;
 use crate::workspace::WorkspaceError;
-use crate::workspace::text_similarity::find_similar_window;
 
 /// The rows of one hunk. Each row has its kind, which is a space, `+` or `-`, and its text.
 type Hunk<'d> = Vec<(char, &'d str)>;

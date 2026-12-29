@@ -1,15 +1,23 @@
+mod apply;
+mod block;
+mod locator;
+mod plan;
+mod rejection;
+mod stage;
+pub(crate) mod types;
+
 use std::collections::HashMap;
 use std::path::Path;
 
 use ovid_native_core::{LineRange, Workspace, compute_sha256, resolve_new_file};
 
 use crate::files::MutationContext;
-use crate::workspace::change::{LandedChange, commit_journaled};
-use crate::workspace::hashline_plan::build_plan;
-use crate::workspace::hashline_stage::stage_hashline_file;
-use crate::workspace::hashline_types::{
+use crate::files::hashline::plan::build_plan;
+use crate::files::hashline::stage::stage_hashline_file;
+use crate::files::hashline::types::{
     HashlineEffect, HashlineFilePlan, HashlineRegister, HashlineRegisters, HashlineSection,
 };
+use crate::workspace::change::{LandedChange, commit_journaled};
 use crate::workspace::journal::JournalEntry;
 use crate::workspace::{EditResult, WorkspaceError, ensure_current_file, replace_path_atomically};
 

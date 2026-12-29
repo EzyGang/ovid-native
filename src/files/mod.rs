@@ -1,6 +1,11 @@
+mod file_mutations;
+pub(crate) mod hashline;
+pub(crate) mod patch;
 pub(crate) mod python;
+mod replace;
 #[cfg(test)]
 mod tests;
+mod text_similarity;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard};
@@ -8,9 +13,10 @@ use std::sync::{Mutex, MutexGuard};
 use ovid_native_core::{Cancellation, PolicyGeneration, Workspace, WorkspacePolicy};
 use pyo3::prelude::*;
 
+use crate::files::hashline::apply_hashline;
+use crate::files::hashline::types::{HashlineRegister, HashlineSection};
 use crate::python_boundary::native_tuples;
-use crate::workspace::hashline_types::{HashlineRegister, HashlineSection};
-use crate::workspace::{EditResult, WorkspaceError, apply_hashline};
+use crate::workspace::{EditResult, WorkspaceError};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct EditPolicy {

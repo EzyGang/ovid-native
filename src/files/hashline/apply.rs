@@ -3,10 +3,10 @@ use std::ops::Range;
 
 use ovid_native_core::NormalizedText;
 
-use crate::workspace::WorkspaceError;
-use crate::workspace::hashline_types::{
+use crate::files::hashline::types::{
     EditAction, HashlineRegister, HashlineRegisters, ResolvedEdit,
 };
+use crate::workspace::WorkspaceError;
 
 struct PendingEdit {
     lines: Range<usize>,

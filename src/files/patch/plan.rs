@@ -8,9 +8,9 @@ use ovid_native_core::{
 };
 
 use crate::files::MutationContext;
+use crate::files::patch::unified_diff::apply_unified_diff;
+use crate::files::patch::{PatchOperation, PatchOperationKind};
 use crate::workspace::journal::JournalEntry;
-use crate::workspace::patch::{PatchOperation, PatchOperationKind};
-use crate::workspace::unified_diff::apply_unified_diff;
 use crate::workspace::workflows::{carry_observation, load_complete_file, load_current};
 use crate::workspace::{FileDiff, WorkspaceError, compute_file_diff};
 

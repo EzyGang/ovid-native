@@ -2,13 +2,15 @@ use std::fs;
 
 use ovid_native_core::{Cancellation, LineEnding, LineRange};
 
-use crate::files::{EditPolicy, FilesState, MutationContext};
-use crate::workspace::patch::{PatchOperation, PatchOperationKind};
-use crate::workspace::tests::{create_workspace, read_text};
-use crate::workspace::{
-    WorkspaceError, WorkspaceTextSerialization, apply_patch_operations, parse_apply_patch,
-    parse_structured_patch, read_file, replace_text, write_text_file,
+use crate::files::file_mutations::write_text_file;
+use crate::files::patch::{
+    PatchOperation, PatchOperationKind, apply_patch_operations, parse_apply_patch,
+    parse_structured_patch,
 };
+use crate::files::replace::replace_text;
+use crate::files::{EditPolicy, FilesState, MutationContext};
+use crate::workspace::tests::{create_workspace, read_text};
+use crate::workspace::{WorkspaceError, WorkspaceTextSerialization, read_file};
 
 pub(super) fn capture_context(files: &FilesState, mode: &str) -> MutationContext {
     files
