@@ -9,7 +9,6 @@ from ovid_native.search.models import (
     GlobToolContent,
     GlobToolResult,
     GrepFileMatches,
-    GrepRequest,
     GrepResult,
     GrepToolContent,
     GrepToolRequest,
@@ -19,9 +18,8 @@ from ovid_native.workspace.access import describe_search
 from ovid_native.workspace.evidence import (
     EditableSourceGroup,
     WorkspaceSourcePresenter,
-    WorkspaceSourceSpanClaim,
+    build_match_span,
     build_unobserved_group,
-    normalize_terminal_span_end,
 )
 from ovid_native.workspace.models import WorkspaceSearchProvider
 from ovid_native.workspace.toolsets import (
@@ -90,35 +88,16 @@ class GrepTool[Deps](WorkspaceSourceTool[Deps, WorkspaceSearchProvider, GrepTool
         arguments: GrepToolRequest,
     ) -> GrepToolResult:
         artifacts = await find_artifact_files(self._artifacts, context, arguments.scan.paths)
-        request = _build_grep_request(arguments)
         if artifacts:
-            result = await grep_artifacts(artifacts, request)
+            result = await grep_artifacts(artifacts, arguments)
             return await self._present_result(context, result, build_artifact_source_groups, build_grep_notices(result))
 
-        result = await self._provider.grep(request)
+        result = await self._provider.grep(arguments)
         return await self._present_result(context, result, _build_grep_source_groups, build_grep_notices(result))
 
 
 class SearchSourceToolset[Deps](WorkspaceSourceToolset[Deps, WorkspaceSearchProvider]):
     id = 'ovid_native.search.source'
-
-
-def _build_grep_request(arguments: GrepToolRequest) -> GrepRequest:
-    return GrepRequest(
-        pattern=arguments.pattern,
-        scan=arguments.scan,
-        mode=arguments.mode,
-        case_sensitive=arguments.case_sensitive,
-        multiline=arguments.multiline,
-        file_offset=arguments.file_offset,
-        file_limit=arguments.file_limit,
-        matches_per_file=arguments.matches_per_file,
-        context_before=arguments.context_before,
-        context_after=arguments.context_after,
-        max_file_bytes=arguments.max_file_bytes,
-        large_file_mode=arguments.large_file_mode,
-        timeout_seconds=arguments.timeout_seconds,
-    )
 
 
 def build_grep_notices(result: GrepResult) -> list[str]:
@@ -186,22 +165,5 @@ async def _build_grep_source_group(
     presenter: WorkspaceSourcePresenter,
 ) -> EditableSourceGroup:
     claimed = _collect_grep_lines(file)
-
-    spans = tuple(
-        WorkspaceSourceSpanClaim(
-            start_line=match.range.start.line,
-            start_byte=match.range.start.byte_offset,
-            end_line=end_line,
-            end_byte=end_byte,
-        )
-        for match in file.matches
-        for end_line, end_byte in (
-            normalize_terminal_span_end(
-                end_line=match.range.end.line,
-                end_column=match.range.end.column,
-                end_byte=match.range.end.byte_offset,
-                claimed_lines=claimed,
-            ),
-        )
-    )
+    spans = tuple(build_match_span(match.range, claimed) for match in file.matches)
     return await presenter.observe_lines(path=file.path, lines=claimed, spans=spans, purpose='grep')

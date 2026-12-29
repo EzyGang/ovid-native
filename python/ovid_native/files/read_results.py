@@ -15,7 +15,7 @@ from ovid_native.files.tool_metadata import (
     WorkspaceReadTruncationMetadata,
     WorkspaceReadTruncationReason,
 )
-from ovid_native.workspace.evidence import WorkspaceSourcePresentation, build_observation_metadata
+from ovid_native.workspace.evidence import WorkspaceSourcePresentation, build_observation_metadata, group_line_numbers
 from ovid_native.workspace.observations import WorkspaceRenderedLine
 
 
@@ -38,7 +38,6 @@ def render_file_read(
             f'[Not editable: {result.total_bytes} bytes exceeds the {result.observation_limit}-byte edit limit]'
         )
     numbers = tuple(line.line_number for line in result.lines)
-    visible_ranges = _build_line_ranges(numbers)
     notices, truncation, unmatched = _build_file_read_notices(result, target)
     rows.extend(notices)
 
@@ -50,7 +49,7 @@ def render_file_read(
         'total_bytes': result.total_bytes,
         'total_lines': result.total_lines,
         'returned_lines': len(result.lines),
-        'visible_ranges': [[line_range.start, line_range.end] for line_range in visible_ranges],
+        'visible_ranges': [[start, end] for start, end in group_line_numbers(numbers)],
         'editable': result.editable,
         'complete_presentation': result.complete_presentation,
         'truncated': bool(truncation['reasons']),
@@ -79,7 +78,8 @@ def _build_file_read_notices(
     if missing:
         reasons.append('byte_limit')
         if result.lines:
-            continuations.append(format_selector(result.path, _build_line_ranges(missing)))
+            unread = tuple(ReadLineRange(start=start, end=end) for start, end in group_line_numbers(missing))
+            continuations.append(format_selector(result.path, unread))
         else:
             rows.append(f'[Line {missing[0]} exceeds the read byte limit and was not rendered]')
     if remaining:
@@ -229,16 +229,6 @@ def _compute_remaining_ranges(target: PlannedReadTarget, total: int) -> tuple[Re
         if planned_end < requested_end:
             remaining.append(ReadLineRange(start=planned_end + 1, end=requested_end))
     return tuple(remaining)
-
-
-def _build_line_ranges(numbers: tuple[int, ...]) -> tuple[ReadLineRange, ...]:
-    ranges: list[ReadLineRange] = []
-    for number in numbers:
-        if ranges and ranges[-1].end == number - 1:
-            ranges[-1] = ReadLineRange(start=ranges[-1].start, end=number)
-        else:
-            ranges.append(ReadLineRange(start=number, end=number))
-    return tuple(ranges)
 
 
 def _format_range(line_range: ReadLineRange) -> str:
