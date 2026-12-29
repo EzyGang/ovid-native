@@ -6,7 +6,6 @@ from ovid_native.command.models import CompoundCommand, ParsedCommand, SimpleCom
 from ovid_native.runtime import ensure_native_compatibility
 
 
-
 def parse_command(command: str) -> ParsedCommand:
     """Return what the embedded shell runs for `command`, without running it.
 

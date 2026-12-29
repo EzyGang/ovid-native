@@ -1,18 +1,14 @@
 import asyncio
 from pathlib import Path
 from time import perf_counter
-from typing import TYPE_CHECKING
 
+from benchmarks.models import Scenario
 from ovid_native.files.models import WorkspaceFileReadRequest
 from ovid_native.workspace.rehydration import WorkspaceRehydrationRequest
 from ovid_native.workspace.service import NativeWorkspaceSession
 
 
-if TYPE_CHECKING:
-    from benchmarks.scenarios import BenchmarkCase
-
-
-def build_workspace_benchmark_cases(fixture_root: Path, loop: asyncio.AbstractEventLoop) -> tuple[BenchmarkCase, ...]:
+def build_workspace_benchmark_cases(fixture_root: Path, loop: asyncio.AbstractEventLoop) -> tuple[Scenario, ...]:
     ast_root = fixture_root / 'ast'
     setup = NativeWorkspaceSession(root=ast_root)
     reads = [
@@ -44,7 +40,7 @@ def build_workspace_benchmark_cases(fixture_root: Path, loop: asyncio.AbstractEv
         return total
 
     return (
-        (
+        Scenario(
             'workspace.rehydrate.200',
             'workspace',
             'Digest verification and ledger restore for 200 receipts in a fresh session',
