@@ -1,6 +1,10 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::{NormalizedText, WorkspaceError, compute_sha256};
+use crate::digest::compute_raw_sha256;
+use crate::{NormalizedText, WorkspaceError};
+
+/// The raw SHA-256 digest of each observed line, by its one-based number.
+pub(crate) type LineDigests = HashMap<usize, [u8; 32]>;
 
 /// An inclusive range of one-based line numbers.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -69,11 +73,11 @@ pub struct ObservationReceipt {
 pub struct Authorization {
     /// The receipt of the observed content.
     pub receipt: ObservationReceipt,
-    line_digests: HashMap<usize, String>,
+    line_digests: LineDigests,
 }
 
 impl Authorization {
-    pub(crate) fn new(receipt: ObservationReceipt, line_digests: HashMap<usize, String>) -> Self {
+    pub(crate) fn new(receipt: ObservationReceipt, line_digests: LineDigests) -> Self {
         Self {
             receipt,
             line_digests,
@@ -101,7 +105,7 @@ impl Authorization {
                     "observed workspace line no longer exists: {path}:{line}"
                 ))
             })?;
-            if *retained != compute_sha256(current.as_bytes()) {
+            if *retained != compute_raw_sha256(current.as_bytes()) {
                 return Err(WorkspaceError::ObservedLineChanged(format!(
                     "observed workspace line changed: {path}:{line}"
                 )));
@@ -124,14 +128,10 @@ impl Authorization {
         Ok(())
     }
 
-    pub(crate) fn carry_lines(
-        &self,
-        text: &NormalizedText,
-        span: EditSpan,
-    ) -> HashMap<usize, String> {
+    pub(crate) fn carry_lines(&self, text: &NormalizedText, span: EditSpan) -> LineDigests {
         self.line_digests
             .iter()
-            .filter_map(|(&line, digest)| {
+            .filter_map(|(&line, &digest)| {
                 let moved = if line < span.start {
                     line
                 } else if line > span.old_end {
@@ -141,7 +141,7 @@ impl Authorization {
                 };
                 // A tag can name older content, so each carried line must still match.
                 let current = text.get_line(moved)?;
-                (compute_sha256(current.as_bytes()) == *digest).then(|| (moved, digest.clone()))
+                (compute_raw_sha256(current.as_bytes()) == digest).then_some((moved, digest))
             })
             .collect()
     }

@@ -1,9 +1,10 @@
 mod retention;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
+use crate::digest::compute_raw_sha256;
 use crate::observation_types::{
-    Authorization, EditSpan, ObservationReceipt, RenderedLine, build_line_ranges,
+    Authorization, EditSpan, LineDigests, ObservationReceipt, RenderedLine, build_line_ranges,
 };
 use crate::{NormalizedText, WorkspaceError, compute_sha256};
 
@@ -19,7 +20,6 @@ use self::retention::compute_retained_size;
 pub struct ObservationLedger {
     entries: HashMap<(String, String), ObservationEntry>,
     tags: HashMap<(String, String), TagState>,
-    collision_tombstones: HashSet<(String, String)>,
     retained_bytes: usize,
     clock: u64,
 }
@@ -27,7 +27,7 @@ pub struct ObservationLedger {
 #[derive(Debug)]
 struct ObservationEntry {
     receipt: ObservationReceipt,
-    line_digests: HashMap<usize, String>,
+    line_digests: LineDigests,
     retained_bytes: usize,
     last_used: u64,
 }
@@ -98,46 +98,41 @@ impl ObservationLedger {
         path: &str,
         text: &NormalizedText,
         generation: u64,
-        line_digests: HashMap<usize, String>,
+        line_digests: LineDigests,
         complete_presentation: bool,
         retention: (usize, usize),
     ) -> Result<ObservationReceipt, WorkspaceError> {
         let (max_entries, max_bytes) = retention;
         let digest = compute_sha256(text.source.as_bytes());
         let tag = digest[..4].to_ascii_uppercase();
-        let tag_key = (path.to_owned(), tag.clone());
-        self.register_tag(&tag_key, &digest);
+        self.register_tag(path, &tag, &digest);
 
         self.clock = self.clock.saturating_add(1);
         let key = (path.to_owned(), digest.clone());
-        if let Some(entry) = self.entries.get_mut(&key) {
-            self.retained_bytes = self.retained_bytes.saturating_sub(entry.retained_bytes);
-            entry.line_digests.extend(line_digests);
-            entry.receipt.visible_ranges = build_line_ranges(entry.line_digests.keys().copied());
-            entry.receipt.complete_presentation |= complete_presentation;
-            entry.receipt.generation = generation;
-            entry.last_used = self.clock;
-            entry.retained_bytes = compute_retained_size(path, entry.line_digests.len());
-            self.retained_bytes = self.retained_bytes.saturating_add(entry.retained_bytes);
-        } else {
-            let receipt = ObservationReceipt {
-                path: path.to_owned(),
-                tag,
-                content_sha256: digest,
-                generation,
-                visible_ranges: build_line_ranges(line_digests.keys().copied()),
-                complete_presentation,
-            };
-            let mut entry = ObservationEntry {
-                receipt,
-                line_digests,
+        let entry = self
+            .entries
+            .entry(key.clone())
+            .or_insert_with(|| ObservationEntry {
+                receipt: ObservationReceipt {
+                    path: path.to_owned(),
+                    tag,
+                    content_sha256: digest,
+                    generation,
+                    visible_ranges: Vec::new(),
+                    complete_presentation: false,
+                },
+                line_digests: LineDigests::new(),
                 retained_bytes: 0,
-                last_used: self.clock,
-            };
-            entry.retained_bytes = compute_retained_size(path, entry.line_digests.len());
-            self.retained_bytes = self.retained_bytes.saturating_add(entry.retained_bytes);
-            self.entries.insert(key.clone(), entry);
-        }
+                last_used: 0,
+            });
+        self.retained_bytes = self.retained_bytes.saturating_sub(entry.retained_bytes);
+        entry.line_digests.extend(line_digests);
+        entry.receipt.visible_ranges = build_line_ranges(entry.line_digests.keys().copied());
+        entry.receipt.complete_presentation |= complete_presentation;
+        entry.receipt.generation = generation;
+        entry.last_used = self.clock;
+        entry.retained_bytes = compute_retained_size(path, entry.line_digests.len());
+        self.retained_bytes = self.retained_bytes.saturating_add(entry.retained_bytes);
 
         self.evict(max_entries, max_bytes, &key);
         self.entries
@@ -168,7 +163,7 @@ impl ObservationLedger {
             )));
         }
 
-        self.authorize(path, current_digest)
+        self.authorize_current(path, current_digest)
     }
 
     /// Authorizes the content that the observation `tag` names, without a check of the file.
@@ -192,9 +187,7 @@ impl ObservationLedger {
     fn find_tag_digest(&self, path: &str, tag: &str) -> Result<&str, WorkspaceError> {
         match self.tags.get(&(path.to_owned(), tag.to_owned())) {
             Some(TagState::Digest(digest)) => Ok(digest),
-            Some(TagState::Collision) => Err(WorkspaceError::ObservationCollision(format!(
-                "workspace observation tag is ambiguous: {path}#{tag}"
-            ))),
+            Some(TagState::Collision) => Err(build_collision_error(path, tag)),
             None => {
                 let mut others = self
                     .tags
@@ -223,19 +216,12 @@ impl ObservationLedger {
         path: &str,
         current_digest: &str,
     ) -> Result<Authorization, WorkspaceError> {
-        self.authorize(path, current_digest)
-    }
-
-    fn authorize(&mut self, path: &str, digest: &str) -> Result<Authorization, WorkspaceError> {
-        let tag = digest[..4].to_ascii_uppercase();
-        let tag_key = (path.to_owned(), tag.clone());
-        if self.collision_tombstones.contains(&tag_key) {
-            return Err(WorkspaceError::ObservationCollision(format!(
-                "workspace observation tag is ambiguous: {path}#{tag}"
-            )));
+        let tag = current_digest[..4].to_ascii_uppercase();
+        if let Some(TagState::Collision) = self.tags.get(&(path.to_owned(), tag.clone())) {
+            return Err(build_collision_error(path, &tag));
         }
 
-        let key = (path.to_owned(), digest.to_owned());
+        let key = (path.to_owned(), current_digest.to_owned());
         match self.use_entry(&key) {
             Some(authorization) => Ok(authorization),
             None if self
@@ -263,27 +249,29 @@ impl ObservationLedger {
         ))
     }
 
-    fn register_tag(&mut self, key: &(String, String), digest: &str) {
-        match self.tags.get(key) {
-            Some(TagState::Digest(existing)) if existing != digest => {
-                self.tags.insert(key.clone(), TagState::Collision);
-                self.collision_tombstones.insert(key.clone());
-            }
-            Some(_) => (),
-            None => {
-                self.tags
-                    .insert(key.clone(), TagState::Digest(digest.to_owned()));
-            }
+    fn register_tag(&mut self, path: &str, tag: &str, digest: &str) {
+        let state = self
+            .tags
+            .entry((path.to_owned(), tag.to_owned()))
+            .or_insert_with(|| TagState::Digest(digest.to_owned()));
+        if matches!(state, TagState::Digest(existing) if existing != digest) {
+            *state = TagState::Collision;
         }
     }
 }
 
-fn digest_rendered(text: &NormalizedText, rendered: &[RenderedLine]) -> HashMap<usize, String> {
+fn build_collision_error(path: &str, tag: &str) -> WorkspaceError {
+    WorkspaceError::ObservationCollision(format!(
+        "workspace observation tag is ambiguous: {path}#{tag}"
+    ))
+}
+
+fn digest_rendered(text: &NormalizedText, rendered: &[RenderedLine]) -> LineDigests {
     rendered
         .iter()
         .filter_map(|line| {
             let source = text.get_line(line.number)?;
-            Some((line.number, compute_sha256(source.as_bytes())))
+            Some((line.number, compute_raw_sha256(source.as_bytes())))
         })
         .collect()
 }
