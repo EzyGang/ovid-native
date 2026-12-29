@@ -177,21 +177,21 @@ pub(crate) fn read_source(
 }
 
 pub(crate) fn build_parse_issue(candidate: &WorkspaceEntry, language: SupportLang) -> Issue {
-    (
-        Some(candidate.relative.clone()),
-        Some(get_canonical_name(language).to_owned()),
-        "parse_error".to_owned(),
-        "source contains syntax-tree error nodes".to_owned(),
-    )
+    Issue {
+        path: Some(candidate.relative.clone()),
+        language: Some(get_canonical_name(language)),
+        kind: "parse_error",
+        message: "source contains syntax-tree error nodes".to_owned(),
+    }
 }
 
-fn build_issue(candidate: &WorkspaceEntry, kind: &str, message: String) -> Issue {
-    (
-        Some(candidate.relative.clone()),
-        None,
-        kind.to_owned(),
+fn build_issue(candidate: &WorkspaceEntry, kind: &'static str, message: String) -> Issue {
+    Issue {
+        path: Some(candidate.relative.clone()),
+        language: None,
+        kind,
         message,
-    )
+    }
 }
 
 fn format_workspace_read_message(error: crate::workspace::WorkspaceError) -> String {

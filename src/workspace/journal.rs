@@ -14,7 +14,7 @@ use crate::workspace::WorkspaceError;
 
 use record::{RECORD_HEADER, encode, read_records};
 
-pub(crate) use recovery::recover;
+pub(crate) use recovery::{RecoveryReport, recover};
 
 /// One file effect of a mutation, as the write-ahead record stores it.
 ///

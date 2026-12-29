@@ -41,7 +41,7 @@ async def find_ancestor_entry(*, start: Path, name: str) -> Path | None:
 async def read_text_files(paths: Sequence[Path], *, max_bytes: int = 1_048_576) -> TextFileBatch:
     """Read each file that exists. A file that cannot be read, or that has more than `max_bytes`, becomes `skipped`."""
     ensure_native_compatibility()
-    cancellation = _native.NativeDiscoveryCancellation()
+    cancellation = _native.NativeCancellation()
     files, skipped = await run_native_translated(
         lambda: _native.read_discovery_text_files([str(path) for path in paths], max_bytes, cancellation),
         cancellation=cancellation,
@@ -59,7 +59,7 @@ async def discover_named_files(
     request: NamedFileDiscoveryRequest,
 ) -> NamedFileDiscoveryResult:
     ensure_native_compatibility()
-    cancellation = _native.NativeDiscoveryCancellation()
+    cancellation = _native.NativeCancellation()
     paths, completion = await run_native_translated(
         lambda: _native.find_discovery_named_files(
             str(root),

@@ -87,7 +87,7 @@ class AstEngine:
 
     async def search(self, request: AstSearchRequest) -> AstSearchResult:
         self._ensure_open()
-        cancellation = _native.NativeAstCancellation()
+        cancellation = _native.NativeCancellation()
         native_request = _native.NativeAstSearchRequest(
             request.pattern,
             _convert_scan_options(request.scan),
@@ -106,7 +106,7 @@ class AstEngine:
 
     async def preview_rewrite(self, request: AstRewritePreviewRequest) -> AstRewritePreview:
         self._ensure_open()
-        cancellation = _native.NativeAstCancellation()
+        cancellation = _native.NativeCancellation()
         native_request = _native.NativeAstRewriteRequest(
             [(operation.pattern, operation.replacement) for operation in request.operations],
             _convert_scan_options(request.scan),
@@ -141,7 +141,7 @@ class AstEngine:
     async def apply_rewrite(self, request: AstRewriteApplyRequest) -> AstRewriteApplyResult:
         self._ensure_open()
         async with self._workspace_write_lock:
-            cancellation = _native.NativeAstCancellation()
+            cancellation = _native.NativeCancellation()
             proposal = await self._proposals.take(request.proposal_id)
             if proposal.session_id != self._session_id or proposal.revision != _native.get_workspace_revision(
                 self._workspace

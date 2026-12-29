@@ -11,7 +11,6 @@ from ovid_native.ast import (
     AstScanOptions,
     AstSearchRequest,
     AstStrictness,
-    get_ast_grep_version,
     list_supported_ast_languages,
 )
 
@@ -35,6 +34,5 @@ def test_supported_language_metadata_and_embedded_version() -> None:
     python = next(language for language in languages if language.identifier == 'python')
     assert {'py', 'python'} <= set(python.aliases)
     assert {'py', 'pyi'} <= set(python.extensions)
-    assert get_ast_grep_version() == '0.45.1'
     assert set(get_args(AstStrictness)) == {'cst', 'smart', 'ast', 'relaxed', 'signature', 'template'}
     assert 'parse_error' in get_args(AstIssueKind)

@@ -10,7 +10,7 @@ use std::sync::LazyLock;
 
 use ovid_native_process::{ProcessIdentity, read_boot_id};
 
-pub(crate) use reap::reap_orphans;
+pub(crate) use reap::{ReapReport, ReapedProcess, reap_orphans};
 pub(crate) use sampler::{terminate, track};
 
 /// What owns a recorded process scope.

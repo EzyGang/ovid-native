@@ -1,5 +1,5 @@
 mod apply;
 mod preview;
 
-pub use apply::apply;
-pub use preview::preview;
+pub(crate) use apply::apply;
+pub(crate) use preview::preview;

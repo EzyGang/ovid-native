@@ -1,5 +1,30 @@
-use ovid_native_core::WorkCompletion;
+use ovid_native_core::{Cancellation, WorkCompletion};
 use pyo3::prelude::*;
+
+/// The cancellation flag that Python passes to one native operation.
+#[pyclass(frozen)]
+#[derive(Clone, Debug, Default)]
+pub(crate) struct NativeCancellation {
+    token: Cancellation,
+}
+
+#[pymethods]
+impl NativeCancellation {
+    #[new]
+    fn new() -> Self {
+        Self::default()
+    }
+
+    fn cancel(&self) {
+        self.token.cancel();
+    }
+}
+
+impl NativeCancellation {
+    pub(crate) fn token(&self) -> Cancellation {
+        self.token.clone()
+    }
+}
 
 pub(crate) const fn format_completion(completion: WorkCompletion) -> &'static str {
     match completion {
@@ -9,30 +34,31 @@ pub(crate) const fn format_completion(completion: WorkCompletion) -> &'static st
     }
 }
 
-pub(crate) fn run_request_operation<C, T, R, E, F>(
-    py: Python<'_>,
-    context: &C,
-    request: &T,
-    operation: F,
-    map_error: fn(E) -> PyErr,
-) -> PyResult<R>
-where
-    C: Clone + Send,
-    T: Clone + Send,
-    R: Send,
-    E: Send,
-    F: FnOnce(&C, T) -> Result<R, E> + Send,
-{
-    let context = context.clone();
-    let request = request.clone();
-    py.detach(move || operation(&context, request))
-        .map_err(map_error)
-}
-
 macro_rules! register_exports {
     ($module:expr, classes [$($class:ty),* $(,)?], functions [$($function:ident),* $(,)?]) => {
         $( $module.add_class::<$class>()?; )*
         $( $module.add_function(pyo3::wrap_pyfunction!($function, $module)?)?; )*
+    };
+}
+
+/// Passes each named structure to Python as a tuple of its fields in the given order.
+///
+/// `_native.pyi` declares the same order. A field can give an expression for its Python value.
+macro_rules! native_tuples {
+    ($( $name:ident { $( $field:ident $(=> $value:expr)? ),* $(,)? } )*) => {
+        $(
+            impl<'py> pyo3::IntoPyObject<'py> for $name {
+                type Target = pyo3::types::PyTuple;
+                type Output = pyo3::Bound<'py, Self::Target>;
+                type Error = pyo3::PyErr;
+
+                fn into_pyobject(self, py: pyo3::Python<'py>) -> Result<Self::Output, Self::Error> {
+                    let Self { $($field),* } = self;
+                    $( $( let $field = $value; )? )*
+                    ($( $field, )*).into_pyobject(py)
+                }
+            }
+        )*
     };
 }
 
@@ -70,4 +96,4 @@ macro_rules! python_errors {
     (@base $base:ty) => { $base };
 }
 
-pub(crate) use {python_errors, register_exports};
+pub(crate) use {native_tuples, python_errors, register_exports};

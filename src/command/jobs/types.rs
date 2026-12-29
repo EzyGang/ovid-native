@@ -2,9 +2,11 @@ use std::time::{Duration, Instant};
 
 use ovid_native_core::Workspace;
 use ovid_native_process::TerminalSize;
+use pyo3::prelude::*;
 
 use crate::command::CommandError;
 use crate::command::types::validate_input;
+use crate::python_boundary::native_tuples;
 
 /// The first output bytes that every job keeps.
 pub(super) const JOB_HEAD_BYTES: usize = 65_536;
@@ -16,6 +18,7 @@ pub(super) struct JobContext {
     pub workspace: Workspace,
 }
 
+#[pyclass(frozen, name = "NativeCommandJobRequest")]
 #[derive(Clone, Debug)]
 pub(crate) struct CommandJobRequest {
     pub command: String,
@@ -55,6 +58,20 @@ pub(crate) struct CommandJobSnapshot {
     pub next_offset: u64,
     pub truncated_before: u64,
     pub wall_time_ms: u64,
+}
+
+native_tuples! {
+    CommandJobSnapshot {
+        job_id,
+        status => status.as_str(),
+        exit_code,
+        head,
+        tail,
+        omitted_bytes,
+        next_offset,
+        truncated_before,
+        wall_time_ms,
+    }
 }
 
 /// Limits of one job registry.

@@ -52,7 +52,7 @@ class SearchEngine:
     async def glob(self, request: GlobRequest) -> GlobResult:
         self._ensure_open()
         _validate_glob_limits(request, self._limits)
-        cancellation = _native.NativeSearchCancellation()
+        cancellation = _native.NativeCancellation()
         native_request = _native.NativeGlobRequest(
             list(request.patterns),
             (request.include_hidden, request.respect_gitignore, list(request.exclude_directories)),
@@ -102,7 +102,7 @@ async def _run_grep(
     search: Callable[[_native.NativeGrepRequest], _native.NativeGrepResult],
 ) -> GrepResult:
     _validate_grep_limits(request, limits)
-    cancellation = _native.NativeSearchCancellation()
+    cancellation = _native.NativeCancellation()
     native_request = _native.NativeGrepRequest(
         request.pattern,
         (

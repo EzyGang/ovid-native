@@ -6,12 +6,13 @@ use ast_grep_core::Pattern;
 use ast_grep_language::SupportLang;
 use ovid_native_core::{NormalizedText, WorkspaceEntry, compute_sha256};
 
+use crate::ast::AstError;
 use crate::ast::language::get_canonical_name;
 use crate::ast::source::{Selection, select};
 use crate::ast::types::{
-    FileChange, FileComputation, PreviewResult, RewriteComputation, RewriteRequest,
+    Change, FileComputation, PreviewResult, RewriteComputation, RewriteRequest,
 };
-use crate::ast::{AstError, compute_source_range};
+use crate::line_index::LineIndex;
 
 struct Edit {
     range: ByteRange<usize>,
@@ -19,7 +20,7 @@ struct Edit {
     sequence: usize,
 }
 
-pub fn preview(root: &Path, request: RewriteRequest) -> Result<PreviewResult, AstError> {
+pub(crate) fn preview(root: &Path, request: &RewriteRequest) -> Result<PreviewResult, AstError> {
     validate_operations(&request.operations)?;
     let Selection {
         files,
@@ -72,14 +73,13 @@ pub fn preview(root: &Path, request: RewriteRequest) -> Result<PreviewResult, As
             )));
         }
         let updated = apply_edits(source, &edits);
-        changes.extend(edits.iter().map(|edit| {
-            (
-                candidate.relative.clone(),
-                get_canonical_name(language).to_owned(),
-                source[edit.range.clone()].to_owned(),
-                edit.replacement.clone(),
-                compute_source_range(source, edit.range.clone()),
-            )
+        let lines = LineIndex::new(source);
+        changes.extend(edits.iter().map(|edit| Change {
+            path: candidate.relative.clone(),
+            language: get_canonical_name(language),
+            before: source[edit.range.clone()].to_owned(),
+            after: edit.replacement.clone(),
+            range: lines.locate(edit.range.clone()),
         }));
         let normalized = NormalizedText::decode(source.as_bytes().to_vec())?;
         computation_files.push(FileComputation {
@@ -92,20 +92,19 @@ pub fn preview(root: &Path, request: RewriteRequest) -> Result<PreviewResult, As
         });
     }
 
-    let files = computation_files.iter().map(build_file_change).collect();
     let computation = RewriteComputation {
         root: root.to_path_buf(),
         files: computation_files,
         total_replacements,
     };
-    Ok((
-        crate::ast::types::NativeAstRewriteComputation::new(computation),
+    Ok(PreviewResult {
+        files: computation.list_changes(),
+        computation,
         changes,
-        files,
         total_replacements,
-        reader.files_searched,
-        reader.issues,
-    ))
+        files_searched: reader.files_searched,
+        issues: reader.issues,
+    })
 }
 
 fn validate_operations(operations: &[(String, String)]) -> Result<(), AstError> {
@@ -185,13 +184,4 @@ fn apply_edits(source: &str, edits: &[Edit]) -> String {
         updated.replace_range(edit.range.clone(), &edit.replacement);
     }
     updated
-}
-
-fn build_file_change(file: &FileComputation) -> FileChange {
-    (
-        file.path.clone(),
-        file.original_sha256.clone(),
-        file.updated_sha256.clone(),
-        file.replacements,
-    )
 }

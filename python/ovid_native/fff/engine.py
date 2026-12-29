@@ -135,7 +135,7 @@ class FffEngine:
 
     async def grep(self, request: FffGrepRequest) -> FffGrepResult:
         await self._refresh_if_stale()
-        cancellation = _native.NativeFffCancellation()
+        cancellation = _native.NativeCancellation()
         native_request = _native.NativeFffGrepRequest(
             request.query,
             self._convert_constraints(request.constraints),
@@ -150,7 +150,7 @@ class FffEngine:
 
     async def grep_multiple(self, request: FffMultiGrepRequest) -> FffGrepResult:
         await self._refresh_if_stale()
-        cancellation = _native.NativeFffCancellation()
+        cancellation = _native.NativeCancellation()
         native_request = _native.NativeFffMultiGrepRequest(
             list(request.patterns),
             self._convert_constraints(request.constraints),
@@ -199,7 +199,7 @@ class FffEngine:
         operation: Callable[[], Native],
         mapping: Callable[[Native], Result],
         *,
-        cancellation: _native.NativeFffCancellation | None = None,
+        cancellation: _native.NativeCancellation | None = None,
     ) -> Result:
         value = await run_native(lambda: self._call(operation), cancellation=cancellation)
         result = mapping(value)

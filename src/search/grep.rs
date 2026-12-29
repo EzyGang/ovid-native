@@ -8,18 +8,17 @@ use ovid_native_core::{
     Workspace, WorkspaceEntry, WorkspaceError, WorkspaceFileType,
 };
 
-use crate::python_boundary::format_completion;
 use crate::search::{
     SearchError,
     grep_file::{FileSearch, Outcome},
     grep_matcher::{CompiledPattern, compile_pattern},
     grep_stream::search_stream,
-    types::{GrepRequest, NativeGrepFileMatches, NativeGrepResult},
+    types::{GrepFileMatches, GrepRequest, GrepResult},
 };
 
 #[derive(Default)]
 pub(crate) struct SearchPage {
-    files: Vec<NativeGrepFileMatches>,
+    files: Vec<GrepFileMatches>,
     files_searched: usize,
     files_with_matches: usize,
     skipped_binary_files: usize,
@@ -31,8 +30,8 @@ pub(crate) struct SearchPage {
 
 pub(crate) fn grep(
     workspace: &Workspace,
-    request: GrepRequest,
-) -> Result<NativeGrepResult, SearchError> {
+    request: &GrepRequest,
+) -> Result<GrepResult, SearchError> {
     let scan = ScanRequest {
         selections: request
             .paths
@@ -48,7 +47,7 @@ pub(crate) fn grep(
         max_files: request.max_scan_files,
     };
 
-    search_walk(&request, |visit, control| {
+    search_walk(request, |visit, control| {
         workspace.scan_each(&scan, control, visit)
     })
 }
@@ -59,9 +58,9 @@ pub(crate) fn grep(
 /// options.
 pub(crate) fn grep_files(
     files: &[(PathBuf, String)],
-    request: GrepRequest,
-) -> Result<NativeGrepResult, SearchError> {
-    search_walk(&request, |visit, _control| {
+    request: &GrepRequest,
+) -> Result<GrepResult, SearchError> {
+    search_walk(request, |visit, _control| {
         for (path, label) in files {
             let entry = WorkspaceEntry {
                 path: path.clone(),
@@ -86,10 +85,7 @@ pub(crate) fn grep_files(
 ///
 /// The walk receives the visitor and the control of the request. The page keeps the order of the
 /// entries, and each entry keeps its `relative` label.
-pub(crate) fn search_walk<W>(
-    request: &GrepRequest,
-    walk: W,
-) -> Result<NativeGrepResult, SearchError>
+pub(crate) fn search_walk<W>(request: &GrepRequest, walk: W) -> Result<GrepResult, SearchError>
 where
     W: FnOnce(
             &mut dyn FnMut(WorkspaceEntry) -> ControlFlow<()>,
@@ -151,7 +147,7 @@ impl SearchPage {
             FileSearch::Searched(file) => file,
         };
         self.files_searched += 1;
-        if file.1.is_empty() && file.2 == 0 {
+        if file.total_matches == 0 {
             return true;
         }
         self.files_with_matches += 1;
@@ -165,12 +161,12 @@ impl SearchPage {
         let available = request
             .max_grep_matches
             .saturating_sub(self.retained_matches);
-        if file.1.len() > available {
-            file.1.truncate(available);
-            file.3 = true;
+        if file.matches.len() > available {
+            file.matches.truncate(available);
+            file.matches_truncated = true;
             self.stopped_early = true;
         }
-        self.retained_matches += file.1.len();
+        self.retained_matches += file.matches.len();
         self.files.push(file);
         if self.retained_matches == request.max_grep_matches {
             self.stopped_early = true;
@@ -184,24 +180,26 @@ impl SearchPage {
         request: &GrepRequest,
         compiled: &CompiledPattern,
         operation_completion: WorkCompletion,
-    ) -> NativeGrepResult {
+    ) -> GrepResult {
         let incomplete = self.stopped_early || operation_completion != WorkCompletion::Complete;
-        let truncated = incomplete || self.files.iter().any(|file| file.3 || !file.4 || !file.5.2);
+        let has_partial_file = self.files.iter().any(|file| {
+            file.matches_truncated || !file.total_matches_exact || !file.coverage.complete
+        });
         let next_file_offset = incomplete.then(|| request.file_offset + self.files.len());
-        (
-            self.files,
-            compiled.engine.to_owned(),
-            compiled.interpreted_as_literal,
-            format_completion(operation_completion).to_owned(),
-            self.files_searched,
-            self.files_with_matches,
-            !incomplete,
-            self.skipped_binary_files,
-            self.skipped_encoding_files,
-            self.skipped_large_files,
+        GrepResult {
+            files: self.files,
+            pattern_engine: compiled.engine,
+            interpreted_as_literal: compiled.interpreted_as_literal,
+            completion: operation_completion,
+            files_searched: self.files_searched,
+            files_with_matches: self.files_with_matches,
+            files_with_matches_exact: !incomplete,
+            skipped_binary_files: self.skipped_binary_files,
+            skipped_encoding_files: self.skipped_encoding_files,
+            skipped_large_files: self.skipped_large_files,
             next_file_offset,
-            truncated,
-        )
+            truncated: incomplete || has_partial_file,
+        }
     }
 }
 

@@ -4,19 +4,19 @@ use fff_search::{
 };
 
 use crate::fff::FffError;
-use crate::fff::engine::FffEngineState;
+use crate::fff::engine::FffEngine;
 use crate::fff::query::{build_query, merge_include_paths, validate_request_limits};
 use crate::fff::route::{OutsideTarget, route_constraints};
-use crate::fff::types::{FffConstraints, FffFindRequest, NativeFffFindResult, NativeFffPathMatch};
+use crate::fff::types::{FffConstraints, FffFindRequest, FffFindResult, FffPathMatch};
 
 /// Finds paths in the index and in the include folders outside the workspace.
 ///
 /// The index matches come first. Each outside target follows in include order with absolute
 /// paths. One `offset` pages the joined list.
 pub(crate) fn find(
-    engine: &FffEngineState,
-    request: FffFindRequest,
-) -> Result<NativeFffFindResult, FffError> {
+    engine: &FffEngine,
+    request: &FffFindRequest,
+) -> Result<FffFindResult, FffError> {
     engine.ensure_started()?;
     validate_request_limits(engine, request.query.len(), request.limit, 1, 0, 0, 0.0)?;
     if !request.query.chars().any(char::is_alphanumeric)
@@ -41,22 +41,22 @@ pub(crate) fn find(
         engine.run_with_current_picker(|picker| page.add(picker, &query, &request.kind, None))?;
     }
     for target in &routes.outside {
-        find_outside(target, &request, &mut page)?;
+        find_outside(target, request, &mut page)?;
     }
     let shown = request.offset + page.matches.len();
 
-    Ok((
-        page.matches,
-        page.total,
-        (shown < page.total).then_some(shown),
-        true,
-    ))
+    Ok(FffFindResult {
+        matches: page.matches,
+        total_matches: page.total,
+        next_offset: (shown < page.total).then_some(shown),
+        index_complete: true,
+    })
 }
 
 struct FindPage {
     offset: usize,
     limit: usize,
-    matches: Vec<NativeFffPathMatch>,
+    matches: Vec<FffPathMatch>,
     total: usize,
 }
 
@@ -82,7 +82,7 @@ impl FindPage {
         let (mut matches, total) = search_picker(picker, query, kind, options)?;
         if let Some(label) = label {
             for matched in &mut matches {
-                matched.0 = format!("{label}/{}", matched.0.trim_start_matches('/'));
+                matched.path = format!("{label}/{}", matched.path.trim_start_matches('/'));
             }
         }
         self.total += total;
@@ -98,7 +98,7 @@ fn search_picker(
     query: &FFFQuery<'_>,
     kind: &str,
     options: FuzzySearchOptions<'_>,
-) -> Result<(Vec<NativeFffPathMatch>, usize), FffError> {
+) -> Result<(Vec<FffPathMatch>, usize), FffError> {
     match kind {
         "file" => {
             let result = picker.fuzzy_search(query, None, options);
@@ -158,62 +158,61 @@ fn find_outside(
 }
 
 fn collect_path_matches<I, F>(
-    picker: &fff_search::FilePicker,
+    picker: &FilePicker,
     items: Vec<I>,
     scores: Vec<Score>,
-    path_match: F,
-) -> Vec<NativeFffPathMatch>
+    build_match: F,
+) -> Vec<FffPathMatch>
 where
-    F: Fn(&fff_search::FilePicker, I, bool) -> NativeFffPathMatch,
+    F: Fn(&FilePicker, I, bool) -> FffPathMatch,
 {
     items
         .into_iter()
         .zip(scores)
-        .map(|(item, score)| path_match(picker, item, score.exact_match))
+        .map(|(item, score)| build_match(picker, item, score.exact_match))
         .collect()
 }
 
 fn build_file_match(
-    picker: &fff_search::FilePicker,
+    picker: &FilePicker,
     item: &fff_search::FileItem,
     exact_match: bool,
-) -> NativeFffPathMatch {
-    let status = normalize_git_status(fff_search::git::format_git_status(item.git_status));
-    (
-        normalize_path(item.relative_path(picker)),
-        "file".to_owned(),
+) -> FffPathMatch {
+    FffPathMatch {
+        path: normalize_path(item.relative_path(picker)),
+        file_type: "file",
         exact_match,
-        Some(item.size),
-        Some(item.modified),
-        status,
-    )
+        size: Some(item.size),
+        modified_at: Some(item.modified),
+        git_status: normalize_git_status(fff_search::git::format_git_status(item.git_status)),
+    }
 }
 
 fn build_directory_match(
-    picker: &fff_search::FilePicker,
+    picker: &FilePicker,
     item: &fff_search::DirItem,
     exact_match: bool,
-) -> NativeFffPathMatch {
+) -> FffPathMatch {
     let mut path = normalize_path(item.relative_path(picker));
     if !path.ends_with('/') {
         path.push('/');
     }
 
-    (
+    FffPathMatch {
         path,
-        "directory".to_owned(),
+        file_type: "directory",
         exact_match,
-        None,
-        None,
-        "unknown".to_owned(),
-    )
+        size: None,
+        modified_at: None,
+        git_status: "unknown",
+    }
 }
 
 fn build_mixed_match(
-    picker: &fff_search::FilePicker,
+    picker: &FilePicker,
     item: MixedItemRef<'_>,
     exact_match: bool,
-) -> NativeFffPathMatch {
+) -> FffPathMatch {
     match item {
         MixedItemRef::File(item) => build_file_match(picker, item, exact_match),
         MixedItemRef::Dir(item) => build_directory_match(picker, item, exact_match),
@@ -224,9 +223,9 @@ pub(crate) fn normalize_path(value: String) -> String {
     value.replace('\\', "/")
 }
 
-pub(crate) fn normalize_git_status(value: &str) -> String {
+pub(crate) fn normalize_git_status(value: &'static str) -> &'static str {
     match value {
-        "staged_new" | "staged_modified" | "staged_deleted" => "staged".to_owned(),
-        other => other.to_owned(),
+        "staged_new" | "staged_modified" | "staged_deleted" => "staged",
+        other => other,
     }
 }

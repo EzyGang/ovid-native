@@ -1,6 +1,6 @@
 use fff_search::{Constraint, FFFQuery, FuzzyQuery, GitStatusFilter, GrepMode};
 
-use crate::fff::{FffError, engine::FffEngineState, types::FffConstraints};
+use crate::fff::{FffError, engine::FffEngine, types::FffConstraints};
 
 /// Builds the FFF query for `constraints`, whose include paths come from [`merge_include_paths`].
 pub(crate) fn build_query<'a>(
@@ -177,7 +177,7 @@ fn validate_constraint(value: &str) -> Result<(), FffError> {
 }
 
 pub(crate) fn validate_request_limits(
-    engine: &FffEngineState,
+    engine: &FffEngine,
     query_characters: usize,
     limit: usize,
     matches_per_file: usize,

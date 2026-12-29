@@ -9,7 +9,7 @@ mod tests;
 mod types;
 
 pub(crate) use grep::search_walk;
-pub(crate) use types::{GrepRequest, NativeGrepFileMatches, NativeGrepResult};
+pub(crate) use types::{GrepFileMatches, GrepLine, GrepRequest, GrepResult};
 
 #[derive(Debug)]
 pub(crate) enum SearchError {

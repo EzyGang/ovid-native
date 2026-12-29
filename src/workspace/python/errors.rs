@@ -2,9 +2,7 @@ use pyo3::exceptions::PyValueError;
 
 use crate::python_boundary::python_errors;
 use crate::workspace::WorkspaceError;
-use crate::workspace::python::results::{
-    NativeFileChange, convert_native_items, convert_native_lines,
-};
+use crate::workspace::python::results::convert_lines;
 
 python_errors! {
     WorkspaceError;
@@ -23,13 +21,13 @@ python_errors! {
         "workspace patch committed only part of its operations",
         landed,
         pending,
-        convert_native_items::<_, NativeFileChange>(changes),
+        changes,
     ),
     NativeWorkspaceHashlineRejectedError: WorkspaceError::HashlineRejected { message, path, tag, rows } => (
         message,
         path,
         tag,
-        convert_native_lines(rows),
+        convert_lines(rows),
     ),
     NativeWorkspaceWriteError: error @ (WorkspaceError::Write(_) | WorkspaceError::Cancelled) => error.into_message(),
     NativeWorkspacePathError: WorkspaceError::Path(message) => message,

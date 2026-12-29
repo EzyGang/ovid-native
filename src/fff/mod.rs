@@ -3,10 +3,7 @@ mod find;
 mod grep;
 mod grep_outside;
 mod grep_result;
-mod multi_grep;
 pub(crate) mod python;
-mod python_errors;
-mod python_types;
 mod query;
 mod route;
 #[cfg(test)]

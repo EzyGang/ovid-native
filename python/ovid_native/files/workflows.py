@@ -141,15 +141,15 @@ class WorkspaceFilesWorkflows(WorkspaceEditResultMapper):
 
     async def _write(
         self,
-        operation: Callable[[_native.NativeWorkspaceCancellation], _native.NativeWorkspaceEditResult],
+        operation: Callable[[_native.NativeCancellation], _native.NativeWorkspaceEditResult],
     ) -> WorkspaceWriteResult:
         return self._convert_write_result(await self._mutate(operation))
 
     async def _mutate[Result](
         self,
-        operation: Callable[[_native.NativeWorkspaceCancellation], Result],
+        operation: Callable[[_native.NativeCancellation], Result],
     ) -> Result:
-        cancellation = _native.NativeWorkspaceCancellation()
+        cancellation = _native.NativeCancellation()
         self._ensure_open()
         try:
             return await run_native(lambda: operation(cancellation), cancellation=cancellation)

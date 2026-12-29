@@ -1,13 +1,15 @@
 use std::path::Path;
 use std::time::Duration;
 
-use ovid_native_core::{Cancellation, WorkControl};
+use ovid_native_core::WorkControl;
 use pyo3::prelude::*;
 
 use crate::discovery::{
     DiscoveryError, NamedFileRequest, discover_named_files, find_ancestor_entry, read_text_files,
 };
-use crate::python_boundary::{format_completion, python_errors, register_exports};
+use crate::python_boundary::{
+    NativeCancellation, format_completion, python_errors, register_exports,
+};
 
 python_errors! {
     DiscoveryError;
@@ -18,25 +20,6 @@ python_errors! {
 }
 
 type NativeTextFileBatch = (Vec<(String, String)>, Vec<(String, String)>);
-
-#[pyclass(frozen)]
-struct NativeDiscoveryCancellation {
-    inner: Cancellation,
-}
-
-#[pymethods]
-impl NativeDiscoveryCancellation {
-    #[new]
-    fn new() -> Self {
-        Self {
-            inner: Cancellation::new(),
-        }
-    }
-
-    fn cancel(&self) {
-        self.inner.cancel();
-    }
-}
 
 #[pyfunction]
 fn find_discovery_ancestor_entry(
@@ -54,9 +37,9 @@ fn read_discovery_text_files(
     py: Python<'_>,
     paths: Vec<String>,
     max_bytes: u64,
-    cancellation: PyRef<'_, NativeDiscoveryCancellation>,
+    cancellation: &NativeCancellation,
 ) -> PyResult<NativeTextFileBatch> {
-    let control = WorkControl::new(cancellation.inner.clone(), None);
+    let control = WorkControl::new(cancellation.token(), None);
     py.detach(|| read_text_files(paths, max_bytes, &control))
         .map(|batch| (batch.files, batch.skipped))
         .map_err(to_python_error)
@@ -69,7 +52,7 @@ fn find_discovery_named_files(
     filename: String,
     exclude_directories: Vec<String>,
     limits: (usize, usize, f64),
-    cancellation: PyRef<'_, NativeDiscoveryCancellation>,
+    cancellation: &NativeCancellation,
 ) -> PyResult<(Vec<String>, &'static str)> {
     let (max_depth, limit, timeout_seconds) = limits;
     if !timeout_seconds.is_finite() || timeout_seconds <= 0.0 || timeout_seconds > 30.0 {
@@ -84,7 +67,7 @@ fn find_discovery_named_files(
         exclude_directories,
     };
     let control = WorkControl::new(
-        cancellation.inner.clone(),
+        cancellation.token(),
         Some(Duration::from_secs_f64(timeout_seconds)),
     );
 
@@ -94,7 +77,7 @@ fn find_discovery_named_files(
 }
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    register_exports!(module, classes [NativeDiscoveryCancellation], functions [
+    register_exports!(module, classes [], functions [
         find_discovery_ancestor_entry, read_discovery_text_files, find_discovery_named_files,
     ]);
     add_exceptions(module)
