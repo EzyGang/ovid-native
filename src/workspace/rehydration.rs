@@ -1,8 +1,8 @@
-use ovid_native_core::{RenderedLine, Workspace, compute_sha256};
+use ovid_native_core::{Workspace, compute_sha256};
 
 use crate::workspace::WorkspaceError;
-use crate::workspace::line_hash::compute_short_line_hash;
-use crate::workspace::workflows::load_current;
+use crate::workspace::line_hash::render_line;
+use crate::workspace::workflows::{get_retention, load_current};
 
 /// Outcome of one persisted receipt rehydration.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -39,22 +39,13 @@ pub(crate) fn rehydrate_observation(
     numbers.dedup();
     let lines = numbers
         .into_iter()
-        .map(|number| {
-            text.get_line(number).map(|source| RenderedLine {
-                number,
-                short_hash: format!("{:02X}", compute_short_line_hash(source.as_bytes())),
-                text: source.to_owned(),
-            })
-        })
+        .map(|number| Some(render_line(number, text.get_line(number)?.to_owned())))
         .collect::<Option<Vec<_>>>();
     let Some(lines) = lines else {
         return Ok(RehydrationStatus::Stale);
     };
 
-    let retention = (
-        policy.max_observation_entries,
-        policy.max_observation_store_bytes,
-    );
+    let retention = get_retention(&policy);
     let generation = workspace.get_file_generation(&path)?;
     let mut ledger = workspace.lock_observations()?;
     if !ledger.has_room(&path, content_sha256, &lines, retention) {

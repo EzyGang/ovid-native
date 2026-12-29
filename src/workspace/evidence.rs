@@ -3,8 +3,8 @@ use std::collections::HashMap;
 use ovid_native_core::{LineEnding, NormalizedText, ObservationReceipt, RenderedLine, Workspace};
 
 use crate::workspace::WorkspaceError;
-use crate::workspace::line_hash::compute_short_line_hash;
-use crate::workspace::workflows::load_current;
+use crate::workspace::line_hash::render_line;
+use crate::workspace::workflows::{load_current, record_lines};
 
 pub(crate) fn observe_source_lines(
     workspace: &Workspace,
@@ -14,8 +14,8 @@ pub(crate) fn observe_source_lines(
     complete_presentation: bool,
 ) -> Result<(ObservationReceipt, Vec<RenderedLine>), WorkspaceError> {
     let path = workspace.normalize_path(path)?;
-    let policy = workspace.get_policy()?;
-    let (_, text) = load_current(workspace, &path, &policy.policy)?;
+    let policy = workspace.get_policy()?.policy;
+    let (_, text) = load_current(workspace, &path, &policy)?;
     let mut claimed = HashMap::new();
     for (line, value) in claims {
         if *line == 0 {
@@ -55,25 +55,17 @@ pub(crate) fn observe_source_lines(
                     "source evidence changed before presentation: {path}:{number}"
                 )));
             }
-            Ok(RenderedLine {
-                number,
-                short_hash: format!("{:02X}", compute_short_line_hash(current.as_bytes())),
-                text: current.to_owned(),
-            })
+            Ok(render_line(number, current.to_owned()))
         })
         .collect::<Result<Vec<_>, WorkspaceError>>()?;
     lines.sort_unstable_by_key(|line| line.number);
-    let generation = workspace.get_file_generation(&path)?;
-    let receipt = workspace.lock_observations()?.record(
+    let receipt = record_lines(
+        workspace,
+        &policy,
         &path,
         &text,
-        generation,
         &lines,
         complete_presentation,
-        (
-            policy.policy.max_observation_entries,
-            policy.policy.max_observation_store_bytes,
-        ),
     )?;
     Ok((receipt, lines))
 }

@@ -1,31 +1,27 @@
-use std::collections::HashSet;
-
-use ovid_native_core::{Authorization, NormalizedText};
+use std::ops::{Range, RangeInclusive};
 
 use crate::workspace::WorkspaceError;
 use crate::workspace::hashline_block::resolve_syntax_block;
-use crate::workspace::hashline_overlap::DestructiveRanges;
 use crate::workspace::hashline_rejection::{AnchorScope, reject_anchors, reject_hashless_anchors};
-use crate::workspace::hashline_types::{
-    HashlineContent, HashlineOperation, ResolvedHashlineOperation,
-};
-use crate::workspace::line_hash::compute_short_line_hash;
+use crate::workspace::hashline_types::{EditAction, HashlineOperation, ResolvedEdit};
+use crate::workspace::line_hash::format_line_hash;
 
+/// Finds the lines of each statement and checks that the agent saw their current content.
+///
+/// All statements with an unseen or changed anchor give one rejection with the current rows.
 pub(crate) fn resolve_operations(
     scope: &AnchorScope<'_>,
-    operations: &[HashlineOperation],
-) -> Result<Vec<ResolvedHashlineOperation>, WorkspaceError> {
+    operations: &[&HashlineOperation],
+) -> Result<Vec<ResolvedEdit>, WorkspaceError> {
     if let Some(error) = reject_hashless_anchors(scope, operations) {
         return Err(error);
     }
-    let (path, text, authorization) = (scope.rows.path, scope.rows.text, scope.authorization);
     let mut resolved = Vec::new();
-    let mut destructive = DestructiveRanges::default();
+    let mut removed: Vec<(Range<usize>, &HashlineOperation)> = Vec::new();
     let mut rejected = Vec::new();
     let mut rejection = None;
-
-    for (order, operation) in operations.iter().enumerate() {
-        let item = match resolve_operation(path, text, authorization, operation, order) {
+    for &operation in operations {
+        let edit = match scope.resolve_edit(operation) {
             Err(
                 error @ (WorkspaceError::UnseenLine(_) | WorkspaceError::ObservedLineChanged(_)),
             ) => {
@@ -35,8 +31,17 @@ pub(crate) fn resolve_operations(
             }
             other => other?,
         };
-        destructive.insert(path, &item, operation)?;
-        resolved.push(item);
+        if !edit.lines.is_empty() {
+            let overlap = removed
+                .iter()
+                .find(|(other, _)| edit.lines.start < other.end && other.start < edit.lines.end);
+            if let Some(other) = overlap {
+                let current = (edit.lines, operation);
+                return Err(build_overlap_error(scope.rows.path, other, &current));
+            }
+            removed.push((edit.lines.clone(), operation));
+        }
+        resolved.push(edit);
     }
 
     rejection.map_or(Ok(resolved), |error| {
@@ -44,186 +49,142 @@ pub(crate) fn resolve_operations(
     })
 }
 
-fn resolve_operation(
-    path: &str,
-    text: &NormalizedText,
-    authorization: &Authorization,
-    operation: &HashlineOperation,
-    order: usize,
-) -> Result<ResolvedHashlineOperation, WorkspaceError> {
-    match operation.kind.as_str() {
-        "put_range" => {
-            let (start, end) = resolve_range(path, text, authorization, operation)?;
-            Ok(put(operation, start - 1, Some((start, end)), order))
+impl AnchorScope<'_> {
+    pub(crate) fn validate_hash(
+        &self,
+        line: usize,
+        expected: Option<&str>,
+    ) -> Result<(), WorkspaceError> {
+        let path = self.rows.path;
+        let source = self.rows.text.get_line(line).ok_or_else(|| {
+            WorkspaceError::ObservedLineChanged(format!(
+                "Hashline anchor no longer exists; reread {path}:{line}"
+            ))
+        })?;
+        if expected.is_some_and(|hash| !hash.eq_ignore_ascii_case(&format_line_hash(source))) {
+            return Err(WorkspaceError::ObservedLineChanged(format!(
+                "Hashline anchor hash changed; reread {path}:{line}"
+            )));
         }
-        "cut_range" => {
-            let (start, end) = resolve_range(path, text, authorization, operation)?;
-            Ok(cut(operation, start, end, order))
-        }
-        "put_block" | "cut_block" | "put_after_block" => {
-            resolve_block(path, text, authorization, operation, order)
-        }
-        "put_before" | "put_after" => {
-            let line = resolve_anchor(path, text, authorization, operation)?;
-            let gap = if operation.kind == "put_before" {
-                line - 1
-            } else {
-                line
-            };
-            Ok(put(operation, gap, None, order))
-        }
-        "put_begin" | "put_end" => resolve_boundary(path, text, authorization, operation, order),
-        _ => Err(WorkspaceError::Patch(format!(
-            "unsupported Hashline operation: {}",
-            operation.kind
-        ))),
+        Ok(())
     }
-}
 
-fn resolve_range(
-    path: &str,
-    text: &NormalizedText,
-    authorization: &Authorization,
-    operation: &HashlineOperation,
-) -> Result<(usize, usize), WorkspaceError> {
-    let start = require_line(operation.start, path)?;
-    let end = require_line(operation.end, path)?;
-    if start > end {
-        return Err(WorkspaceError::Patch(format!(
-            "Hashline range is reversed: {path}:{start}-{end}"
-        )));
+    pub(crate) fn require_lines(&self, lines: RangeInclusive<usize>) -> Result<(), WorkspaceError> {
+        Ok(self
+            .authorization
+            .require_lines(self.rows.path, self.rows.text, &lines.collect())?)
     }
-    validate_hash(path, text, start, operation.start_hash.as_deref())?;
-    validate_hash(path, text, end, operation.end_hash.as_deref())?;
-    require_lines(path, text, authorization, start, end)?;
-    Ok((start, end))
-}
 
-fn resolve_block(
-    path: &str,
-    text: &NormalizedText,
-    authorization: &Authorization,
-    operation: &HashlineOperation,
-    order: usize,
-) -> Result<ResolvedHashlineOperation, WorkspaceError> {
-    let start = resolve_anchor(path, text, authorization, operation)?;
-    let (block_start, block_end) = resolve_syntax_block(path, &text.source, start)?;
-    require_lines(path, text, authorization, block_start, block_end)?;
-
-    match operation.kind.as_str() {
-        "cut_block" => Ok(cut(operation, block_start, block_end, order)),
-        "put_after_block" => Ok(put(operation, block_end, None, order)),
-        _ => Ok(put(
-            operation,
-            block_start - 1,
-            Some((block_start, block_end)),
-            order,
-        )),
-    }
-}
-
-fn resolve_boundary(
-    path: &str,
-    text: &NormalizedText,
-    authorization: &Authorization,
-    operation: &HashlineOperation,
-    order: usize,
-) -> Result<ResolvedHashlineOperation, WorkspaceError> {
-    if text.count_lines() == 0 {
-        authorization.require_complete(path)?;
-    } else {
-        let line = if operation.kind == "put_begin" {
-            1
-        } else {
-            text.count_lines()
+    fn resolve_edit(&self, operation: &HashlineOperation) -> Result<ResolvedEdit, WorkspaceError> {
+        let lines = match operation.kind.as_str() {
+            "put_range" | "cut_range" => self.resolve_range(operation)?,
+            "put_block" | "cut_block" => self.resolve_block(operation)?,
+            "put_after_block" => {
+                let end = self.resolve_block(operation)?.end;
+                end..end
+            }
+            "put_before" => {
+                let gap = self.resolve_anchor(operation)? - 1;
+                gap..gap
+            }
+            "put_after" => {
+                let gap = self.resolve_anchor(operation)?;
+                gap..gap
+            }
+            "put_begin" => {
+                self.require_boundary(1)?;
+                0..0
+            }
+            "put_end" => {
+                let gap = self.rows.text.count_lines();
+                self.require_boundary(gap)?;
+                gap..gap
+            }
+            kind => {
+                return Err(WorkspaceError::Patch(format!(
+                    "unsupported Hashline operation: {kind}"
+                )));
+            }
         };
-        require_lines(path, text, authorization, line, line)?;
+        let action = match &operation.register {
+            register if operation.kind.starts_with("cut") => EditAction::Cut(register.clone()),
+            None if !operation.body.is_empty() => EditAction::Write(operation.body.clone()),
+            register => EditAction::Paste(register.clone()),
+        };
+        Ok(ResolvedEdit { lines, action })
     }
-    let gap = if operation.kind == "put_begin" {
-        0
-    } else {
-        text.count_lines()
+
+    fn resolve_range(&self, operation: &HashlineOperation) -> Result<Range<usize>, WorkspaceError> {
+        let start = self.require_line_number(operation.start)?;
+        let end = self.require_line_number(operation.end)?;
+        if start > end {
+            return Err(WorkspaceError::Patch(format!(
+                "Hashline range is reversed: {}:{start}-{end}",
+                self.rows.path
+            )));
+        }
+        self.validate_hash(start, operation.start_hash.as_deref())?;
+        self.validate_hash(end, operation.end_hash.as_deref())?;
+        self.require_lines(start..=end)?;
+        Ok(start - 1..end)
+    }
+
+    fn resolve_block(&self, operation: &HashlineOperation) -> Result<Range<usize>, WorkspaceError> {
+        let anchor = self.resolve_anchor(operation)?;
+        let (start, end) = resolve_syntax_block(self.rows.path, &self.rows.text.source, anchor)?;
+        self.require_lines(start..=end)?;
+        Ok(start - 1..end)
+    }
+
+    fn resolve_anchor(&self, operation: &HashlineOperation) -> Result<usize, WorkspaceError> {
+        let line = self.require_line_number(operation.start)?;
+        self.validate_hash(line, operation.start_hash.as_deref())?;
+        self.require_lines(line..=line)?;
+        Ok(line)
+    }
+
+    /// An insertion at an end of the file needs the line at this end. An empty file has no line.
+    fn require_boundary(&self, line: usize) -> Result<(), WorkspaceError> {
+        if self.rows.text.count_lines() == 0 {
+            return Ok(self.authorization.require_complete(self.rows.path)?);
+        }
+        self.require_lines(line..=line)
+    }
+
+    fn require_line_number(&self, value: Option<usize>) -> Result<usize, WorkspaceError> {
+        value.filter(|line| *line > 0).ok_or_else(|| {
+            WorkspaceError::Patch(format!(
+                "Hashline locator is missing a line number: {}",
+                self.rows.path
+            ))
+        })
+    }
+}
+
+fn build_overlap_error(
+    path: &str,
+    first: &(Range<usize>, &HashlineOperation),
+    second: &(Range<usize>, &HashlineOperation),
+) -> WorkspaceError {
+    let format_anchor = |line: Option<usize>, hash: &Option<String>| {
+        let hash = hash.as_deref().unwrap_or_default();
+        format!("{}:{hash}", line.unwrap_or_default())
     };
-    Ok(put(operation, gap, None, order))
-}
-
-fn resolve_anchor(
-    path: &str,
-    text: &NormalizedText,
-    authorization: &Authorization,
-    operation: &HashlineOperation,
-) -> Result<usize, WorkspaceError> {
-    let line = require_line(operation.start, path)?;
-    validate_hash(path, text, line, operation.start_hash.as_deref())?;
-    require_lines(path, text, authorization, line, line)?;
-    Ok(line)
-}
-
-fn validate_hash(
-    path: &str,
-    text: &NormalizedText,
-    line: usize,
-    expected: Option<&str>,
-) -> Result<(), WorkspaceError> {
-    let source = text.get_line(line).ok_or_else(|| {
-        WorkspaceError::ObservedLineChanged(format!(
-            "Hashline anchor no longer exists; reread {path}:{line}"
-        ))
-    })?;
-    let actual = format!("{:02X}", compute_short_line_hash(source.as_bytes()));
-    if expected.is_some_and(|value| !value.eq_ignore_ascii_case(&actual)) {
-        return Err(WorkspaceError::ObservedLineChanged(format!(
-            "Hashline anchor hash changed; reread {path}:{line}"
-        )));
-    }
-    Ok(())
-}
-
-fn require_lines(
-    path: &str,
-    text: &NormalizedText,
-    authorization: &Authorization,
-    start: usize,
-    end: usize,
-) -> Result<(), WorkspaceError> {
-    Ok(authorization.require_lines(path, text, &(start..=end).collect::<HashSet<_>>())?)
-}
-
-fn require_line(value: Option<usize>, path: &str) -> Result<usize, WorkspaceError> {
-    value.filter(|line| *line > 0).ok_or_else(|| {
-        WorkspaceError::Patch(format!("Hashline locator is missing a line number: {path}"))
-    })
-}
-
-fn put(
-    operation: &HashlineOperation,
-    gap: usize,
-    remove: Option<(usize, usize)>,
-    order: usize,
-) -> ResolvedHashlineOperation {
-    let content = match operation.register.as_ref() {
-        Some(register) => HashlineContent::Register(Some(register.clone())),
-        None if operation.body.is_empty() => HashlineContent::Register(None),
-        None => HashlineContent::Body(operation.body.clone()),
+    let format_statement = |operation: &HashlineOperation| {
+        operation.format_statement(
+            &format_anchor(operation.start, &operation.start_hash),
+            &format_anchor(operation.end, &operation.end_hash),
+        )
     };
-    ResolvedHashlineOperation::Put {
-        gap,
-        remove,
-        content,
-        order,
-    }
-}
-
-fn cut(
-    operation: &HashlineOperation,
-    start: usize,
-    end: usize,
-    order: usize,
-) -> ResolvedHashlineOperation {
-    ResolvedHashlineOperation::Cut {
-        start,
-        end,
-        register: operation.register.clone(),
-        order,
-    }
+    WorkspaceError::Patch(format!(
+        "Hashline statements overlap in {path}: {} covers lines {}-{}, and {} covers lines {}-{}. A \
+         line can change in one statement only. Merge the two statements into one, or drop one of \
+         them. A PUT range already deletes the lines that it replaces.",
+        format_statement(first.1),
+        first.0.start + 1,
+        first.0.end,
+        format_statement(second.1),
+        second.0.start + 1,
+        second.0.end,
+    ))
 }

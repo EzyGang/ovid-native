@@ -10,7 +10,7 @@ use crate::search::{
     grep_matcher::{CompiledMatcher, collect_matches},
     types::{GrepCoverage, GrepFileMatches, GrepLine, GrepMatch, GrepRequest},
 };
-use crate::workspace::{ReadExtent, WorkspaceError, read_content};
+use crate::workspace::{WorkspaceError, read_content};
 
 pub(crate) enum FileSearch {
     Binary,
@@ -73,10 +73,7 @@ fn search_file(
     searcher: &mut Searcher,
     control: &WorkControl,
 ) -> Result<FileSearch, WorkspaceError> {
-    let extent = ReadExtent::Prefix {
-        max_bytes: request.max_file_bytes as u64,
-    };
-    let content = read_content(&entry.path, extent, control)?;
+    let content = read_content(&entry.path, request.max_file_bytes as u64, control)?;
     if content.binary {
         return Ok(FileSearch::Binary);
     }

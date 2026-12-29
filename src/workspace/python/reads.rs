@@ -9,9 +9,9 @@ use crate::workspace::python::results::{
     NativeObservationReceipt, NativeRenderedLine, convert_lines, convert_receipt,
 };
 use crate::workspace::{
-    ReadExtent, RehydrationStatus, WorkspaceDirectoryRead, WorkspaceDirectoryTreeRead,
-    WorkspaceFileRead, list_directory, observe_source_lines, read_bytes, read_directory_tree,
-    read_file, rehydrate_observation, resolve_observation, validate_observed_lines,
+    RehydrationStatus, WorkspaceDirectoryRead, WorkspaceDirectoryTreeRead, WorkspaceFileRead,
+    list_directory, observe_source_lines, read_bytes, read_directory_tree, read_file,
+    rehydrate_observation, resolve_observation, validate_observed_lines,
 };
 
 #[pyfunction]
@@ -42,13 +42,10 @@ fn read_workspace_bytes(
     max_bytes: u64,
     prefix: bool,
 ) -> PyResult<(String, Cow<'static, [u8]>, u64)> {
-    let extent = if prefix {
-        ReadExtent::Prefix { max_bytes }
-    } else {
-        ReadExtent::Complete { max_bytes }
-    };
     workspace
-        .run(py, |workspace| read_bytes(workspace, path, extent))
+        .run(py, |workspace| {
+            read_bytes(workspace, path, max_bytes, prefix)
+        })
         .map(|read| (read.path, Cow::Owned(read.bytes), read.size))
 }
 

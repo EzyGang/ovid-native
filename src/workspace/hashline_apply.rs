@@ -1,125 +1,101 @@
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::ops::Range;
 
 use ovid_native_core::NormalizedText;
 
 use crate::workspace::WorkspaceError;
 use crate::workspace::hashline_types::{
-    HashlineContent, HashlineRegister, PreparedHashlineSection, ResolvedHashlineOperation,
+    EditAction, HashlineRegister, HashlineRegisters, ResolvedEdit,
 };
-use crate::workspace::workflows::find_edit_span;
 
-pub(crate) fn apply_operations(
-    section: &mut PreparedHashlineSection,
-    named: &mut HashMap<String, HashlineRegister>,
-    anonymous: &mut Option<HashlineRegister>,
-) -> Result<(), WorkspaceError> {
-    let trailing_newline = section.file.current.source.ends_with('\n');
-    let original = collect_source_lines(&section.file.current);
-    let mut edits: Vec<PendingEdit> = Vec::new();
-    for operation in &section.operations {
-        match operation {
-            ResolvedHashlineOperation::Put {
-                gap,
-                remove,
-                content,
-                order,
-            } => {
-                let (body, register_trailing_newline) = resolve_content(content, named, anonymous)?;
-                edits.push((*gap, *remove, body, register_trailing_newline, *order));
-            }
-            ResolvedHashlineOperation::Cut {
-                start,
-                end,
-                register,
-                order,
-            } => {
-                let value = HashlineRegister {
-                    lines: original[*start - 1..*end].to_vec(),
-                    trailing_newline: *end < original.len() || trailing_newline,
-                };
-                let cut_trailing_newline =
-                    (*end == original.len() && !trailing_newline && *start > 1).then_some(true);
-                match register {
-                    Some(name) => {
-                        named.insert(name.clone(), value);
-                    }
-                    None => *anonymous = Some(value),
-                }
-                edits.push((
-                    *start - 1,
-                    Some((*start, *end)),
-                    Vec::new(),
-                    cut_trailing_newline,
-                    *order,
-                ));
-            }
-        }
-    }
-    section.file.final_source = apply_edits(original, edits, trailing_newline);
-    section.file.edit_span =
-        find_edit_span(&section.file.current.source, &section.file.final_source);
-    Ok(())
+struct PendingEdit {
+    lines: Range<usize>,
+    body: Vec<String>,
+    /// Whether the text ends with a line break after an edit of its last line.
+    trailing_newline: Option<bool>,
 }
 
-type PendingEdit = (
-    usize,
-    Option<(usize, usize)>,
-    Vec<String>,
-    Option<bool>,
-    usize,
-);
+/// Returns the new text of a file and fills the registers that its statements cut.
+pub(crate) fn apply_edits(
+    current: &NormalizedText,
+    edits: &[ResolvedEdit],
+    registers: &mut HashlineRegisters,
+) -> Result<String, WorkspaceError> {
+    let mut trailing_newline = current.source.ends_with('\n');
+    let mut lines = (1..=current.count_lines())
+        .filter_map(|number| current.get_line(number))
+        .collect::<Vec<_>>();
+    let mut pending = Vec::with_capacity(edits.len());
+    for ResolvedEdit {
+        lines: range,
+        action,
+    } in edits
+    {
+        let (body, trailing_newline) = match action {
+            EditAction::Write(body) => (body.clone(), None),
+            EditAction::Paste(name) => {
+                let register = registers.find(name.as_deref())?;
+                (register.lines.clone(), Some(register.trailing_newline))
+            }
+            EditAction::Cut(name) => {
+                let reaches_end = range.end == lines.len();
+                let register = HashlineRegister {
+                    lines: lines[range.clone()]
+                        .iter()
+                        .map(|line| (*line).to_owned())
+                        .collect(),
+                    trailing_newline: !reaches_end || trailing_newline,
+                };
+                registers.store(name.clone(), register);
+                // The line before the cut had a line break, so the text now ends with it.
+                let keeps_line_break = reaches_end && !trailing_newline && range.start > 0;
+                (Vec::new(), keeps_line_break.then_some(true))
+            }
+        };
+        pending.push(PendingEdit {
+            lines: range.clone(),
+            body,
+            trailing_newline,
+        });
+    }
 
-fn apply_edits(
-    mut lines: Vec<String>,
-    mut edits: Vec<PendingEdit>,
-    mut trailing_newline: bool,
-) -> String {
-    edits.sort_unstable_by_key(|(gap, _, _, _, order)| {
-        (std::cmp::Reverse(*gap), std::cmp::Reverse(*order))
-    });
-    for (gap, remove, body, register_trailing_newline, _) in edits {
-        let range = remove.map_or(gap..gap, |(start, end)| start - 1..end);
-        let replaces_tail = range.end == lines.len();
-        lines.splice(range, body);
-        if replaces_tail && let Some(value) = register_trailing_newline {
+    // The last edit goes first, so the line numbers of the other edits stay correct. Of two
+    // edits at one place, the last statement goes first, so the bodies keep their order.
+    pending.reverse();
+    pending.sort_by_key(|edit| Reverse(edit.lines.start));
+    for edit in &pending {
+        if edit.lines.end == lines.len()
+            && let Some(value) = edit.trailing_newline
+        {
             trailing_newline = value;
         }
+        lines.splice(edit.lines.clone(), edit.body.iter().map(String::as_str));
     }
-    join_lines(&lines, trailing_newline)
-}
-
-fn resolve_content(
-    content: &HashlineContent,
-    named: &HashMap<String, HashlineRegister>,
-    anonymous: &Option<HashlineRegister>,
-) -> Result<(Vec<String>, Option<bool>), WorkspaceError> {
-    match content {
-        HashlineContent::Body(lines) => Ok((lines.clone(), None)),
-        HashlineContent::Register(Some(name)) => named
-            .get(name)
-            .map(|value| (value.lines.clone(), Some(value.trailing_newline)))
-            .ok_or_else(|| {
-                WorkspaceError::Patch(format!("Hashline register is unavailable: @{name}"))
-            }),
-        HashlineContent::Register(None) => anonymous
-            .as_ref()
-            .map(|value| (value.lines.clone(), Some(value.trailing_newline)))
-            .ok_or_else(|| {
-                WorkspaceError::Patch("anonymous Hashline register is unavailable".to_owned())
-            }),
-    }
-}
-
-fn collect_source_lines(text: &NormalizedText) -> Vec<String> {
-    (1..=text.count_lines())
-        .filter_map(|line| text.get_line(line).map(str::to_owned))
-        .collect()
-}
-
-fn join_lines(lines: &[String], trailing_newline: bool) -> String {
     let mut source = lines.join("\n");
     if trailing_newline && !lines.is_empty() {
         source.push('\n');
     }
-    source
+    Ok(source)
+}
+
+impl HashlineRegisters {
+    fn find(&self, name: Option<&str>) -> Result<&HashlineRegister, WorkspaceError> {
+        match name {
+            Some(name) => self.named.get(name).ok_or_else(|| {
+                WorkspaceError::Patch(format!("Hashline register is unavailable: @{name}"))
+            }),
+            None => self.anonymous.as_ref().ok_or_else(|| {
+                WorkspaceError::Patch("anonymous Hashline register is unavailable".to_owned())
+            }),
+        }
+    }
+
+    fn store(&mut self, name: Option<String>, register: HashlineRegister) {
+        match name {
+            Some(name) => {
+                self.named.insert(name, register);
+            }
+            None => self.anonymous = Some(register),
+        }
+    }
 }

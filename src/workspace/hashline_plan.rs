@@ -1,55 +1,73 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
+use std::path::PathBuf;
 
-use ovid_native_core::{Authorization, Workspace, compute_sha256, resolve_new_file};
+use ovid_native_core::{
+    Authorization, NormalizedText, Workspace, WorkspaceError as CoreError, compute_sha256,
+    resolve_new_file,
+};
 
 use crate::files::MutationContext;
-use crate::workspace::hashline_apply::apply_operations;
+use crate::workspace::hashline_apply::apply_edits;
 use crate::workspace::hashline_locator::resolve_operations;
 use crate::workspace::hashline_rejection::{
     AnchorScope, RowScope, reject_empty_section, reject_unknown_tag,
 };
 use crate::workspace::hashline_types::{
-    HashlineFilePlan, HashlinePlan, HashlineRegister, HashlineSection, PreparedHashlineSection,
-    ResolvedHashlineOperation,
+    HashlineEffect, HashlineFilePlan, HashlineOperation, HashlineRegisters, HashlineSection,
+    ResolvedEdit,
 };
-use crate::workspace::workflows::load_current;
-use crate::workspace::{WorkspaceError, read_file_identity};
+use crate::workspace::workflows::{carry_observation, load_current};
+use crate::workspace::{FileIdentity, WorkspaceError, compute_file_diff, read_file_identity};
 
+const MAX_SECTIONS: usize = 64;
+
+/// A section whose statements are resolved and checked against the current file.
+struct PreparedSection {
+    path: String,
+    target: PathBuf,
+    identity: FileIdentity,
+    current: NormalizedText,
+    authorization: Authorization,
+    effect: HashlineEffect,
+    edits: Vec<ResolvedEdit>,
+}
+
+/// Plans the change of each file. The plan of all files is complete before the first write.
 pub(crate) fn build_plan(
     workspace: &Workspace,
     sections: &[HashlineSection],
     context: &MutationContext,
-    registers: &HashMap<String, HashlineRegister>,
-) -> Result<HashlinePlan, WorkspaceError> {
+    registers: &mut HashlineRegisters,
+) -> Result<Vec<HashlineFilePlan>, WorkspaceError> {
     if sections.is_empty() {
         return Err(WorkspaceError::Patch(
             "Hashline patch must contain at least one file section".to_owned(),
         ));
     }
-    if sections.len() > 64 {
-        return Err(WorkspaceError::Limit(
-            "Hashline patch exceeds the 64-path limit".to_owned(),
-        ));
+    if sections.len() > MAX_SECTIONS {
+        return Err(WorkspaceError::Limit(format!(
+            "Hashline patch exceeds the {MAX_SECTIONS}-path limit"
+        )));
     }
 
-    let mut seen_paths = HashSet::new();
-    let mut prepared = Vec::new();
+    let mut paths = HashSet::new();
+    let mut prepared = Vec::with_capacity(sections.len());
     for section in sections {
         context.ensure_active()?;
         let path = workspace.normalize_path(&section.path)?;
-        if !seen_paths.insert(path.clone()) {
+        if !paths.insert(path.clone()) {
             return Err(WorkspaceError::Patch(format!(
                 "duplicate Hashline file section: {}",
                 section.path
             )));
         }
-        prepared.push(prepare_section(workspace, section, &path, context)?);
+        prepared.push(prepare_section(workspace, section, path, context)?);
     }
     for section in &prepared {
-        let Some(destination) = section.file.destination.as_deref() else {
+        let HashlineEffect::Move(destination) = &section.effect else {
             continue;
         };
-        if !seen_paths.insert(destination.to_owned()) {
+        if !paths.insert(destination.clone()) {
             return Err(WorkspaceError::Patch(format!(
                 "Hashline patch contains a conflicting path: {destination}"
             )));
@@ -57,140 +75,138 @@ pub(crate) fn build_plan(
         resolve_new_file(workspace.root(), destination, false)?;
     }
 
-    let mut named = registers.clone();
-    let mut anonymous = None;
-    for section in &mut prepared {
-        apply_operations(section, &mut named, &mut anonymous)?;
-    }
-
-    Ok(HashlinePlan {
-        files: prepared.into_iter().map(|section| section.file).collect(),
-        named_registers: named,
-    })
+    prepared
+        .into_iter()
+        .map(|section| plan_file(section, registers))
+        .collect()
 }
 
 fn prepare_section(
     workspace: &Workspace,
     section: &HashlineSection,
-    path: &str,
+    path: String,
     context: &MutationContext,
-) -> Result<PreparedHashlineSection, WorkspaceError> {
+) -> Result<PreparedSection, WorkspaceError> {
     let (target, current) =
-        load_current(workspace, path, &context.policy).map_err(|error| match error {
+        load_current(workspace, &path, &context.policy).map_err(|error| match error {
             WorkspaceError::Read(_) => WorkspaceError::Patch(format!(
                 "Hashline cannot edit a missing path; use write: {path}"
             )),
             other => other,
         })?;
-    let (destination, remove) = read_file_directives(workspace, section, path)?;
-    let whole_file = remove || destination.is_some();
+    let (directives, operations): (Vec<_>, Vec<_>) = section
+        .operations
+        .iter()
+        .partition(|operation| matches!(operation.kind.as_str(), "remove" | "move"));
+    let effect = read_directives(workspace, &directives, &path)?;
     let rows = RowScope {
         workspace,
         policy: &context.policy,
-        path,
+        path: &path,
         text: &current,
     };
     if section.operations.is_empty() {
         return Err(reject_empty_section(&rows));
     }
-    let authorization = authorize_section(&rows, section, whole_file)?;
-    let scope = AnchorScope {
-        rows,
-        authorization: &authorization,
+    let authorization = match effect {
+        HashlineEffect::Update => authorize_edit(&rows, &section.tag, &operations)?,
+        HashlineEffect::Delete | HashlineEffect::Move(_) => authorize_file(&rows, &section.tag)?,
     };
-    let operations = resolve_editable_operations(&scope, section)?;
-
-    Ok(PreparedHashlineSection {
-        file: HashlineFilePlan {
-            path: path.to_owned(),
-            destination,
-            remove,
-            identity: Some(read_file_identity(&target, path)?),
-            target,
-            final_source: current.source.clone(),
-            edit_span: None,
-            authorization,
-            current,
+    let edits = resolve_operations(
+        &AnchorScope {
+            rows,
+            authorization: &authorization,
         },
-        operations,
+        &operations,
+    )?;
+
+    Ok(PreparedSection {
+        identity: read_file_identity(&target, &path)?,
+        path,
+        target,
+        current,
+        authorization,
+        effect,
+        edits,
     })
 }
 
-fn read_file_directives(
+fn read_directives(
     workspace: &Workspace,
-    section: &HashlineSection,
+    directives: &[&HashlineOperation],
     path: &str,
-) -> Result<(Option<String>, bool), WorkspaceError> {
-    let directives = section
-        .operations
-        .iter()
-        .filter(|operation| matches!(operation.kind.as_str(), "remove" | "move"))
-        .collect::<Vec<_>>();
-    if directives.len() > 1 {
-        return Err(WorkspaceError::Patch(format!(
-            "Hashline section has incompatible file directives: {path}"
-        )));
+) -> Result<HashlineEffect, WorkspaceError> {
+    let directive = match directives {
+        [] => return Ok(HashlineEffect::Update),
+        [directive] => directive,
+        _ => {
+            return Err(WorkspaceError::Patch(format!(
+                "Hashline section has incompatible file directives: {path}"
+            )));
+        }
+    };
+    if directive.kind == "remove" {
+        return Ok(HashlineEffect::Delete);
     }
-    if directives
-        .first()
-        .is_some_and(|operation| operation.kind == "move" && operation.destination.is_none())
-    {
-        return Err(WorkspaceError::Patch(format!(
-            "Hashline move is missing its destination: {path}"
-        )));
-    }
-    let destination = directives
-        .first()
-        .and_then(|operation| operation.destination.as_deref())
-        .map(|destination| workspace.normalize_path(destination))
-        .transpose()?;
-    let remove = directives
-        .first()
-        .is_some_and(|operation| operation.kind == "remove");
-    Ok((destination, remove))
+    let destination = directive.destination.as_deref().ok_or_else(|| {
+        WorkspaceError::Patch(format!("Hashline move is missing its destination: {path}"))
+    })?;
+    Ok(HashlineEffect::Move(workspace.normalize_path(destination)?))
 }
 
-fn authorize_section(
-    scope: &RowScope<'_>,
-    section: &HashlineSection,
-    whole_file: bool,
+/// An edit can use the tag of older content, because each anchor then proves its line.
+fn authorize_edit(
+    rows: &RowScope<'_>,
+    tag: &str,
+    operations: &[&HashlineOperation],
 ) -> Result<Authorization, WorkspaceError> {
-    if whole_file {
-        let digest = compute_sha256(scope.text.source.as_bytes());
-        let authorization =
-            scope
-                .workspace
-                .lock_observations()?
-                .resolve(scope.path, &section.tag, &digest)?;
-        authorization.require_complete(scope.path)?;
-        return Ok(authorization);
-    }
-
-    let resolved = scope
+    let resolved = rows
         .workspace
         .lock_observations()?
-        .resolve_tag(scope.path, &section.tag);
-    match resolved {
-        Err(ovid_native_core::WorkspaceError::ObservationNotFound(message)) => {
-            Err(reject_unknown_tag(
-                scope,
-                WorkspaceError::ObservationNotFound(message),
-                &section.operations,
-            ))
-        }
-        other => Ok(other?),
-    }
+        .resolve_tag(rows.path, tag);
+    resolved.map_err(|error| match error {
+        CoreError::ObservationNotFound(_) => reject_unknown_tag(rows, error.into(), operations),
+        other => other.into(),
+    })
 }
 
-fn resolve_editable_operations(
-    scope: &AnchorScope<'_>,
-    section: &HashlineSection,
-) -> Result<Vec<ResolvedHashlineOperation>, WorkspaceError> {
-    let editable = section
-        .operations
-        .iter()
-        .filter(|operation| !matches!(operation.kind.as_str(), "remove" | "move"))
-        .cloned()
-        .collect::<Vec<_>>();
-    resolve_operations(scope, &editable)
+/// A delete or a move needs the tag of the current content and an observation of each line.
+fn authorize_file(rows: &RowScope<'_>, tag: &str) -> Result<Authorization, WorkspaceError> {
+    let digest = compute_sha256(rows.text.source.as_bytes());
+    let authorization = rows
+        .workspace
+        .lock_observations()?
+        .resolve(rows.path, tag, &digest)?;
+    authorization.require_complete(rows.path)?;
+    Ok(authorization)
+}
+
+fn plan_file(
+    section: PreparedSection,
+    registers: &mut HashlineRegisters,
+) -> Result<HashlineFilePlan, WorkspaceError> {
+    let current = section.current;
+    let edited = apply_edits(&current, &section.edits, registers)?;
+    let is_deleted = section.effect == HashlineEffect::Delete;
+    let bytes =
+        (!is_deleted && edited != current.source).then(|| current.serialize_with_current(&edited));
+    let before = compute_sha256(current.source.as_bytes());
+    let diff = compute_file_diff(&current.source, if is_deleted { "" } else { &edited });
+    let carried = carry_observation(section.authorization, &current.source, &edited);
+    let text = match &bytes {
+        Some(bytes) => NormalizedText::decode(bytes.clone())?,
+        None => current,
+    };
+
+    Ok(HashlineFilePlan {
+        path: section.path,
+        target: section.target,
+        identity: section.identity,
+        before,
+        effect: section.effect,
+        bytes,
+        text: (!is_deleted).then_some(text),
+        carried,
+        diff,
+    })
 }

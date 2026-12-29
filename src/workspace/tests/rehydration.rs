@@ -2,15 +2,14 @@ use std::fs;
 
 use ovid_native_core::{Workspace, WorkspacePolicy, compute_sha256};
 
+use crate::workspace::tests::create_workspace;
 use crate::workspace::{
     RehydrationStatus, WorkspaceError, rehydrate_observation, resolve_observation,
     validate_observed_lines,
 };
 
 fn create_workspace_with(content: &str) -> (tempfile::TempDir, Workspace, String) {
-    let root = tempfile::tempdir().expect("workspace");
-    fs::write(root.path().join("source.txt"), content).expect("source");
-    let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
+    let (root, workspace) = create_workspace(&[("source.txt", content)]);
     let digest = compute_sha256(content.as_bytes());
     (root, workspace, digest)
 }

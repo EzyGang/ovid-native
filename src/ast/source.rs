@@ -12,7 +12,7 @@ use crate::ast::{
     language::{get_canonical_name, infer_language, parse_strictness, resolve_language},
     types::{Issue, ScanOptions, SourceScope},
 };
-use crate::workspace::{ReadExtent, read_content};
+use crate::workspace::read_content;
 
 pub(crate) struct Selection<'a> {
     pub files: Vec<(WorkspaceEntry, SupportLang)>,
@@ -139,14 +139,7 @@ pub(crate) fn read_source(
     cancellation: &Cancellation,
 ) -> Result<String, Issue> {
     let control = WorkControl::new(cancellation.clone(), None);
-    let content = read_content(
-        &candidate.path,
-        ReadExtent::Complete {
-            max_bytes: max_bytes as u64,
-        },
-        &control,
-    )
-    .map_err(|error| {
+    let content = read_content(&candidate.path, max_bytes as u64, &control).map_err(|error| {
         build_issue(
             candidate,
             "read_error",

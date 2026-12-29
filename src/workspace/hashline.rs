@@ -1,205 +1,124 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use ovid_native_core::{
-    LineRange, NormalizedText, ObservationReceipt, Workspace, compute_sha256, resolve_new_file,
-};
+use ovid_native_core::{LineRange, Workspace, compute_sha256, resolve_new_file};
 
 use crate::files::MutationContext;
+use crate::workspace::change::{LandedChange, commit_journaled};
 use crate::workspace::hashline_plan::build_plan;
 use crate::workspace::hashline_stage::stage_hashline_file;
-use crate::workspace::hashline_types::{HashlineFilePlan, HashlineRegister, HashlineSection};
-use crate::workspace::journal::{
-    JournalEntry, MutationJournal, begin_mutation, finish_mutation, mark_landed,
+use crate::workspace::hashline_types::{
+    HashlineEffect, HashlineFilePlan, HashlineRegister, HashlineRegisters, HashlineSection,
 };
-use crate::workspace::workflows::{build_edit_result, record_post_edit};
-use crate::workspace::{
-    EditResult, FileChange, PostEditSource, WorkspaceError, compute_file_diff, ensure_current_file,
-    replace_path_atomically,
-};
+use crate::workspace::journal::JournalEntry;
+use crate::workspace::{EditResult, WorkspaceError, ensure_current_file, replace_path_atomically};
 
+/// Applies all sections of a Hashline patch. The named registers change only on success.
 pub(crate) fn apply_hashline(
     workspace: &Workspace,
     sections: &[HashlineSection],
     context: &MutationContext,
-    registers: &mut HashMap<String, HashlineRegister>,
+    named: &mut HashMap<String, HashlineRegister>,
 ) -> Result<EditResult, WorkspaceError> {
     context.validate_mode("hashline")?;
     let _coordinator = workspace.acquire_write_guard()?;
     context.ensure_active()?;
-    let mut plan = build_plan(workspace, sections, context, registers)?;
-    let journal = begin_mutation(workspace, plan.files.iter().map(build_journal_entry))?;
-    let committed = commit_hashline_files(workspace, &mut plan.files, context, journal.as_ref());
-    let (changes, posts) = finish_mutation(journal, committed)?;
-    *registers = plan.named_registers;
-
-    Ok(build_edit_result(context, changes, posts, None, None))
-}
-
-fn commit_hashline_files(
-    workspace: &Workspace,
-    files: &mut [HashlineFilePlan],
-    context: &MutationContext,
-    journal: Option<&MutationJournal>,
-) -> Result<(Vec<FileChange>, Vec<PostEditSource>), WorkspaceError> {
-    let pending = files
-        .iter()
-        .map(|file| file.path.clone())
-        .collect::<Vec<_>>();
-    let mut changes = Vec::new();
-    let mut posts = Vec::new();
-
-    for (index, file) in files.iter_mut().enumerate() {
-        context.ensure_active()?;
-        let staging = journal.map(|journal| journal.build_staging_name(index));
-        match commit_hashline_file(workspace, file, context, staging.as_deref()) {
-            Ok((change, post)) => {
-                changes.push(change);
-                posts.extend(post);
-            }
-            Err(error) if changes.is_empty() => return Err(error),
-            Err(_) => {
-                return Err(WorkspaceError::PartialCommit {
-                    landed: pending[..index].to_vec(),
-                    pending: pending[index..].to_vec(),
-                    changes,
-                });
-            }
-        }
-        mark_landed(journal, index);
-    }
-
-    Ok((changes, posts))
-}
-
-fn commit_hashline_file(
-    workspace: &Workspace,
-    file: &mut HashlineFilePlan,
-    context: &MutationContext,
-    staging: Option<&str>,
-) -> Result<(FileChange, Option<PostEditSource>), WorkspaceError> {
-    let before = compute_sha256(file.current.source.as_bytes());
-    let identity = file.identity.take().ok_or_else(|| {
-        WorkspaceError::Stale(format!(
-            "Hashline source identity is unavailable: {}",
-            file.path
-        ))
-    })?;
-    ensure_current_file(&file.target, &file.path, &before, &identity)?;
-    if file.remove {
-        let staged = stage_hashline_file(file, &before, &identity, staging)?;
-        drop(identity);
-        staged.remove()?;
-        let (generation, revision) = workspace.mark_file_changed(&file.path)?;
-        return Ok((
-            build_file_change(file, "delete", None, &before, None, generation, revision),
-            None,
-        ));
-    }
-
-    let changed = file.final_source != file.current.source;
-    let final_path = match file.destination.as_deref() {
-        Some(destination) => {
-            let destination_path = resolve_new_file(workspace.root(), destination, false)?;
-            let staged = stage_hashline_file(file, &before, &identity, staging)?;
-            drop(identity);
-            staged.move_to(
-                &destination_path,
-                destination,
-                changed.then(|| file.current.serialize_with_current(&file.final_source)),
-            )?;
-            destination
-        }
-        None => {
-            drop(identity);
-            if changed {
-                let bytes = file.current.serialize_with_current(&file.final_source);
-                replace_path_atomically(&file.target, &file.path, &before, &bytes)?;
-            }
-            &file.path
-        }
+    let mut registers = HashlineRegisters {
+        named: named.clone(),
+        anonymous: None,
     };
-    let (generation, revision) = workspace.mark_file_changed(final_path)?;
-    let final_text =
-        NormalizedText::decode(file.current.serialize_with_current(&file.final_source))?;
-    let after = compute_sha256(final_text.source.as_bytes());
-    let changed = file.edit_span.map(|span| {
-        let start = span.start.min(final_text.count_lines().max(1));
-        LineRange {
-            start,
-            end: span.new_end.max(start),
-        }
-    });
-    let post = record_post_edit(
+    let plans = build_plan(workspace, sections, context, &mut registers)?;
+    let result = commit_journaled(
         workspace,
-        final_path,
-        &final_text,
-        generation,
-        changed,
-        file.edit_span.map(|span| (&file.authorization, span)),
-        &context.policy,
+        context,
+        plans,
+        build_journal_entry,
+        |plan, staging| commit_file(workspace, plan, staging),
     )?;
-    let observation = post.as_ref().map(|source| source.observation.clone());
-    let operation = if file.destination.is_some() {
-        "move"
-    } else {
-        "update"
-    };
-    let change = build_file_change(
-        file,
-        operation,
-        observation,
-        &before,
-        Some(after),
-        generation,
-        revision,
-    );
-    Ok((change, post))
+    *named = registers.named;
+    Ok(result)
 }
 
-fn build_journal_entry(file: &HashlineFilePlan) -> (JournalEntry, Option<&Path>) {
-    let staged = file.remove || file.destination.is_some();
-    let touched = staged || file.final_source != file.current.source;
-    let operation = match (file.remove, file.destination.is_some()) {
-        (true, _) => "delete",
-        (false, true) => "move",
-        (false, false) => "update",
+fn build_journal_entry(plan: &HashlineFilePlan) -> (JournalEntry, Option<&Path>) {
+    let destination = match &plan.effect {
+        HashlineEffect::Move(destination) => Some(destination.clone()),
+        HashlineEffect::Update | HashlineEffect::Delete => None,
     };
+    let staged = plan.effect != HashlineEffect::Update;
+    let after = plan
+        .text
+        .as_ref()
+        .map(|text| compute_sha256(text.source.as_bytes()));
     let entry = JournalEntry {
         staged,
         ..JournalEntry::new(
-            operation,
-            &file.path,
-            file.destination.clone(),
-            Some(compute_sha256(file.current.source.as_bytes())),
-            (!file.remove).then(|| compute_sha256(file.final_source.as_bytes())),
+            plan.effect.as_str(),
+            &plan.path,
+            destination,
+            Some(plan.before.clone()),
+            after,
         )
     };
-    (entry, touched.then_some(file.target.as_path()))
+    let is_touched = staged || plan.bytes.is_some();
+    (entry, is_touched.then_some(plan.target.as_path()))
 }
 
-fn build_file_change(
-    file: &HashlineFilePlan,
-    operation: &str,
-    observation: Option<ObservationReceipt>,
-    before: &str,
-    after: Option<String>,
-    file_generation: u64,
-    revision: u64,
-) -> FileChange {
-    let final_source = match file.remove {
-        true => "",
-        false => &file.final_source,
+fn commit_file(
+    workspace: &Workspace,
+    plan: HashlineFilePlan,
+    staging: Option<&str>,
+) -> Result<LandedChange, WorkspaceError> {
+    let HashlineFilePlan {
+        path,
+        target,
+        identity,
+        before,
+        effect,
+        bytes,
+        text,
+        carried,
+        diff,
+    } = plan;
+    ensure_current_file(&target, &path, &before, &identity)?;
+    let operation = effect.as_str();
+    let destination = match effect {
+        HashlineEffect::Delete => {
+            stage_hashline_file(&target, &path, &before, identity, staging)?.remove()?;
+            None
+        }
+        HashlineEffect::Move(destination) => {
+            let new_target = resolve_new_file(workspace.root(), &destination, false)?;
+            stage_hashline_file(&target, &path, &before, identity, staging)?.move_to(
+                &new_target,
+                &destination,
+                bytes.as_deref(),
+            )?;
+            Some(destination)
+        }
+        HashlineEffect::Update => {
+            // The identity holds the file open, and Windows does not replace an open file.
+            drop(identity);
+            if let Some(bytes) = &bytes {
+                replace_path_atomically(&target, &path, &before, bytes)?;
+            }
+            None
+        }
     };
-    FileChange {
-        path: file.path.clone(),
-        operation: operation.to_owned(),
-        destination: file.destination.clone(),
-        before_sha256: Some(before.to_owned()),
-        after_sha256: after,
-        observation,
-        file_generation,
-        revision,
-        diff: Some(compute_file_diff(&file.current.source, final_source)),
-    }
+    let shown = text.as_ref().zip(carried.as_ref()).map(|(text, carried)| {
+        let start = carried.1.start.min(text.count_lines().max(1));
+        LineRange {
+            start,
+            end: carried.1.new_end.max(start),
+        }
+    });
+    Ok(LandedChange {
+        path,
+        operation,
+        destination,
+        before_sha256: Some(before),
+        text,
+        shown,
+        carried,
+        diff: Some(diff),
+    })
 }

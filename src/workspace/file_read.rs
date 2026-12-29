@@ -1,14 +1,15 @@
-use std::{fs, path::Path};
+use std::fs;
+use std::path::Path;
 
 use ovid_native_core::{
-    Cancellation, LineRange, NormalizedText, RenderedLine, WorkControl, Workspace,
-    resolve_contained_file,
+    Cancellation, LineRange, NormalizedText, WorkControl, Workspace, resolve_contained_file,
 };
 
-use crate::workspace::read_ranges::{self, ReadBudget, render_bounded};
+use crate::workspace::line_hash::render_line;
+use crate::workspace::read_ranges::{ReadBudget, read_selected_text, render_bounded};
+use crate::workspace::workflows::record_lines;
 use crate::workspace::{
-    ReadExtent, WorkspaceBytesRead, WorkspaceError, WorkspaceFileRead, WorkspaceTextSerialization,
-    line_hash, read_content,
+    WorkspaceBytesRead, WorkspaceError, WorkspaceFileRead, WorkspaceTextSerialization, read_content,
 };
 
 /// Reads and observes one file. `max_rendered` bounds the rendered lines, as `ReadBudget` counts them.
@@ -20,69 +21,46 @@ pub(crate) fn read_file(
 ) -> Result<WorkspaceFileRead, WorkspaceError> {
     workspace.ensure_open()?;
     let path = workspace.normalize_path(path)?;
-    let policy = workspace.get_policy()?;
+    let policy = workspace.get_policy()?.policy;
     let target = resolve_contained_file(workspace.root(), &path)?;
     let metadata = fs::metadata(&target)
         .map_err(|error| WorkspaceError::Read(format!("cannot inspect {path}: {error}")))?;
     let control = WorkControl::new(Cancellation::new(), None);
-    let observation_limit = policy.policy.max_observation_file_bytes;
+    let observation_limit = policy.max_observation_file_bytes;
     let budget = ReadBudget {
-        bytes: policy.policy.max_read_bytes,
+        bytes: policy.max_read_bytes,
         rendered: max_rendered.unwrap_or(u64::MAX),
     };
-    let normalized_ranges = normalize_read_ranges(ranges, usize::MAX)?;
-    if metadata.len() > observation_limit {
+    let requested_ranges = normalize_read_ranges(ranges, usize::MAX)?;
+    let content = if metadata.len() <= observation_limit {
+        Some(read_content(&target, observation_limit, &control)?)
+    } else {
+        None
+    };
+    // The file can grow after the first check.
+    let Some(content) = content.filter(|content| content.complete) else {
         return read_unobserved_file(
-            &path,
+            path,
             &target,
-            &normalized_ranges,
+            &requested_ranges,
             budget,
             observation_limit,
             &control,
         );
-    }
+    };
 
-    let content = read_content(
-        &target,
-        ReadExtent::Complete {
-            max_bytes: observation_limit,
-        },
-        &control,
-    )?;
-    if !content.complete {
-        return read_unobserved_file(
-            &path,
-            &target,
-            &normalized_ranges,
-            budget,
-            observation_limit,
-            &control,
-        );
-    }
     let total_bytes = content.total_bytes;
     let text = NormalizedText::decode(content.bytes)?;
     let total_lines = text.count_lines();
-    let normalized_ranges = normalize_read_ranges(ranges, total_lines)?;
-    let lines = render_bounded(&text, &normalized_ranges, budget);
-    let visible_ranges = collect_ranges_from_rendered(&lines);
-    let complete_presentation = total_lines == lines.len()
-        && (total_lines == 0
-            || visible_ranges
-                == vec![LineRange {
-                    start: 1,
-                    end: total_lines,
-                }]);
-    let generation = workspace.get_file_generation(&path)?;
-    let observation = Some(workspace.lock_observations()?.record(
+    let lines = render_bounded(&text, &normalize_read_ranges(ranges, total_lines)?, budget);
+    let complete_presentation = lines.len() == total_lines;
+    let observation = Some(record_lines(
+        workspace,
+        &policy,
         &path,
         &text,
-        generation,
         &lines,
         complete_presentation,
-        (
-            policy.policy.max_observation_entries,
-            policy.policy.max_observation_store_bytes,
-        ),
     )?);
     let serialization = Some(WorkspaceTextSerialization {
         bom: text.serialization.bom,
@@ -91,7 +69,7 @@ pub(crate) fn read_file(
     });
 
     Ok(WorkspaceFileRead {
-        path: path.to_owned(),
+        path,
         observation,
         lines,
         total_lines,
@@ -103,11 +81,13 @@ pub(crate) fn read_file(
     })
 }
 
-/// Reads a file and records no observation. `Complete` rejects a file over `max_bytes` before it reads.
+/// Reads the bytes of a file and records no observation. A file over `max_bytes` gives its first
+/// bytes with `prefix`, and an error before the read without it.
 pub(crate) fn read_bytes(
     workspace: &Workspace,
     path: &str,
-    extent: ReadExtent,
+    max_bytes: u64,
+    prefix: bool,
 ) -> Result<WorkspaceBytesRead, WorkspaceError> {
     workspace.ensure_open()?;
     let path = workspace.normalize_path(path)?;
@@ -115,49 +95,38 @@ pub(crate) fn read_bytes(
     let size = fs::metadata(&target)
         .map_err(|error| WorkspaceError::Read(format!("cannot inspect {path}: {error}")))?
         .len();
-    if let ReadExtent::Complete { max_bytes } = extent
-        && size > max_bytes
-    {
+    if !prefix && size > max_bytes {
         return Err(WorkspaceError::Limit(format!(
             "{path} has {size} bytes, over the read limit of {max_bytes} bytes"
         )));
     }
 
     let control = WorkControl::new(Cancellation::new(), None);
-    let content = read_content(&target, extent, &control)?;
+    let content = read_content(&target, max_bytes, &control)?;
     Ok(WorkspaceBytesRead {
-        path: path.to_owned(),
+        path,
         bytes: content.bytes,
         size: content.total_bytes,
     })
 }
 
 fn read_unobserved_file(
-    path: &str,
+    path: String,
     target: &Path,
     ranges: &[LineRange],
     budget: ReadBudget,
     observation_limit: u64,
     control: &WorkControl,
 ) -> Result<WorkspaceFileRead, WorkspaceError> {
-    let selected = read_ranges::read_selected_text(target, ranges, budget, control)?;
-    let lines = selected
-        .lines
-        .into_iter()
-        .map(|(number, text)| RenderedLine {
-            number,
-            short_hash: format!(
-                "{:02X}",
-                line_hash::compute_short_line_hash(text.as_bytes())
-            ),
-            text,
-        })
-        .collect();
-
+    let selected = read_selected_text(target, ranges, budget, control)?;
     Ok(WorkspaceFileRead {
-        path: path.to_owned(),
+        path,
         observation: None,
-        lines,
+        lines: selected
+            .lines
+            .into_iter()
+            .map(|(number, text)| render_line(number, text))
+            .collect(),
         total_lines: selected.total_lines,
         complete_presentation: false,
         editable: false,
@@ -213,18 +182,4 @@ fn normalize_read_ranges(
         }
     }
     Ok(merged)
-}
-
-fn collect_ranges_from_rendered(lines: &[RenderedLine]) -> Vec<LineRange> {
-    let mut ranges: Vec<LineRange> = Vec::new();
-    for line in lines {
-        match ranges.last_mut() {
-            Some(range) if line.number == range.end.saturating_add(1) => range.end = line.number,
-            _ => ranges.push(LineRange {
-                start: line.number,
-                end: line.number,
-            }),
-        }
-    }
-    ranges
 }

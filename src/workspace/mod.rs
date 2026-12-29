@@ -1,3 +1,4 @@
+mod change;
 mod content;
 mod directory_read;
 mod directory_tree;
@@ -10,7 +11,6 @@ mod hashline;
 mod hashline_apply;
 mod hashline_block;
 mod hashline_locator;
-mod hashline_overlap;
 mod hashline_plan;
 mod hashline_rejection;
 mod hashline_stage;
@@ -31,9 +31,10 @@ mod unified_diff;
 mod workflows;
 mod write;
 
+pub(crate) use change::{EditResult, FileChange, PostEditSource};
 pub(crate) use content::{
-    ReadExtent, WorkspaceBytesRead, WorkspaceDirectoryEntry, WorkspaceDirectoryRead,
-    WorkspaceFileRead, WorkspaceTextSerialization, read_content,
+    WorkspaceBytesRead, WorkspaceDirectoryEntry, WorkspaceDirectoryRead, WorkspaceFileRead,
+    WorkspaceTextSerialization, read_content,
 };
 pub(crate) use directory_read::{list_directory, read_directory_tree};
 pub(crate) use directory_tree::{WorkspaceDirectoryTreeLine, WorkspaceDirectoryTreeRead};
@@ -52,7 +53,7 @@ pub(crate) use rehydration::{RehydrationStatus, rehydrate_observation};
 pub(crate) use replace::replace_text;
 pub(crate) use workflows::{resolve_observation, validate_observed_lines};
 pub(crate) use write::{
-    EditResult, FileChange, FileIdentity, PostEditSource, create_file, ensure_current_file,
-    move_file_noclobber, overwrite_path_atomically, preflight_write, read_file_identity,
-    replace_file, replace_path_atomically,
+    FileIdentity, create_file, ensure_current_file, move_file_noclobber, overwrite_path_atomically,
+    preflight_write, read_file_identity, replace_file, replace_path_atomically,
+    write_synced_temporary,
 };

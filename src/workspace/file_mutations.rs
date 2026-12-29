@@ -5,12 +5,11 @@ use ovid_native_core::{
 };
 
 use crate::files::MutationContext;
-use crate::workspace::workflows::{
-    build_edit_result, load_complete_file, load_current, record_edit,
-};
+use crate::workspace::change::{LandedChange, build_edit_result, record_change};
+use crate::workspace::workflows::{load_complete_file, load_current};
 use crate::workspace::{
-    EditResult, FileChange, FileDiff, PostEditSource, WorkspaceError, compute_file_diff,
-    create_file, move_file_noclobber, overwrite_path_atomically,
+    EditResult, FileDiff, WorkspaceError, compute_file_diff, create_file, move_file_noclobber,
+    overwrite_path_atomically,
 };
 
 pub(crate) fn write_text_file(
@@ -25,17 +24,27 @@ pub(crate) fn write_text_file(
     let _coordinator = workspace.acquire_write_guard()?;
     let mut text = NormalizedText::from_replacement(content);
     let exists = fs::symlink_metadata(workspace.root().join(&path)).is_ok();
-    let (operation, before, diff) = if exists {
+    let (operation, before_sha256, diff) = if exists {
         let (before, diff) = overwrite_existing_file(workspace, &path, &mut text, context)?.unzip();
         ("update", before, diff)
     } else {
         create_missing_file(workspace, &path, &text, context)?;
         ("create", None, Some(compute_file_diff("", &text.source)))
     };
-    let after = compute_sha256(text.source.as_bytes());
-    let change = record_edit(workspace, &path, &text, None, None, &context.policy)?
-        .into_change(path, operation, None, before, after, diff);
-    Ok(build_single_change_result(context, change))
+    build_single_change_result(
+        workspace,
+        context,
+        LandedChange {
+            path,
+            operation,
+            destination: None,
+            before_sha256,
+            text: Some(text),
+            shown: None,
+            carried: None,
+            diff,
+        },
+    )
 }
 
 pub(crate) fn delete_text_file(
@@ -48,28 +57,22 @@ pub(crate) fn delete_text_file(
     context.ensure_active()?;
 
     let (target, current, before) = load_complete_file(workspace, &path, &context.policy)?;
-    context.ensure_active()?;
     fs::remove_file(&target)
         .map_err(|error| WorkspaceError::Write(format!("cannot delete {path}: {error}")))?;
-    let (file_generation, revision) = workspace.mark_file_changed(&path)?;
-
-    Ok(build_edit_result(
+    build_single_change_result(
+        workspace,
         context,
-        vec![FileChange {
-            path: path.clone(),
-            operation: "delete".to_owned(),
+        LandedChange {
+            path,
+            operation: "delete",
             destination: None,
             before_sha256: Some(before),
-            after_sha256: None,
-            observation: None,
-            file_generation,
-            revision,
+            text: None,
+            shown: None,
+            carried: None,
             diff: Some(compute_file_diff(&current.source, "")),
-        }],
-        Vec::new(),
-        None,
-        None,
-    ))
+        },
+    )
 }
 
 pub(crate) fn move_text_file(
@@ -82,27 +85,23 @@ pub(crate) fn move_text_file(
     let destination = workspace.normalize_path(destination)?;
     let _coordinator = workspace.acquire_write_guard()?;
     let (target, current, before) = load_complete_file(workspace, &path, &context.policy)?;
-    context.ensure_active()?;
     let destination_path = resolve_new_file(workspace.root(), &destination, false)?;
     context.ensure_active()?;
     move_file_noclobber(&target, &destination_path, &path, &destination)?;
-    let change = record_edit(
+    build_single_change_result(
         workspace,
-        &destination,
-        &current,
-        None,
-        None,
-        &context.policy,
-    )?
-    .into_change(
-        path,
-        "move",
-        Some(destination),
-        Some(before.clone()),
-        before,
-        Some(FileDiff::default()),
-    );
-    Ok(build_single_change_result(context, change))
+        context,
+        LandedChange {
+            path,
+            operation: "move",
+            destination: Some(destination),
+            before_sha256: Some(before),
+            text: Some(current),
+            shown: None,
+            carried: None,
+            diff: Some(FileDiff::default()),
+        },
+    )
 }
 
 fn overwrite_existing_file(
@@ -149,18 +148,18 @@ fn create_missing_file(
         )));
     }
     context.ensure_active()?;
-    create_file(workspace.root(), path, &text.serialize(), create_parents).map(drop)
+    create_file(workspace.root(), path, &text.serialize(), create_parents)
 }
 
 fn build_single_change_result(
+    workspace: &Workspace,
     context: &MutationContext,
-    (change, post): (FileChange, Option<PostEditSource>),
-) -> EditResult {
-    build_edit_result(
+    landed: LandedChange,
+) -> Result<EditResult, WorkspaceError> {
+    let (change, post) = record_change(workspace, &context.policy, landed)?;
+    Ok(build_edit_result(
         context,
         vec![change],
         post.into_iter().collect(),
-        None,
-        None,
-    )
+    ))
 }

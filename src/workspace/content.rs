@@ -6,12 +6,6 @@ use ovid_native_core::{LineEnding, ObservationReceipt, RenderedLine, WorkControl
 
 use crate::workspace::WorkspaceError;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum ReadExtent {
-    Complete { max_bytes: u64 },
-    Prefix { max_bytes: u64 },
-}
-
 #[derive(Clone, Debug)]
 pub(crate) struct ContentRead {
     pub bytes: Vec<u8>,
@@ -62,9 +56,10 @@ pub(crate) struct WorkspaceDirectoryRead {
     pub truncated: bool,
 }
 
+/// Reads at most the first `max_bytes` of a file. The result tells whether they are the whole file.
 pub(crate) fn read_content(
     path: &Path,
-    extent: ReadExtent,
+    max_bytes: u64,
     control: &WorkControl,
 ) -> Result<ContentRead, WorkspaceError> {
     control.check_stopped()?;
@@ -76,9 +71,6 @@ pub(crate) fn read_content(
         .metadata()
         .map_err(|error| WorkspaceError::Read(format!("cannot inspect file: {error}")))?
         .len();
-    let max_bytes = match extent {
-        ReadExtent::Complete { max_bytes } | ReadExtent::Prefix { max_bytes } => max_bytes,
-    };
     let read_bytes = total_bytes.min(max_bytes);
     let mut bytes = Vec::with_capacity(usize::try_from(read_bytes).unwrap_or(usize::MAX));
     read_chunks(file.take(read_bytes), &mut bytes, control)?;

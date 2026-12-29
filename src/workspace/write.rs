@@ -1,56 +1,16 @@
 use std::fs;
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use ovid_native_core::{
-    Cancellation, NormalizedText, ObservationReceipt, RenderedLine, compute_sha256,
-    resolve_contained_file, resolve_new_file,
+    Cancellation, NormalizedText, compute_sha256, resolve_contained_file, resolve_new_file,
 };
+use tempfile::NamedTempFile;
 
-use crate::workspace::{FileDiff, WorkspaceError};
-
-struct PreparedWrite {
-    target: PathBuf,
-    permissions: fs::Permissions,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct FileChange {
-    pub path: String,
-    pub operation: String,
-    pub destination: Option<String>,
-    pub before_sha256: Option<String>,
-    pub after_sha256: Option<String>,
-    pub observation: Option<ObservationReceipt>,
-    pub file_generation: u64,
-    pub revision: u64,
-    /// `None` when the old file is not a text that Ovid can read.
-    pub diff: Option<FileDiff>,
-}
+use crate::workspace::WorkspaceError;
 
 #[derive(Debug)]
 pub(crate) struct FileIdentity(same_file::Handle);
-
-#[derive(Clone, Debug)]
-pub(crate) struct PostEditSource {
-    pub path: String,
-    pub observation: ObservationReceipt,
-    pub lines: Vec<RenderedLine>,
-    pub complete_presentation: bool,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct EditResult {
-    pub mode: String,
-    pub mode_generation: u64,
-    pub policy_generation: u64,
-    pub changes: Vec<FileChange>,
-    pub post_edit_sources: Vec<PostEditSource>,
-    pub preflight_complete: bool,
-    pub commit_complete: bool,
-    pub matching_strategy: Option<String>,
-    pub confidence: Option<f64>,
-}
 
 pub(crate) fn read_file_identity(
     target: &Path,
@@ -67,10 +27,7 @@ pub(crate) fn ensure_current_file(
     expected_sha256: &str,
     expected_identity: &FileIdentity,
 ) -> Result<(), WorkspaceError> {
-    if same_file::Handle::from_path(target)
-        .map_err(|error| WorkspaceError::Stale(format!("cannot inspect {relative}: {error}")))?
-        != expected_identity.0
-    {
+    if read_file_identity(target, relative)?.0 != expected_identity.0 {
         return Err(WorkspaceError::Stale(format!(
             "rewrite target identity changed: {relative}"
         )));
@@ -97,12 +54,13 @@ pub(crate) fn replace_file(
     if cancellation.is_cancelled() {
         return Err(WorkspaceError::Cancelled);
     }
-    let prepared = prepare_write(root, relative, expected_sha256)?;
+    let (target, permissions) = prepare_write(root, relative, expected_sha256)?;
     if cancellation.is_cancelled() {
         return Err(WorkspaceError::Cancelled);
     }
 
-    replace_prepared_file(&prepared, contents)
+    replace_contents(&target, permissions, contents)
+        .map_err(|error| WorkspaceError::Write(error.to_string()))
 }
 
 pub(crate) fn create_file(
@@ -110,7 +68,7 @@ pub(crate) fn create_file(
     relative: &str,
     contents: &[u8],
     create_parents: bool,
-) -> Result<PathBuf, WorkspaceError> {
+) -> Result<(), WorkspaceError> {
     let target = resolve_new_file(root, relative, create_parents)?;
     let parent = target
         .parent()
@@ -122,11 +80,10 @@ pub(crate) fn create_file(
             ))
         })?;
     }
-    let mut temporary = tempfile::NamedTempFile::new_in(parent)
+    let mut temporary = NamedTempFile::new_in(parent)
         .map_err(|error| WorkspaceError::Write(format!("cannot prepare {relative}: {error}")))?;
     temporary
         .write_all(contents)
-        .and_then(|()| temporary.flush())
         .and_then(|()| temporary.as_file().sync_all())
         .map_err(|error| WorkspaceError::Write(format!("cannot write {relative}: {error}")))?;
     temporary.persist_noclobber(&target).map_err(|error| {
@@ -135,7 +92,7 @@ pub(crate) fn create_file(
             error.error
         ))
     })?;
-    Ok(target)
+    Ok(())
 }
 
 pub(crate) fn replace_path_atomically(
@@ -153,37 +110,9 @@ pub(crate) fn overwrite_path_atomically(
     relative: &str,
     contents: &[u8],
 ) -> Result<(), WorkspaceError> {
-    let permissions = fs::metadata(target)
-        .map_err(|error| WorkspaceError::Write(format!("cannot inspect {relative}: {error}")))?
-        .permissions();
-    replace_prepared_file(
-        &PreparedWrite {
-            target: target.to_path_buf(),
-            permissions,
-        },
-        contents,
-    )
-    .map_err(|error| match error {
-        WorkspaceError::Write(message) => {
-            WorkspaceError::Write(format!("cannot replace {relative}: {message}"))
-        }
-        other => other,
-    })
-}
-
-pub(crate) fn ensure_current_path(
-    target: &Path,
-    relative: &str,
-    expected_sha256: &str,
-) -> Result<(), WorkspaceError> {
-    let current = fs::read(target)
-        .map_err(|_| WorkspaceError::Stale(format!("cannot read rewrite target: {relative}")))?;
-    if compute_sha256(NormalizedText::decode(current)?.source.as_bytes()) != expected_sha256 {
-        return Err(WorkspaceError::Stale(format!(
-            "rewrite target changed: {relative}"
-        )));
-    }
-    Ok(())
+    let permissions = read_permissions(target, relative)?;
+    replace_contents(target, permissions, contents)
+        .map_err(|error| WorkspaceError::Write(format!("cannot replace {relative}: {error}")))
 }
 
 pub(crate) fn move_file_noclobber(
@@ -204,11 +133,38 @@ pub(crate) fn move_file_noclobber(
     })
 }
 
+/// Returns a temporary file in `directory` whose `contents` are on the disk.
+pub(crate) fn write_synced_temporary(
+    directory: &Path,
+    contents: &[u8],
+) -> io::Result<NamedTempFile> {
+    let mut temporary = NamedTempFile::new_in(directory)?;
+    temporary.write_all(contents)?;
+    temporary.as_file().sync_all()?;
+    Ok(temporary)
+}
+
+fn ensure_current_path(
+    target: &Path,
+    relative: &str,
+    expected_sha256: &str,
+) -> Result<(), WorkspaceError> {
+    let current = fs::read(target)
+        .map_err(|_| WorkspaceError::Stale(format!("cannot read rewrite target: {relative}")))?;
+    if compute_sha256(NormalizedText::decode(current)?.source.as_bytes()) != expected_sha256 {
+        return Err(WorkspaceError::Stale(format!(
+            "rewrite target changed: {relative}"
+        )));
+    }
+    Ok(())
+}
+
+/// Checks the raw bytes of an AST rewrite target, which keeps its disk form.
 fn prepare_write(
     root: &Path,
     relative: &str,
     expected_sha256: &str,
-) -> Result<PreparedWrite, WorkspaceError> {
+) -> Result<(PathBuf, fs::Permissions), WorkspaceError> {
     let target = resolve_contained_file(root, relative)
         .map_err(|_| WorkspaceError::Stale(format!("rewrite target is unavailable: {relative}")))?;
     let contents = fs::read(&target)
@@ -218,35 +174,28 @@ fn prepare_write(
             "rewrite target changed: {relative}"
         )));
     }
-    let permissions = fs::metadata(&target)
-        .map_err(|error| WorkspaceError::Write(format!("cannot inspect {relative}: {error}")))?
-        .permissions();
+    let permissions = read_permissions(&target, relative)?;
 
-    Ok(PreparedWrite {
-        target,
-        permissions,
-    })
+    Ok((target, permissions))
 }
 
-fn replace_prepared_file(prepared: &PreparedWrite, contents: &[u8]) -> Result<(), WorkspaceError> {
-    let parent = prepared
-        .target
+fn read_permissions(target: &Path, relative: &str) -> Result<fs::Permissions, WorkspaceError> {
+    fs::metadata(target)
+        .map(|metadata| metadata.permissions())
+        .map_err(|error| WorkspaceError::Write(format!("cannot inspect {relative}: {error}")))
+}
+
+fn replace_contents(
+    target: &Path,
+    permissions: fs::Permissions,
+    contents: &[u8],
+) -> io::Result<()> {
+    let parent = target
         .parent()
-        .ok_or_else(|| WorkspaceError::Write("target has no parent directory".to_owned()))?;
-    let mut temporary = tempfile::NamedTempFile::new_in(parent)
-        .map_err(|error| WorkspaceError::Write(error.to_string()))?;
-    temporary
-        .write_all(contents)
-        .and_then(|()| temporary.flush())
-        .and_then(|()| temporary.as_file().sync_all())
-        .map_err(|error| WorkspaceError::Write(error.to_string()))?;
-    temporary
-        .as_file()
-        .set_permissions(prepared.permissions.clone())
-        .map_err(|error| WorkspaceError::Write(error.to_string()))?;
-    temporary
-        .persist(&prepared.target)
-        .map_err(|error| WorkspaceError::Write(error.error.to_string()))?;
+        .ok_or_else(|| io::Error::other("target has no parent directory"))?;
+    let temporary = write_synced_temporary(parent, contents)?;
+    temporary.as_file().set_permissions(permissions)?;
+    temporary.persist(target).map_err(|error| error.error)?;
 
     Ok(())
 }

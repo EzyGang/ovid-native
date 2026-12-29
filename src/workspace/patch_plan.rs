@@ -11,7 +11,7 @@ use crate::files::MutationContext;
 use crate::workspace::journal::JournalEntry;
 use crate::workspace::patch::{PatchOperation, PatchOperationKind};
 use crate::workspace::unified_diff::apply_unified_diff;
-use crate::workspace::workflows::{find_edit_span, load_complete_file, load_current};
+use crate::workspace::workflows::{carry_observation, load_complete_file, load_current};
 use crate::workspace::{FileDiff, WorkspaceError, compute_file_diff};
 
 #[derive(Debug)]
@@ -27,7 +27,7 @@ pub(super) enum PreparedOperation {
         before: String,
         text: NormalizedText,
         bytes: Vec<u8>,
-        changed: Option<LineRange>,
+        shown: LineRange,
         carried: Option<Box<(Authorization, EditSpan)>>,
         diff: FileDiff,
     },
@@ -40,14 +40,6 @@ pub(super) enum PreparedOperation {
 }
 
 impl PreparedOperation {
-    pub(super) fn summarize(&self) -> String {
-        match self {
-            Self::Create { path, .. } | Self::Update { path, .. } | Self::Delete { path, .. } => {
-                path.clone()
-            }
-        }
-    }
-
     pub(super) fn build_journal_entry(&self) -> (JournalEntry, Option<&Path>) {
         match self {
             Self::Create { path, text } => (
@@ -160,7 +152,7 @@ impl PatchOperation {
         if self.destination.is_some() {
             authorization.require_complete(&self.path)?;
         }
-        let (source, required, changed) = apply_unified_diff(
+        let (source, required, shown) = apply_unified_diff(
             &current,
             body,
             context.edit_policy.allow_fuzzy_replace,
@@ -184,8 +176,7 @@ impl PatchOperation {
                 ))
             })
             .transpose()?;
-        let carried = find_edit_span(&current.source, &text.source)
-            .map(|span| Box::new((authorization, span)));
+        let carried = carry_observation(authorization, &current.source, &text.source);
         let diff = compute_file_diff(&current.source, &text.source);
         Ok(PreparedOperation::Update {
             path: self.path.clone(),
@@ -194,7 +185,7 @@ impl PatchOperation {
             before,
             text,
             bytes,
-            changed,
+            shown,
             carried,
             diff,
         })

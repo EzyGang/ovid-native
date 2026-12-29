@@ -3,105 +3,62 @@ use std::collections::HashSet;
 use ovid_native_core::{LineRange, NormalizedText, normalize_line_endings};
 
 use crate::workspace::WorkspaceError;
-use crate::workspace::text_similarity::compute_similarity;
+use crate::workspace::text_similarity::find_similar_window;
 
+/// The rows of one hunk. Each row has its kind, which is a space, `+` or `-`, and its text.
+type Hunk<'d> = Vec<(char, &'d str)>;
+
+/// Returns the new text, the old lines that the agent must know, and the new lines to show.
 pub(super) fn apply_unified_diff(
     current: &NormalizedText,
     diff: &str,
     allow_fuzzy: bool,
     threshold: f64,
-) -> Result<(String, HashSet<usize>, Option<LineRange>), WorkspaceError> {
-    let hunks = parse_hunks(diff)?;
-    let source_lines = (1..=current.count_lines())
-        .filter_map(|number| current.get_line(number).map(str::to_owned))
+) -> Result<(String, HashSet<usize>, LineRange), WorkspaceError> {
+    let diff = normalize_line_endings(diff.into());
+    let mut lines = (1..=current.count_lines())
+        .filter_map(|number| current.get_line(number))
         .collect::<Vec<_>>();
-    let mut matches = Vec::with_capacity(hunks.len());
     let mut required = HashSet::new();
-    for hunk in &hunks {
-        let old = hunk.get_lines_except('+').collect::<Vec<_>>();
-        let positions = find_exact_positions(&source_lines, &old);
-        let start = match positions.as_slice() {
-            [position] => *position,
-            [] if allow_fuzzy => find_fuzzy_position(&source_lines, &old, threshold)?,
-            [] => {
-                return Err(WorkspaceError::Patch(
-                    "patch context was not found".to_owned(),
-                ));
-            }
-            _ => {
-                return Err(WorkspaceError::Patch(
-                    "patch context is ambiguous".to_owned(),
-                ));
-            }
-        };
-        if old.is_empty() {
-            let anchor = start.min(source_lines.len().saturating_sub(1)) + 1;
-            required.insert(anchor);
-        } else {
-            required.extend((start + 1)..=(start + old.len()));
-        }
-        matches.push((start, old.len(), hunk));
+    let mut matches = Vec::new();
+    for hunk in parse_hunks(&diff)? {
+        let old = collect_rows(&hunk, '+');
+        let start = find_position(&lines, &old, allow_fuzzy, threshold)?;
+        required.extend(start + 1..=start + old.len());
+        matches.push((start..start + old.len(), collect_rows(&hunk, '-')));
     }
-    matches.sort_by_key(|(start, _, _)| *start);
-    for windows in matches.windows(2) {
-        if windows[0].0 + windows[0].1 > windows[1].0 {
-            return Err(WorkspaceError::Patch("patch hunks overlap".to_owned()));
-        }
+    matches.sort_by_key(|(range, _)| range.start);
+    if matches
+        .windows(2)
+        .any(|pair| pair[0].0.end > pair[1].0.start)
+    {
+        return Err(WorkspaceError::Patch("patch hunks overlap".to_owned()));
     }
-    let changed_start = matches.first().map(|(start, _, _)| start + 1);
-    let mut result = source_lines;
-    for (start, old_length, hunk) in matches.into_iter().rev() {
-        let replacement = hunk
-            .get_lines_except('-')
-            .map(str::to_owned)
-            .collect::<Vec<_>>();
-        result.splice(start..start + old_length, replacement);
+
+    let first_line = matches.first().map_or(1, |(range, _)| range.start + 1);
+    for (range, new) in matches.into_iter().rev() {
+        lines.splice(range, new);
     }
-    let mut source = result.join("\n");
+    let mut source = lines.join("\n");
     if current.source.ends_with('\n') {
         source.push('\n');
     }
-    let changed = changed_start.map(|start| LineRange {
-        start: start.saturating_sub(2).max(1),
-        end: start.saturating_add(4).min(result.len()),
-    });
-    Ok((source, required, changed))
+    let shown = LineRange {
+        start: first_line.saturating_sub(2).max(1),
+        end: first_line.saturating_add(4).min(lines.len()),
+    };
+    Ok((source, required, shown))
 }
 
-#[derive(Debug)]
-struct HunkLine {
-    kind: char,
-    text: String,
-}
-
-#[derive(Debug)]
-struct Hunk {
-    lines: Vec<HunkLine>,
-}
-
-impl Hunk {
-    fn get_lines_except(&self, excluded: char) -> impl Iterator<Item = &str> {
-        self.lines
-            .iter()
-            .filter(move |line| line.kind != excluded)
-            .map(|line| line.text.as_str())
-    }
-}
-
-fn parse_hunks(diff: &str) -> Result<Vec<Hunk>, WorkspaceError> {
-    let normalized = normalize_line_endings(diff.into());
-    let mut hunks = Vec::new();
-    let mut current: Option<Vec<HunkLine>> = None;
-    for line in normalized.lines() {
+fn parse_hunks(diff: &str) -> Result<Vec<Hunk<'_>>, WorkspaceError> {
+    let mut hunks: Vec<Hunk<'_>> = Vec::new();
+    for line in diff.lines() {
         if line.starts_with("@@") {
-            if let Some(lines) = current.take() {
-                validate_hunk(&lines)?;
-                hunks.push(Hunk { lines });
-            }
-            current = Some(Vec::new());
+            validate_last_hunk(&hunks)?;
+            hunks.push(Vec::new());
             continue;
         }
-        let lines = current.as_mut().ok_or_else(|| {
+        let hunk = hunks.last_mut().ok_or_else(|| {
             WorkspaceError::Patch("patch diff must begin with an @@ hunk header".to_owned())
         })?;
         let kind = line
@@ -113,15 +70,9 @@ fn parse_hunks(diff: &str) -> Result<Vec<Hunk>, WorkspaceError> {
                 "patch hunk rows must begin with space, '+', or '-'".to_owned(),
             ));
         }
-        lines.push(HunkLine {
-            kind,
-            text: line[1..].to_owned(),
-        });
+        hunk.push((kind, &line[1..]));
     }
-    if let Some(lines) = current {
-        validate_hunk(&lines)?;
-        hunks.push(Hunk { lines });
-    }
+    validate_last_hunk(&hunks)?;
     if hunks.is_empty() {
         return Err(WorkspaceError::Patch(
             "patch diff must contain at least one hunk".to_owned(),
@@ -130,8 +81,11 @@ fn parse_hunks(diff: &str) -> Result<Vec<Hunk>, WorkspaceError> {
     Ok(hunks)
 }
 
-fn validate_hunk(lines: &[HunkLine]) -> Result<(), WorkspaceError> {
-    if !lines.iter().any(|line| matches!(line.kind, '+' | '-')) {
+fn validate_last_hunk(hunks: &[Hunk<'_>]) -> Result<(), WorkspaceError> {
+    if hunks
+        .last()
+        .is_some_and(|hunk| hunk.iter().all(|(kind, _)| *kind == ' '))
+    {
         return Err(WorkspaceError::Patch(
             "every patch hunk must contain a change".to_owned(),
         ));
@@ -139,49 +93,48 @@ fn validate_hunk(lines: &[HunkLine]) -> Result<(), WorkspaceError> {
     Ok(())
 }
 
-fn find_exact_positions(source: &[String], pattern: &[&str]) -> Vec<usize> {
-    if pattern.is_empty() {
-        return Vec::new();
-    }
-    source
-        .windows(pattern.len())
-        .enumerate()
-        .filter(|(_, candidate)| {
-            candidate
-                .iter()
-                .zip(pattern)
-                .all(|(candidate, expected)| candidate == expected)
-        })
-        .map(|(index, _)| index)
+fn collect_rows<'d>(hunk: &Hunk<'d>, excluded: char) -> Vec<&'d str> {
+    hunk.iter()
+        .filter(|(kind, _)| *kind != excluded)
+        .map(|(_, text)| *text)
         .collect()
 }
 
-fn find_fuzzy_position(
-    source: &[String],
-    pattern: &[&str],
+/// Returns the zero-based index of the line where the old rows of a hunk begin.
+fn find_position(
+    lines: &[&str],
+    old: &[&str],
+    allow_fuzzy: bool,
     threshold: f64,
 ) -> Result<usize, WorkspaceError> {
-    if pattern.is_empty() || pattern.len() > source.len() {
+    if !old.is_empty() {
+        let mut positions = (0..lines.len()).filter(|start| lines[*start..].starts_with(old));
+        match (positions.next(), positions.next()) {
+            (Some(position), None) => return Ok(position),
+            (Some(_), Some(_)) => {
+                return Err(WorkspaceError::Patch(
+                    "patch context is ambiguous".to_owned(),
+                ));
+            }
+            (None, _) => (),
+        }
+    }
+    if !allow_fuzzy {
         return Err(WorkspaceError::Patch(
-            "fuzzy patch context was not found".to_owned(),
+            "patch context was not found".to_owned(),
         ));
     }
-    let expected = pattern.join("\n");
-    let mut candidates = source
-        .windows(pattern.len())
-        .enumerate()
-        .map(|(index, lines)| (index, compute_similarity(&expected, &lines.join("\n"))))
-        .filter(|(_, confidence)| *confidence >= threshold)
-        .collect::<Vec<_>>();
-    candidates.sort_by(|left, right| right.1.total_cmp(&left.1));
-    match candidates.as_slice() {
-        [] => Err(WorkspaceError::Patch(
-            "fuzzy patch context was not found".to_owned(),
-        )),
-        [candidate] => Ok(candidate.0),
-        [first, second, ..] if first.1 > second.1 => Ok(first.0),
-        _ => Err(WorkspaceError::Patch(
+
+    let found = (!old.is_empty())
+        .then(|| find_similar_window(lines, &old.join("\n"), threshold))
+        .flatten();
+    match found {
+        Some(found) if found.is_unique => Ok(found.start),
+        Some(_) => Err(WorkspaceError::Patch(
             "fuzzy patch context is ambiguous".to_owned(),
+        )),
+        None => Err(WorkspaceError::Patch(
+            "fuzzy patch context was not found".to_owned(),
         )),
     }
 }

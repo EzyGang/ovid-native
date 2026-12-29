@@ -4,8 +4,9 @@ use std::ops::Range;
 use ovid_native_core::{LineRange, NormalizedText, Workspace, compute_sha256};
 
 use crate::files::{EditPolicy, MutationContext};
-use crate::workspace::text_similarity::compute_similarity;
-use crate::workspace::workflows::{build_edit_result, find_edit_span, load_current, record_edit};
+use crate::workspace::change::{LandedChange, build_edit_result, record_change};
+use crate::workspace::text_similarity::find_similar_window;
+use crate::workspace::workflows::{carry_observation, load_current};
 use crate::workspace::{EditResult, WorkspaceError, compute_file_diff, replace_path_atomically};
 
 pub(crate) fn replace_text(
@@ -38,79 +39,51 @@ pub(crate) fn replace_text(
         .map(|(start, _)| start..start + old.len())
         .collect::<Vec<_>>();
     let (matches, strategy, confidence) = if exact.is_empty() {
-        find_fuzzy_matches(&current, &old, &context.edit_policy)?
+        let (range, confidence) = find_fuzzy_match(&current, &old, &context.edit_policy)?
+            .ok_or_else(|| WorkspaceError::Patch(format!("replace text was not found: {path}")))?;
+        (vec![range], "fuzzy", confidence)
     } else {
-        (exact, "exact".to_owned(), 1.0)
+        (exact, "exact", 1.0)
     };
-    if !replace_all && matches.len() != 1 {
-        return Err(WorkspaceError::Patch(if matches.is_empty() {
-            format!("replace text was not found: {path}")
-        } else {
-            format!("replace text is ambiguous: {path}")
-        }));
-    }
-    if matches.is_empty() {
+    if !replace_all && matches.len() > 1 {
         return Err(WorkspaceError::Patch(format!(
-            "replace text was not found: {path}"
+            "replace text is ambiguous: {path}"
         )));
     }
-    let selected = if replace_all {
-        &matches[..]
-    } else {
-        &matches[..1]
-    };
-    let required = selected
+
+    let required = matches
         .iter()
-        .flat_map(|range| collect_line_numbers(&current.source, range.clone()))
+        .flat_map(|range| {
+            current.find_line_number(range.start)..=current.find_line_number(range.end - 1)
+        })
         .collect::<HashSet<_>>();
     authorization.require_lines(&path, &current, &required)?;
-    let source = apply_replacements(&current.source, selected, &new);
-    let replacement = NormalizedText::from_replacement(&source);
+    let text =
+        NormalizedText::from_replacement(&apply_replacements(&current.source, &matches, &new));
     context.ensure_active()?;
-
     replace_path_atomically(
         &target,
         &path,
         &before,
-        &current.serialize_with_current(&replacement.source),
+        &current.serialize_with_current(&text.source),
     )?;
-    let after = compute_sha256(replacement.source.as_bytes());
-    let changed_lines =
-        find_changed_line_range(&current.source, selected, &new, replacement.count_lines());
-    let span = find_edit_span(&current.source, &replacement.source);
-    let diff = compute_file_diff(&current.source, &replacement.source);
-    let (change, post) = record_edit(
-        workspace,
-        &path,
-        &replacement,
-        changed_lines,
-        span.map(|span| (&authorization, span)),
-        &context.policy,
-    )?
-    .into_change(path, "update", None, Some(before), after, Some(diff));
 
-    Ok(build_edit_result(
-        context,
-        vec![change],
-        post.into_iter().collect(),
-        Some(strategy),
-        Some(confidence),
-    ))
-}
-
-fn collect_line_numbers(source: &str, range: Range<usize>) -> HashSet<usize> {
-    let start = source[..range.start]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let end_offset = range.end.saturating_sub(1).max(range.start);
-    let end = source[..end_offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    (start..=end).collect()
+    let landed = LandedChange {
+        path,
+        operation: "update",
+        destination: None,
+        before_sha256: Some(before),
+        shown: find_shown_lines(&current, &matches, &new, text.count_lines()),
+        carried: carry_observation(authorization, &current.source, &text.source),
+        diff: Some(compute_file_diff(&current.source, &text.source)),
+        text: Some(text),
+    };
+    let (change, post) = record_change(workspace, &context.policy, landed)?;
+    Ok(EditResult {
+        matching_strategy: Some(strategy),
+        confidence: Some(confidence),
+        ..build_edit_result(context, vec![change], post.into_iter().collect())
+    })
 }
 
 fn apply_replacements(source: &str, matches: &[Range<usize>], replacement: &str) -> String {
@@ -128,68 +101,48 @@ fn apply_replacements(source: &str, matches: &[Range<usize>], replacement: &str)
     result
 }
 
-fn find_changed_line_range(
-    source: &str,
+/// Returns the lines from two lines before the first match to two lines after the last match.
+fn find_shown_lines(
+    current: &NormalizedText,
     matches: &[Range<usize>],
     replacement: &str,
     total_lines: usize,
 ) -> Option<LineRange> {
-    let first = matches.first()?;
-    let last = matches.last()?;
-    let start = source[..first.start]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
+    let (first, last) = matches.first().zip(matches.last())?;
+    let start = current.find_line_number(first.start);
+    let replaced_text = &current.source[first.start..last.end];
+    let changed_breaks = replacement
+        .matches('\n')
         .count()
-        + 1;
-    let replaced_lines = replacement.bytes().filter(|byte| *byte == b'\n').count() + 1;
-    let removed_lines = source[first.start..last.end]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let end = start
-        .saturating_add(replaced_lines.max(removed_lines))
-        .saturating_add(2)
-        .min(total_lines);
+        .max(replaced_text.matches('\n').count());
     Some(LineRange {
         start: start.saturating_sub(2).max(1),
-        end,
+        end: (start + changed_breaks + 3).min(total_lines),
     })
 }
 
-fn find_fuzzy_matches(
+fn find_fuzzy_match(
     current: &NormalizedText,
     old: &str,
     policy: &EditPolicy,
-) -> Result<(Vec<Range<usize>>, String, f64), WorkspaceError> {
+) -> Result<Option<(Range<usize>, f64)>, WorkspaceError> {
     if !policy.allow_fuzzy_replace {
-        return Ok((Vec::new(), "exact".to_owned(), 0.0));
+        return Ok(None);
     }
-    let line_count = old.bytes().filter(|byte| *byte == b'\n').count() + 1;
-    let current_lines = (1..=current.count_lines())
+    let lines = (1..=current.count_lines())
         .filter_map(|number| current.get_line(number))
         .collect::<Vec<_>>();
-    if line_count > current_lines.len() {
-        return Ok((Vec::new(), "fuzzy".to_owned(), 0.0));
-    }
-    let mut candidates = Vec::new();
-    for start in 0..=current_lines.len() - line_count {
-        let candidate = current_lines[start..start + line_count].join("\n");
-        let confidence = compute_similarity(old, &candidate);
-        if confidence >= policy.fuzzy_replace_threshold
-            && let Some(offset) = current.source.find(&candidate)
-        {
-            candidates.push((offset..offset + candidate.len(), confidence));
-        }
-    }
-    candidates.sort_by(|left, right| right.1.total_cmp(&left.1));
-    if candidates.len() > 1 && (candidates[0].1 - candidates[1].1).abs() < f64::EPSILON {
+    let Some(found) = find_similar_window(&lines, old, policy.fuzzy_replace_threshold) else {
+        return Ok(None);
+    };
+    if !found.is_unique {
         return Err(WorkspaceError::Patch(
             "fuzzy replace candidate is ambiguous".to_owned(),
         ));
     }
-    Ok(match candidates.first() {
-        Some((range, confidence)) => (vec![range.clone()], "fuzzy".to_owned(), *confidence),
-        None => (Vec::new(), "fuzzy".to_owned(), 0.0),
-    })
+    let first = current.get_line_bounds(found.start + 1);
+    let last = current.get_line_bounds(found.start + old.split('\n').count());
+    Ok(first
+        .zip(last)
+        .map(|(first, last)| (first.start..last.end, found.similarity)))
 }

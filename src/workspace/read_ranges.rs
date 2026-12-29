@@ -4,7 +4,8 @@ use std::path::Path;
 
 use ovid_native_core::{LineRange, NormalizedText, RenderedLine, WorkControl};
 
-use crate::workspace::{WorkspaceError, line_hash};
+use crate::workspace::WorkspaceError;
+use crate::workspace::line_hash::render_line;
 
 /// Remaining source bytes and rendered bytes of one read.
 ///
@@ -50,14 +51,7 @@ pub(crate) fn render_bounded(
             if !budget.take(number, source.len() as u64) {
                 return lines;
             }
-            lines.push(RenderedLine {
-                number,
-                short_hash: format!(
-                    "{:02X}",
-                    line_hash::compute_short_line_hash(source.as_bytes())
-                ),
-                text: source.to_owned(),
-            });
+            lines.push(render_line(number, source.to_owned()));
         }
     }
     lines

@@ -1,6 +1,5 @@
-use ovid_native_core::Workspace;
-
 use crate::workspace::directory_tree::build_directory_tree;
+use crate::workspace::tests::create_workspace;
 use crate::workspace::{
     WorkspaceDirectoryEntry, WorkspaceDirectoryRead, WorkspaceError, read_directory_tree,
 };
@@ -81,8 +80,7 @@ fn tree_names_children_of_an_absolute_filesystem_root() {
 
 #[test]
 fn workspace_rejects_invalid_directory_child_limits() {
-    let root = tempfile::tempdir().expect("workspace");
-    let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
+    let (_root, workspace) = create_workspace(&[]);
 
     assert!(matches!(
         read_directory_tree(&workspace, ".", 1, 0),

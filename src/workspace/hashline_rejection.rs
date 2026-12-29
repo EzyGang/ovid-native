@@ -1,17 +1,18 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
 
 use ovid_native_core::{
-    Authorization, LineRange, NormalizedText, ObservationReceipt, RenderedLine, Workspace,
-    WorkspacePolicy, compute_sha256,
+    Authorization, LineRange, NormalizedText, Workspace, WorkspacePolicy, compute_sha256,
 };
 
 use crate::workspace::WorkspaceError;
 use crate::workspace::hashline_block::resolve_syntax_block;
 use crate::workspace::hashline_types::HashlineOperation;
-use crate::workspace::line_hash::compute_short_line_hash;
+use crate::workspace::line_hash::format_line_hash;
 use crate::workspace::read_ranges::{ReadBudget, render_bounded};
+use crate::workspace::workflows::record_lines;
 
+/// The current content of the file that one section edits.
 #[derive(Clone, Copy)]
 pub(crate) struct RowScope<'a> {
     pub workspace: &'a Workspace,
@@ -20,6 +21,7 @@ pub(crate) struct RowScope<'a> {
     pub text: &'a NormalizedText,
 }
 
+/// The file of one section with the authorization that the section tag gives.
 pub(crate) struct AnchorScope<'a> {
     pub rows: RowScope<'a>,
     pub authorization: &'a Authorization,
@@ -52,7 +54,7 @@ pub(crate) fn reject_anchors(
 pub(crate) fn reject_unknown_tag(
     scope: &RowScope<'_>,
     error: WorkspaceError,
-    operations: &[HashlineOperation],
+    operations: &[&HashlineOperation],
 ) -> WorkspaceError {
     let lines = operations
         .iter()
@@ -79,7 +81,7 @@ pub(crate) fn reject_empty_section(scope: &RowScope<'_>) -> WorkspaceError {
 /// hashes, and the rows follow the rules of [`reject_anchors`]. Returns `None` otherwise.
 pub(crate) fn reject_hashless_anchors(
     scope: &AnchorScope<'_>,
-    operations: &[HashlineOperation],
+    operations: &[&HashlineOperation],
 ) -> Option<WorkspaceError> {
     let (path, text) = (scope.rows.path, scope.rows.text);
     let (lines, corrections): (Vec<_>, Vec<_>) = operations
@@ -118,24 +120,14 @@ fn find_target_lines(scope: &RowScope<'_>, operation: &HashlineOperation) -> Ran
 }
 
 fn is_failed_line(scope: &AnchorScope<'_>, operation: &HashlineOperation, line: usize) -> bool {
-    let Some(source) = scope.rows.text.get_line(line) else {
-        return true;
-    };
-    let actual = format!("{:02X}", compute_short_line_hash(source.as_bytes()));
-    let hash_changed = [
+    let is_hash_changed = [
         (operation.start, operation.start_hash.as_deref()),
         (operation.end, operation.end_hash.as_deref()),
     ]
     .into_iter()
-    .any(|(anchor, expected)| {
-        anchor == Some(line) && expected.is_some_and(|value| !value.eq_ignore_ascii_case(&actual))
-    });
+    .any(|(anchor, expected)| anchor == Some(line) && scope.validate_hash(line, expected).is_err());
 
-    hash_changed
-        || scope
-            .authorization
-            .require_lines(scope.rows.path, scope.rows.text, &HashSet::from([line]))
-            .is_err()
+    is_hash_changed || scope.require_lines(line..=line).is_err()
 }
 
 fn show_current_rows(
@@ -163,7 +155,15 @@ fn show_current_rows(
     if rows.is_empty() {
         return error;
     }
-    let Ok(receipt) = record_rows(scope, &rows) else {
+    let is_complete = rows.len() == count;
+    let Ok(receipt) = record_lines(
+        scope.workspace,
+        scope.policy,
+        scope.path,
+        scope.text,
+        &rows,
+        is_complete,
+    ) else {
         return error;
     };
 
@@ -173,24 +173,6 @@ fn show_current_rows(
         tag: receipt.tag,
         rows,
     }
-}
-
-fn record_rows(
-    scope: &RowScope<'_>,
-    lines: &[RenderedLine],
-) -> Result<ObservationReceipt, WorkspaceError> {
-    let generation = scope.workspace.get_file_generation(scope.path)?;
-    Ok(scope.workspace.lock_observations()?.record(
-        scope.path,
-        scope.text,
-        generation,
-        lines,
-        lines.len() == scope.text.count_lines(),
-        (
-            scope.policy.max_observation_entries,
-            scope.policy.max_observation_store_bytes,
-        ),
-    )?)
 }
 
 fn format_hash_correction(
@@ -211,28 +193,19 @@ fn format_hash_correction(
         [start, .., end] => format!("Lines {start} and {end} need their hashes"),
     };
     let anchor = |line: usize| {
-        let hash = compute_short_line_hash(text.get_line(line)?.as_bytes());
-        Some(format!("{line}:{hash:02X}"))
+        let hash = format_line_hash(text.get_line(line)?);
+        Some(format!("{line}:{hash}"))
     };
     let start = anchor(operation.start?)?;
-    let locator = match operation.kind.as_str() {
-        "put_range" | "cut_range" if operation.end != operation.start => {
-            format!("{start}.={}", anchor(operation.end?)?)
-        }
-        "put_block" | "cut_block" => format!("{start}*"),
-        "put_before" => format!("<{start}"),
-        "put_after" => format!(">{start}"),
-        "put_after_block" => format!(">{start}*"),
-        _ => start,
+    let end = match operation.end {
+        Some(line) => anchor(line)?,
+        None => String::new(),
     };
+    let statement = operation.format_statement(&start, &end);
     let suffix = match &operation.register {
         Some(register) => format!(" @{register}"),
         None if operation.body.is_empty() => String::new(),
         None => ":".to_owned(),
     };
-    let statement = format!(
-        "{} {locator}{suffix}",
-        operation.kind.get(..3)?.to_ascii_uppercase()
-    );
-    Some((missing, format!("{subject}: write {statement}.")))
+    Some((missing, format!("{subject}: write {statement}{suffix}.")))
 }
