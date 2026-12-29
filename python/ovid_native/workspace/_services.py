@@ -66,7 +66,6 @@ class NativeWorkspaceServices:
         self._session_id = session_id
         self._change_events = change_events
         self._overrides = overrides
-        self._followed: dict[str, WorkspaceChangeSubscription] = {}
         self._bind_commands(operations)
 
         self.files = overrides.files
@@ -90,6 +89,7 @@ class NativeWorkspaceServices:
             self.fff = FffEngine._create_from_workspace(workspace, change_events=change_events)
         self.view = overrides.view
         self.observations = self._bind_observations(operations, observation_store)
+        self._followed: dict[str, WorkspaceChangeSubscription] = {}
 
     def create_extension_workspace(self, *, rootless: bool) -> ExtensionWorkspace:
         if rootless:

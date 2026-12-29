@@ -6,6 +6,7 @@ import pytest
 from ovid_native.fff import (
     FffClosedError,
     FffConfig,
+    FffConfigurationError,
     FffConstraints,
     FffEngine,
     FffFindRequest,
@@ -44,6 +45,11 @@ def test_engine_searches_and_closes(tmp_path: Path) -> None:
             await engine.find(FffFindRequest(query='resolver'))
 
     asyncio.run(run())
+
+
+def test_native_configuration_error_has_the_public_type(tmp_path: Path) -> None:
+    with pytest.raises(FffConfigurationError, match='must be finite and positive'):
+        FffEngine(root=tmp_path, config=FffConfig(search_timeout_seconds=float('inf')))
 
 
 def test_invalid_regex_is_not_literal_fallback(tmp_path: Path) -> None:

@@ -29,7 +29,12 @@ from ovid_native.files.models import (
     WorkspaceWriteResult,
 )
 from ovid_native.workspace._native_workspace import ensure_workspace_open
-from ovid_native.workspace.errors import _ERROR_TRANSLATOR, WorkspacePathError, WorkspaceReadError
+from ovid_native.workspace.errors import (
+    _ERROR_TRANSLATOR,
+    WorkspacePathError,
+    WorkspaceReadError,
+    translate_native_workspace_error,
+)
 from ovid_native.workspace.models import WorkspaceSessionId
 from ovid_native.workspace.observations import NativeWorkspaceChangeEvents
 
@@ -75,10 +80,9 @@ class WorkspaceFilesEngine:
         return WorkspaceBytesReadResult(path=path, data=data, size=size)
 
     async def list_directory(self, request: WorkspaceDirectoryReadRequest) -> WorkspaceReadDirectoryResult:
-        native = await self._read(
-            lambda: _native.list_workspace_directory(self._workspace, request.path, request.depth)
+        return _mapping.convert_directory(
+            await self._read(lambda: _native.list_workspace_directory(self._workspace, request.path, request.depth))
         )
-        return _mapping.convert_directory(native)
 
     async def read_directory_tree(self, request: WorkspaceDirectoryTreeReadRequest) -> WorkspaceReadDirectoryTreeResult:
         native = await self._read(
@@ -174,9 +178,9 @@ class WorkspaceFilesEngine:
             self._publish_changes(
                 [_mapping.convert_file_change(change, session_id=self._session_id) for change in landed]
             )
-            raise _ERROR_TRANSLATOR(error) from error
+            raise translate_native_workspace_error(error) from error
         except _ERROR_TRANSLATOR.native_errors as error:
-            raise _ERROR_TRANSLATOR(error) from error
+            raise translate_native_workspace_error(error) from error
 
         result = _mapping.convert_edit_result(native, result_type, session_id=self._session_id)
         self._publish_changes(result.changes)
