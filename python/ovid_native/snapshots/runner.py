@@ -30,7 +30,7 @@ class GitRunner:
         return hashlib.sha256(str(root).encode()).hexdigest()[:16]
 
     def get_index_folder(self, root: Path) -> Path:
-        """Return the folder with the index of this process for the workspace."""
+        """Return the folder with the index and the ignore file of this process for the workspace."""
         return self.folder / 'indexes' / f'{self.get_workspace_key(root)}.{os.getpid()}'
 
     def prepare_repository(self, root: Path, *, ignore_text: str) -> None:
@@ -62,8 +62,9 @@ class GitRunner:
         """Run a Git command that can fail. Lists of paths go to `stdin`, because Windows limits a command line."""
         folder = self.get_index_folder(root)
         workspace = {'GIT_WORK_TREE': str(root), 'GIT_INDEX_FILE': str(folder / 'index'), **(variables or {})}
+        options = ('-c', f'core.excludesFile={folder / "ignore"}')
 
-        return self._start(self._find_git(root), root, workspace, *arguments, stdin=stdin)
+        return self._start(self._find_git(root), root, workspace, *options, *arguments, stdin=stdin)
 
     @staticmethod
     def _find_git(root: Path) -> Path:

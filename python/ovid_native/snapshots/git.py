@@ -1,11 +1,13 @@
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from pathlib import Path
 from threading import Lock
 
 from ovid_native.discovery.programs import find_program
 from ovid_native.execution import run_native
 from ovid_native.snapshots.errors import SnapshotError
+from ovid_native.snapshots.ignore import read_outer_rules
 from ovid_native.snapshots.indexes import prepare_index_folder
+from ovid_native.snapshots.rules import SnapshotRules, find_unknown_paths
 from ovid_native.snapshots.runner import GitRunner
 
 
@@ -49,7 +51,7 @@ class GitSnapshotStore:
         self._message = message
         self._ref_prefix = ref_prefix
         self._lock = Lock()
-        self._prepared: set[Path] = set()
+        self._rules: dict[Path, str] = {}
 
     def is_available(self, root: Path) -> bool:
         return find_program('git', outside=root) is not None
@@ -81,21 +83,30 @@ class GitSnapshotStore:
     def _prepare(self, root: Path) -> None:
         self._git.prepare_repository(root, ignore_text=self._ignore_text)
         folder = self._git.get_index_folder(root)
-        if root not in self._prepared or not folder.exists():
+        rules = f'{self._ignore_text}{read_outer_rules(root)}'
+        is_new = root not in self._rules or not folder.exists()
+        if is_new:
             prepare_index_folder(folder)
-            self._prepared.add(root)
+        if is_new or self._rules[root] != rules:
+            (folder / 'ignore').write_bytes(rules.encode(errors='surrogateescape'))
+            self._rules[root] = rules
+        if is_new:
+            # Git keeps an ignored file that a former index holds, but the rules can be newer than that index.
+            ignored = self._git.run(root, 'ls-files', '--cached', '--ignored', '--exclude-standard', '-z')
+            self._git.run(root, 'update-index', '--force-remove', '-z', '--stdin', stdin=ignored)
 
     def _snapshot_sync(self, root: Path) -> str:
         self._add_files(root)
+        message = f'{self._message}\n\n{SnapshotRules(self._rules[root]).render()}'
         tree = self._git.run(root, 'write-tree').strip()
         ref = f'{self._ref_prefix}/{self._git.get_workspace_key(root)}'
         read_last = ('for-each-ref', '--format=%(objectname) %(tree) %(contents)', ref)
         last = self._git.run(root, *read_last)
 
-        while last.partition(' ')[2].strip() != f'{tree} {self._message}':
+        while last.partition(' ')[2].strip() != f'{tree} {message}':
             previous = last.partition(' ')[0]
             parents = ('-p', previous) if previous else ()
-            commit = self._git.run(root, 'commit-tree', tree, *parents, '-F', '-', stdin=self._message).strip()
+            commit = self._git.run(root, 'commit-tree', tree, *parents, '-F', '-', stdin=message).strip()
             try:
                 # With an empty old value, Git creates the ref only when it does not exist.
                 self._git.run(root, 'update-ref', ref, commit, previous)
@@ -113,19 +124,27 @@ class GitSnapshotStore:
         if new is None:
             self._add_files(root)
         revisions = ('--cached', '--end-of-options', old) if new is None else ('--end-of-options', old, new)
-        output = self._git.run(root, 'diff', '--name-only', '-z', '--no-renames', *revisions, '--')
+        output = self._git.run(root, 'diff', '--name-status', '-z', '--no-renames', *revisions, '--')
+        fields = output.split('\0')
+        changes = dict(zip(fields[1::2], fields[::2], strict=False))
+        if not changes:
+            return ()
 
-        return tuple(path for path in output.split('\0') if path)
+        unknown = self._find_unknown(root, old, [path for path, status in changes.items() if status == 'A'])
+
+        return tuple(path for path in changes if path not in unknown)
 
     def _restore_sync(self, root: Path, snapshot_id: str, paths: Sequence[str]) -> tuple[str, ...]:
         listed = self._git.run(root, 'ls-tree', '-r', '-z', '--name-only', '--end-of-options', snapshot_id)
         present = {*listed.split('\0')}.intersection(paths)
+        skipped = self._find_unknown(root, snapshot_id, [path for path in paths if path not in present])
 
         # The removal comes first, because a removed file can have the name of a restored folder, and the reverse.
         for path in paths:
             target = root / path
             # A snapshot holds no file behind a symbolic link, so such a target is a file outside the snapshot.
-            if path not in present and target.parent.is_dir() and target.parent.resolve() == target.parent:
+            is_removed = path not in present and path not in skipped
+            if is_removed and target.parent.is_dir() and target.parent.resolve() == target.parent:
                 target.unlink(missing_ok=True)
 
         if present:
@@ -133,7 +152,10 @@ class GitSnapshotStore:
             names = '\0'.join(sorted(present))
             self._git.run(root, '--literal-pathspecs', 'checkout', snapshot_id, *options, stdin=names)
 
-        return ()
+        return tuple(sorted(skipped))
+
+    def _find_unknown(self, root: Path, snapshot_id: str, absent: Sequence[str]) -> Collection[str]:
+        return find_unknown_paths(self._git, root, snapshot_id, absent, present_rules=self._rules[root])
 
     def _add_files(self, root: Path) -> None:
         """Bring the index up to date without a Git process in a nested repository.
