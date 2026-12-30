@@ -9,6 +9,7 @@ use crate::{
 
 mod scan;
 mod scan_deadline;
+mod text;
 mod workspace;
 
 /// Creates a workspace with one file at each of `paths`. The content of a file is its path.

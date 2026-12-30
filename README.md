@@ -134,7 +134,9 @@ A relative path starts at the workspace root and cannot leave it. An absolute pa
 
 In a `run_code` script, `edit` and `write` return an `EditScriptResult` instead of text. It lists each changed file with its operation, path, destination, new tag, and the lines around the change. A script read returns the plain text and the tag of the file. The script can give each tag to the next `edit` without another read. An edit can change only lines that a read or an earlier result returned.
 
-The file layer supports plain lines, hashline edits, and exact patches. It preserves byte order marks, line endings, and final newlines when needed.
+The file layer supports plain lines, hashline edits, and exact patches. It preserves byte order marks, the line ending of each unchanged line, and final newlines when needed.
+
+The `write` and `edit` tools refuse a text with the label of a known secret, such as `[secret: OPENAI_API_KEY]`, unless the file contains the label already. The file thus keeps the secret value that the model cannot see.
 
 Give `NativeWorkspaceSession` a `state_dir` to journal hashline and patch edits. Each edit writes its pre-images before the first file changes. Call `recover()` when the workspace opens. It returns the files of an interrupted edit to their pre-images and reports files that changed after the crash as conflicts.
 
@@ -181,6 +183,7 @@ Each job keeps the first 64 KiB of its merged output and a rolling tail, and rep
 A job keeps its process scope after its command ends, so its background processes continue to run.
 A kill or terminate signal, the end of the 10-minute retention, and `session.close()` stop every process of the job.
 A session runs at most 8 jobs at the same time, and all its jobs keep at most 8 MiB of output.
+Each job always keeps its first 64 KiB and its last 64 KiB, also when the 8 MiB are full.
 The end of a job increases the workspace revision.
 The first poll, wait, or list that reports the end publishes an `invalidate` change event.
 

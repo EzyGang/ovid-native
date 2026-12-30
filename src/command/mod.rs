@@ -12,6 +12,7 @@ mod tests;
 mod types;
 
 use std::io;
+use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -19,6 +20,7 @@ use std::time::{Duration, Instant};
 use brush_core::{ExecutionResult, openfiles};
 use ovid_native_core::Workspace;
 use ovid_native_process::ProcessScope;
+use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 use tokio::time;
 
@@ -67,7 +69,7 @@ pub(crate) fn execute(
 /// The shell can block its thread in a system call that nothing ends. The calling thread therefore
 /// waits for the timeout and the cancellation, and leaves a shell that does not stop.
 fn run(
-    request: CommandRequest,
+    mut request: CommandRequest,
     cwd: PathBuf,
     state_dir: Option<&Path>,
 ) -> Result<(Option<ExecutionResult>, CapturedOutput), CommandError> {
@@ -76,8 +78,8 @@ fn run(
     let shell = ShellRun {
         source: "ovid-native:command",
         cwd,
-        env: request.env,
-        env_remove: request.env_remove,
+        env: mem::take(&mut request.env),
+        env_remove: mem::take(&mut request.env_remove),
         stdin: openfiles::null().map_err(|error| CommandError::Output(error.to_string()))?,
         stderr: stdout.try_clone().map_err(convert_output_error)?,
         stdout,
@@ -86,8 +88,27 @@ fn run(
         reader,
         request.max_head_bytes,
         request.max_output_bytes,
-        request.artifact,
+        request.artifact.take(),
     )?;
+    match run_in_scope(&runtime, shell, &request, state_dir) {
+        Ok(result) => {
+            let output = runtime.block_on(output.finish(&request.cancellation))?;
+            Ok((result, output))
+        }
+        Err(error) => {
+            // A process outside the scope can still print, and the caller can delete the artifact file now.
+            let _ = output.take();
+            Err(error)
+        }
+    }
+}
+
+fn run_in_scope(
+    runtime: &Handle,
+    shell: ShellRun,
+    request: &CommandRequest,
+    state_dir: Option<&Path>,
+) -> Result<Option<ExecutionResult>, CommandError> {
     let scope = Arc::new(ProcessScope::default());
     records::track(
         state_dir,
@@ -97,7 +118,12 @@ fn run(
         &request.command,
     );
     let stop = CommandCancellation::new();
-    let execution = run_shell(shell, request.command, Arc::clone(&scope), stop.clone());
+    let execution = run_shell(
+        shell,
+        request.command.clone(),
+        Arc::clone(&scope),
+        stop.clone(),
+    );
     let mut ended = start_task(stop.clone(), SHELL_STACK, execution)?;
 
     let result = runtime.block_on(wait_for_shell(
@@ -111,9 +137,7 @@ fn run(
         let _ = runtime.block_on(async { time::timeout(Duration::from_millis(250), ended).await });
     }
     stopped.map_err(|error| CommandError::Execution(error.to_string()))?;
-    let result = result?;
-    let output = runtime.block_on(output.finish(&request.cancellation))?;
-    Ok((result, output))
+    result
 }
 
 /// Waits for the end of the shell and returns `None` after `timeout`.

@@ -25,7 +25,7 @@ pub(crate) use directory_read::{list_directory, read_directory_tree};
 pub(crate) use directory_tree::{WorkspaceDirectoryTreeLine, WorkspaceDirectoryTreeRead};
 pub(crate) use error::WorkspaceError;
 pub(crate) use evidence::observe_source_lines;
-pub(crate) use file_diff::{DiffRow, DiffRowKind, FileDiff, compute_file_diff};
+pub(crate) use file_diff::{DiffRow, DiffRowKind, FileDiff, compute_file_diff, list_replaced_rows};
 pub(crate) use file_read::{read_bytes, read_file};
 pub(crate) use journal::recover;
 pub(crate) use python::NativeWorkspace;

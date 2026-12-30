@@ -3,7 +3,7 @@ mod block;
 mod locator;
 mod plan;
 mod rejection;
-mod stage;
+pub(in crate::files) mod stage;
 pub(crate) mod types;
 
 use std::collections::HashMap;

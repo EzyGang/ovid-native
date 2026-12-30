@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use crate::workspace::journal::{CrashPoint, is_crash_requested};
@@ -86,15 +87,29 @@ impl StagedHashlineFile {
         Ok(())
     }
 
+    /// Moves the file back to its path and returns `error`, or names the place where the file stays.
     fn restore_or(self, error: WorkspaceError) -> WorkspaceError {
-        if fs::hard_link(&self.source, &self.original).is_ok() {
+        // Some disks, for example exFAT, have no hard links. A rename can replace a file, so it needs a free path.
+        let is_free = || {
+            fs::symlink_metadata(&self.original)
+                .is_err_and(|error| error.kind() == ErrorKind::NotFound)
+        };
+        let is_restored = fs::hard_link(&self.source, &self.original).is_ok()
+            || (is_free() && fs::rename(&self.source, &self.original).is_ok());
+        if is_restored {
             return error;
         }
-        let pending = self.relative.clone();
-        let _ = self.directory.keep();
+        let kept = self.directory.keep();
+        let staged = Path::new(&self.relative)
+            .with_file_name(kept.file_name().unwrap_or_default())
+            .join("source");
         WorkspaceError::PartialCommit {
             landed: Vec::new(),
-            pending: vec![pending],
+            pending: vec![format!(
+                "{} (the file is now {})",
+                self.relative,
+                staged.display()
+            )],
             changes: Vec::new(),
         }
     }

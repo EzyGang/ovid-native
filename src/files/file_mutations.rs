@@ -5,6 +5,7 @@ use ovid_native_core::{
 };
 
 use crate::files::MutationContext;
+use crate::files::line_endings::LineEndings;
 use crate::workspace::change::{LandedChange, build_edit_result, record_change};
 use crate::workspace::workflows::{load_complete_file, load_current};
 use crate::workspace::{
@@ -111,23 +112,28 @@ fn overwrite_existing_file(
     context: &MutationContext,
 ) -> Result<Option<(String, FileDiff)>, WorkspaceError> {
     let target = resolve_contained_file(workspace.root(), path)?;
-    let before = match load_current(workspace, path, &context.policy) {
+    let (before, bytes) = match load_current(workspace, path, &context.policy) {
         Ok((_, current)) => {
-            text.serialization.bom = current.serialization.bom;
             // A file without a line break has no line ending to keep.
-            if current.source.contains('\n') {
-                text.serialization.line_ending = current.serialization.line_ending;
-            }
+            let bytes = if current.source.contains('\n') {
+                let mut endings = LineEndings::new(&current);
+                endings.replace_text(0, &current.source, &text.source);
+                endings.serialize(&text.source)
+            } else {
+                text.serialization.bom = current.serialization.bom;
+                text.serialize()
+            };
             let diff = compute_file_diff(&current.source, &text.source);
-            Some((compute_sha256(current.source.as_bytes()), diff))
+            let before = compute_sha256(current.source.as_bytes());
+            (Some((before, diff)), bytes)
         }
         Err(WorkspaceError::Binary(_) | WorkspaceError::Encoding(_) | WorkspaceError::Limit(_)) => {
-            None
+            (None, text.serialize())
         }
         Err(error) => return Err(error),
     };
     context.ensure_active()?;
-    overwrite_path_atomically(&target, path, &text.serialize())?;
+    overwrite_path_atomically(&target, path, &bytes)?;
     Ok(before)
 }
 

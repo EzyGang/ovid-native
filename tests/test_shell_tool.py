@@ -1,9 +1,12 @@
 import asyncio
 import os
+import threading
+import time
 from datetime import timedelta
 from pathlib import Path
 
 import pytest
+from command_support import build_python_command
 from ovid_core.artifacts import FileArtifactStore
 from ovid_core.errors import ToolExecutionError
 from ovid_core.redaction import SecretRedactor
@@ -186,6 +189,8 @@ def test_a_long_output_is_saved_without_secrets_and_the_result_names_it(
     assert result.metadata.get('artifact') == (address if saved and error is None else None)
     if result.metadata.get('artifact'):
         assert file.read_text() == 'Use [secret: key].\n'
+    if error is not None:
+        assert not file.exists()
 
 
 def test_an_output_that_cannot_be_redacted_is_not_kept(tmp_path: Path, mocker: MockerFixture) -> None:
@@ -197,6 +202,54 @@ def test_an_output_that_cannot_be_redacted_is_not_kept(tmp_path: Path, mocker: M
 
     assert str(result.content).endswith('The full output could not be saved: disk full')
     assert list((tmp_path / 'artifacts').glob('*/*')) == []
+
+
+@pytest.mark.parametrize('phase', ('run', 'redaction'))
+def test_a_cancelled_call_leaves_no_output_file(tmp_path: Path, mocker: MockerFixture, phase: str) -> None:
+    folder = tmp_path / 'artifacts'
+    store = FileArtifactStore(folder, keep_for=timedelta(days=1))
+    redacting = threading.Event()
+    redact_file = SecretRedactor.redact_file
+
+    def redact_slowly(redactor: SecretRedactor, path: Path) -> None:
+        redacting.set()
+        time.sleep(0.3)
+        redact_file(redactor, path)
+
+    mocker.patch.object(SecretRedactor, 'redact_file', autospec=True, side_effect=redact_slowly)
+    script = f'import time; print("{SECRET}\\n" * 2_000, flush=True); time.sleep({30 if phase == "run" else 0})'
+
+    async def scenario(workspace: NativeWorkspaceSession) -> None:
+        tool = build_tool(workspace, artifacts=store)
+        arguments = tool.args_type(command=build_python_command(script))
+        call = asyncio.create_task(tool.execute(build_context(), arguments))
+        while not (redacting.is_set() if phase == 'redaction' else list(folder.glob('*/*'))):
+            await asyncio.sleep(0.01)
+
+        call.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await call
+
+    run_in_workspace(tmp_path, scenario)
+
+    assert list(folder.glob('*/*')) == []
+
+
+def test_a_command_that_reaches_its_time_limit_saves_its_output_without_secrets(tmp_path: Path) -> None:
+    folder = tmp_path / 'artifacts'
+    store = FileArtifactStore(folder, keep_for=timedelta(days=1))
+    script = f'import time; print("{SECRET}\\n" * 2_000, flush=True); time.sleep(30)'
+
+    async def scenario(workspace: NativeWorkspaceSession) -> ToolResult:
+        tool = build_tool(workspace, artifacts=store)
+        arguments = tool.args_type(command=build_python_command(script), timeout_seconds=2)
+        return await tool.execute(build_context(), arguments)
+
+    result = run_in_workspace(tmp_path, scenario)
+
+    [file] = folder.glob('*/*')
+    assert (result.metadata['timed_out'], result.metadata['artifact']) == (True, f'artifact://{file.stem}')
+    assert file.read_text().split() == ['[secret:', 'key]'] * 2_000
 
 
 def test_a_script_call_gets_the_large_limits_and_the_facts_as_fields(tmp_path: Path) -> None:

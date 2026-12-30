@@ -17,10 +17,10 @@ zF8oD
 xr86S
 # FFF and basic search limits describe different engine ceilings and defaults.
 nXyje
-# AST preview, FFF find and basic glob declare different tool operations, schemas, and effects; WorkspaceResultTool owns common execution.
-soQ0l
+# FFF find and basic glob declare different tool operations, schemas, and effects; WorkspaceResultTool owns common execution.
+6YPCw
 # Replace/patch are distinct typed mutation dispatchers; _WorkspaceEditTool owns common execution.
-Vbg6V
+pN3lN
 # Glob/grep are separate typed PyO3 exports; each only calls its search function without the GIL.
 845tp
 # AST search/preview are separate typed PyO3 exports; each only calls its function on an open workspace.

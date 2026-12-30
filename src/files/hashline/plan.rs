@@ -186,10 +186,9 @@ fn plan_file(
     registers: &mut HashlineRegisters,
 ) -> Result<HashlineFilePlan, WorkspaceError> {
     let current = section.current;
-    let edited = apply_edits(&current, &section.edits, registers)?;
+    let (edited, endings) = apply_edits(&current, &section.edits, registers)?;
     let is_deleted = section.effect == HashlineEffect::Delete;
-    let bytes =
-        (!is_deleted && edited != current.source).then(|| current.serialize_with_current(&edited));
+    let bytes = (!is_deleted && edited != current.source).then(|| endings.serialize(&edited));
     let before = compute_sha256(current.source.as_bytes());
     let diff = compute_file_diff(&current.source, if is_deleted { "" } else { &edited });
     let carried = carry_observation(section.authorization, &current.source, &edited);

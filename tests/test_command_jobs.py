@@ -59,6 +59,25 @@ def test_server_job_is_reachable_and_kill_frees_its_port(tmp_path: Path) -> None
     asyncio.run(run())
 
 
+def test_a_job_keeps_the_end_of_its_output_after_other_jobs_filled_the_shared_buffer(tmp_path: Path) -> None:
+    async def run() -> list[str]:
+        session = create_command_session(tmp_path)
+        ends = []
+        try:
+            for number in range(10):
+                script = f'print("x\\n" * 1_000_000 + "last line {number}")'
+                started = await session.command_jobs.start(
+                    WorkspaceCommandJobRequest(command=build_python_command(script))
+                )
+                ended = await session.command_jobs.wait(started.job_id, timeout_seconds=30)
+                ends.append(ended.tail.splitlines()[-1])
+        finally:
+            await session.close()
+        return ends
+
+    assert asyncio.run(run()) == [f'last line {number}' for number in range(10)]
+
+
 def test_poll_returns_new_bytes_and_overflow_keeps_the_head(tmp_path: Path) -> None:
     printed = bytes(97 + index % 26 for index in range(2_097_152))
     flood = 'import sys; sys.stdout.buffer.write(bytes(97 + index % 26 for index in range(2_097_152)))'

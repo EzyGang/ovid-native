@@ -129,7 +129,7 @@ impl OutputCapture {
     /// Waits at most 250 ms for the end of the output, then ends the capture and returns the
     /// output that the read collected until then.
     ///
-    /// A cancellation ends the wait with [`CommandError::Cancelled`].
+    /// A cancellation ends the wait and the capture with [`CommandError::Cancelled`].
     pub(crate) async fn finish(
         &self,
         cancellation: &CommandCancellation,
@@ -137,12 +137,16 @@ impl OutputCapture {
         tokio::select! {
             () = self.ended.notified() => (),
             () = time::sleep(Duration::from_millis(250)) => (),
-            () = cancellation.wait() => return Err(CommandError::Cancelled),
+            () = cancellation.wait() => {
+                let _ = self.take();
+                return Err(CommandError::Cancelled);
+            }
         }
         self.take()
     }
 
-    fn take(&self) -> Result<CapturedOutput, CommandError> {
+    /// Ends the capture. After the return, no output goes into the artifact file.
+    pub(super) fn take(&self) -> Result<CapturedOutput, CommandError> {
         let mut state = self.lock();
         state.taken = true;
         if let Some(error) = state.error.take() {

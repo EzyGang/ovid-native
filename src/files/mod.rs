@@ -1,5 +1,6 @@
 mod file_mutations;
 pub(crate) mod hashline;
+mod line_endings;
 pub(crate) mod patch;
 pub(crate) mod python;
 mod replace;

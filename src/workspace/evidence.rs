@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use ovid_native_core::{LineEnding, NormalizedText, ObservationReceipt, RenderedLine, Workspace};
+use ovid_native_core::{NormalizedText, ObservationReceipt, RenderedLine, Workspace};
 
 use crate::workspace::WorkspaceError;
 use crate::workspace::line_hash::render_line;
@@ -106,10 +106,7 @@ fn normalize_terminal_span_end(text: &NormalizedText, end_line: usize, end_byte:
     let Some(bounds) = text.get_serialized_line_bounds(end_line) else {
         return end_byte;
     };
-    let ending_bytes = match text.serialization.line_ending {
-        LineEnding::CrLf => 2,
-        LineEnding::Lf | LineEnding::Cr => 1,
-    };
+    let ending_bytes = text.get_line_ending(end_line).as_str().len();
 
     if bounds.end < end_byte && end_byte <= bounds.end.saturating_add(ending_bytes) {
         return bounds.end;
