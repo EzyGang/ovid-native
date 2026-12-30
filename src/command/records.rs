@@ -4,13 +4,13 @@ mod sampler;
 mod tests;
 
 use std::fs;
-use std::io::{self, ErrorKind};
+use std::io;
 use std::path::Path;
 use std::sync::LazyLock;
 
 use ovid_native_process::{ProcessIdentity, read_boot_id};
 
-use crate::workspace::write_synced_temporary;
+use crate::workspace::{remove_if_present, write_synced_temporary};
 
 pub(crate) use reap::{ReapReport, ReapedProcess, reap_orphans};
 pub(crate) use sampler::{terminate, track};
@@ -120,20 +120,13 @@ impl HostRecord {
 fn write_record(directory: &Path, record: &HostRecord) -> io::Result<()> {
     let path = directory.join(HostRecord::build_file_name(record.host));
     if record.entries.is_empty() {
-        return remove_record(&path);
+        return remove_if_present(&path);
     }
     fs::create_dir_all(directory)?;
     write_synced_temporary(directory, record.encode().as_bytes())?
         .persist(&path)
         .map(drop)
         .map_err(|error| error.error)
-}
-
-fn remove_record(path: &Path) -> io::Result<()> {
-    match fs::remove_file(path) {
-        Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
-        _ => Ok(()),
-    }
 }
 
 fn decode_entry(line: &str) -> Option<ScopeEntry> {

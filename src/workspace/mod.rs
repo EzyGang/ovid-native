@@ -32,7 +32,7 @@ pub(crate) use python::NativeWorkspace;
 pub(crate) use rehydration::{RehydrationStatus, rehydrate_observation};
 pub(crate) use workflows::{resolve_observation, validate_observed_lines};
 pub(crate) use write::{
-    FileIdentity, create_file, ensure_current_file, move_file_noclobber, overwrite_path_atomically,
-    preflight_write, read_file_identity, replace_file, replace_path_atomically,
-    write_synced_temporary,
+    FileIdentity, create_file, ensure_current_file, link_or_move, move_file_noclobber,
+    overwrite_path_atomically, preflight_write, read_file_identity, remove_if_present,
+    replace_file, replace_path_atomically, write_synced_temporary,
 };
