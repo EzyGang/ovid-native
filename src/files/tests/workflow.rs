@@ -153,6 +153,35 @@ fn structured_patch_preflights_every_operation_before_commit() {
 }
 
 #[test]
+fn fuzzy_patch_keeps_the_text_of_a_context_line_that_differs() {
+    let (root, workspace) = create_workspace(&[("source.txt", "key = value-1\nport = 1\nend\n")]);
+    let files = FilesState::new(workspace.clone());
+    let fuzzy = EditPolicy {
+        allow_fuzzy_replace: true,
+        fuzzy_replace_threshold: 0.7,
+        ..EditPolicy::default()
+    };
+    files.set_edit_policy(fuzzy).expect("policy change");
+    read_file(&workspace, "source.txt", &[], None).expect("observation");
+    let diff = "@@\n key = [value]\n-port = 1\n+port = 2\n+host = 3";
+    let edits = [("update".to_owned(), Some(diff.to_owned()), None)];
+    let operations = parse_structured_patch("source.txt", &edits).expect("patch");
+
+    apply_patch_operations(
+        &workspace,
+        &operations,
+        &capture_context(&files, "patch"),
+        "patch",
+    )
+    .expect("patch");
+
+    assert_eq!(
+        read_text(&root, "source.txt"),
+        "key = value-1\nport = 2\nhost = 3\nend\n"
+    );
+}
+
+#[test]
 fn patch_limits_and_destination_conflicts_fail_before_commit() {
     let (root, workspace) = create_workspace(&[("source.txt", "one\n")]);
     read_file(&workspace, "source.txt", &[], None).expect("source observation");

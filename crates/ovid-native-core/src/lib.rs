@@ -14,6 +14,7 @@
 mod control;
 mod digest;
 mod error;
+mod line_ending;
 mod observation_types;
 mod observations;
 mod path;
@@ -33,6 +34,7 @@ mod workspace;
 pub use control::{Cancellation, WorkControl, WorkStopped};
 pub use digest::compute_sha256;
 pub use error::WorkspaceError;
+pub use line_ending::LineEnding;
 pub use observation_types::{Authorization, EditSpan, LineRange, ObservationReceipt, RenderedLine};
 pub use observations::ObservationLedger;
 pub use ovid_native_process::ProcessScope;
@@ -41,7 +43,7 @@ pub use path::{
 };
 pub use path_identity::{normalize_relative, normalize_relative_directory};
 pub use policy::{PolicyGeneration, WorkspacePolicy};
-pub use text::{LineEnding, NormalizedText, TextSerialization, normalize_line_endings};
+pub use text::{NormalizedText, TextSerialization, normalize_line_endings};
 pub use types::{
     MetadataLevel, ScanFileKind, ScanOrder, ScanRequest, ScanResult, ScanSummary, WorkCompletion,
     WorkspaceEntry, WorkspaceFileType,

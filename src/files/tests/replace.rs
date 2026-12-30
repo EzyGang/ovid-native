@@ -42,6 +42,20 @@ fn fuzzy_replace_changes_the_similar_line_and_not_an_earlier_line_that_contains_
 }
 
 #[test]
+fn fuzzy_replace_of_a_text_with_a_last_line_break_keeps_the_next_line() {
+    for (source, expected) in [
+        ("load(user)\nkeep\n", "save()\nkeep\n"),
+        ("first\nload(user)\n", "first\nsave()\n"),
+        ("first\nload(user)", "first\nsave()\n"),
+    ] {
+        let (result, text) = replace(source, "load(usr)\n", "save()\n");
+
+        assert_eq!(result.expect("replace").matching_strategy, Some("fuzzy"));
+        assert_eq!(text, expected);
+    }
+}
+
+#[test]
 fn fuzzy_replace_rejects_two_equally_similar_places() {
     let source = "first value\nother\nfirst value\n";
 
