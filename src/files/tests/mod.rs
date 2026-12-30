@@ -14,6 +14,7 @@ mod line_endings;
 mod observation_carry;
 mod patch_paths;
 mod replace;
+mod staging;
 mod workflow;
 
 fn apply_register_operation(
