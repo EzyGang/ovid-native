@@ -13,7 +13,8 @@ pub(super) struct BufferBudget {
 ///
 /// Offsets count every byte that the job printed and only grow. The head keeps the first bytes
 /// up to a UTF-8 character boundary. The tail drops its oldest bytes when the ring or the shared
-/// budget is full. The head never drops a byte.
+/// budget is full. The head never drops a byte, and a full shared budget leaves the tail at least
+/// its last `head_limit` bytes, so each job keeps the end of its output.
 pub(super) struct OutputRing {
     head: Vec<u8>,
     head_limit: usize,
@@ -58,7 +59,7 @@ impl OutputRing {
     pub(super) fn new(head_limit: usize, capacity: usize, budget: Arc<BufferBudget>) -> Self {
         Self {
             head: Vec::new(),
-            head_limit: head_limit.min(capacity),
+            head_limit: head_limit.min(capacity / 2),
             sealed: false,
             tail: VecDeque::new(),
             dropped: 0,
@@ -84,7 +85,8 @@ impl OutputRing {
         self.tail.extend(rest);
 
         let wanted = (self.head.len() + self.tail.len()).min(self.capacity);
-        self.held = self.budget.resize(self.held, self.head.len(), wanted);
+        let reserved = self.head.len() + self.head_limit;
+        self.held = self.budget.resize(self.held, reserved.min(wanted), wanted);
         let excess = self.tail.len() - (self.held - self.head.len());
         self.tail.drain(..excess);
         self.dropped += excess as u64;

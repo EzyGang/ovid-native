@@ -79,7 +79,7 @@ fn ring_holds_back_a_trailing_partial_character_until_output_completes() {
 }
 
 #[test]
-fn shared_budget_trims_tails_but_never_heads() {
+fn full_shared_budget_leaves_each_job_its_head_and_the_end_of_its_tail() {
     let budget = Arc::new(BufferBudget::new(16));
     let mut first = OutputRing::new(4, 16, Arc::clone(&budget));
     let mut second = OutputRing::new(4, 16, Arc::clone(&budget));
@@ -94,13 +94,32 @@ fn shared_budget_trims_tails_but_never_heads() {
     );
     assert_eq!(
         second.read(0, true),
-        build_ring_read("abcd", "ij", 4, 10, 4)
+        build_ring_read("abcd", "ghij", 2, 10, 2)
     );
-    assert_eq!(third.read(0, true), build_ring_read("wxyz", "", 2, 6, 2));
+    third.push(b"3456");
+    assert_eq!(
+        third.read(0, true),
+        build_ring_read("wxyz", "3456", 2, 10, 2)
+    );
 
     drop(first);
+    drop(third);
     second.push(b"k");
-    assert_eq!(second.read(0, true).tail, "ijk".as_bytes());
+    assert_eq!(second.read(0, true).tail, "ghijk".as_bytes());
+}
+
+#[test]
+fn smallest_buffer_keeps_the_start_and_the_end_of_the_output() {
+    let mut ring = create_ring(JOB_HEAD_BYTES, JOB_HEAD_BYTES, 8 * JOB_HEAD_BYTES);
+    ring.push(b"first line\n");
+    ring.push(&vec![b'x'; 2 * JOB_HEAD_BYTES]);
+    ring.push(b"last line\n");
+
+    let read = ring.read(0, true);
+
+    assert!(read.head.starts_with(b"first line\n"));
+    assert!(read.tail.ends_with(b"last line\n"));
+    assert_eq!(read.head.len() + read.tail.len(), JOB_HEAD_BYTES);
 }
 
 #[test]
