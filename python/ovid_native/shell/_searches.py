@@ -1,5 +1,6 @@
-"""The folders that a command reads with everything in them."""
+"""The folders that a command reads or changes with everything in them."""
 
+import re
 from collections.abc import Iterator
 from pathlib import PurePath
 
@@ -13,20 +14,30 @@ _ALIASES = {
     'egrep': 'grep',
     'fdfind': 'fd',
     'fgrep': 'grep',
+    'gchgrp': 'chgrp',
+    'gchmod': 'chmod',
+    'gchown': 'chown',
     'gcp': 'cp',
     'ggrep': 'grep',
     'gls': 'ls',
+    'gmv': 'mv',
+    'grm': 'rm',
     'gtar': 'tar',
 }
-# The options that make each program read a complete folder. A program without options here always does it.
+# The options that make each program reach a complete folder. A program without options here always does it.
 _RECURSIVE = {
     'ack': (),
     'ag': (),
+    'chgrp': ('R', '--recursive'),
+    'chmod': ('R', '--recursive'),
+    'chown': ('R', '--recursive'),
     'cp': ('R', 'a', 'r', '--archive', '--recursive'),
     'fd': (),
     'grep': ('R', 'r', '--dereference-recursive', '--recursive'),
     'ls': ('R', '--recursive'),
+    'mv': (),
     'rg': (),
+    'rm': ('R', 'r', '--recursive'),
     'rsync': ('a', 'r', '--archive', '--recursive'),
     'scp': ('r',),
     'tar': ('c', 'r', 'u', '--append', '--create', '--update'),
@@ -37,11 +48,16 @@ _RECURSIVE = {
 _VALUES = {
     'ack': 'ABCm',
     'ag': 'ABCGm',
+    'chgrp': '',
+    'chmod': '',
+    'chown': '',
     'cp': 'St',
     'fd': 'ESXcdejtx',
     'grep': 'ABCDdefm',
     'ls': 'ITw',
+    'mv': 'St',
     'rg': 'ABCEMTdefgjmrt',
+    'rm': '',
     'rsync': 'Tef',
     'scp': 'FJPSciloX',
     'tar': 'CTXbf',
@@ -59,17 +75,22 @@ _LONG_VALUES = (
     '--include',
     '--max-count',
     '--max-depth',
+    '--reference',
     '--regexp',
     '--target-directory',
     '--type',
 )
+# A part of a path whose folder the text shows: a name, the home folder, or a glob that matches each name.
+_SHOWN_PART = re.compile(r'[^*?\[$`]*|\.{0,2}(?:[*?]|\[[^\]]+\])+|\$(?:env:)?\{?(?:HOME|USERPROFILE)\}?', re.IGNORECASE)
 
 
 def list_search_roots(command: PossibleCommand) -> tuple[str, ...]:
-    """Return each folder, as the command names it, whose files and folders at each depth the command reads."""
+    """Return each folder, as the command names it, whose files and folders at each depth it reads or changes."""
     arguments = command.arguments[: len(command.arguments) - 2 * len(command.redirects)]
     if is_find(command.program):
         return _list_find_roots(arguments)
+    if command.program == 'git':
+        return _list_git_roots(arguments)
     program = _ALIASES.get(command.program, command.program)
     if program not in _RECURSIVE:
         return ()
@@ -86,9 +107,13 @@ def list_search_roots(command: PossibleCommand) -> tuple[str, ...]:
 def _list_roots(program: str, pairs: list[tuple[str, str]], *, has_input: bool) -> tuple[str, ...]:
     options = {name for name, _ in pairs}
     operands = [value for name, value in pairs if not name]
+    if program in ('cp', 'mv', 'rsync', 'scp'):
+        has_target_option = not options.isdisjoint(('t', '--target-directory')) and program in ('cp', 'mv')
+        operands = operands if has_target_option else operands[:-1]
+    if program in ('chgrp', 'chmod', 'chown', 'mv', 'rm'):
+        return _list_changed_roots(program, options, operands)
     if program in ('cp', 'rsync', 'scp'):
-        has_target_option = not options.isdisjoint(('t', '--target-directory')) and program == 'cp'
-        return tuple(operands if has_target_option else operands[:-1])
+        return tuple(operands)
     has_pattern_option = program in ('grep', 'rg') and not options.isdisjoint(
         ('e', 'f', '--file', '--files', '--regexp')
     )
@@ -96,6 +121,27 @@ def _list_roots(program: str, pairs: list[tuple[str, str]], *, has_input: bool) 
     # Without a folder, these programs search the text that they get as their input.
     reads_input = has_input and program in ('ack', 'ag', 'rg')
     return tuple(roots) or (() if reads_input or program == 'zip' else ('.',))
+
+
+def _list_changed_roots(program: str, options: set[str], operands: list[str]) -> tuple[str, ...]:
+    # The first operand is the mode or the owner, when no option such as `-w` or `--reference` gives it.
+    has_value = program in ('chgrp', 'chmod', 'chown') and options.isdisjoint(('--reference', *'rstwxX'))
+    # `mv "$f" docs` and `mv *.txt docs` are normal commands, and their text names no folder around another one.
+    return tuple(text for text in operands[has_value:] if all(map(_SHOWN_PART.fullmatch, text.split('/'))))
+
+
+def _list_git_roots(arguments: tuple[str, ...]) -> tuple[str, ...]:
+    """Return the folders of `git grep`, which start at the folder of each `-C` before it."""
+    folder, index = PurePath(), 0
+    while index < len(arguments) and arguments[index].startswith('-'):
+        option = arguments[index]
+        if option == '-C':
+            folder /= ''.join(arguments[index + 1 : index + 2])
+        index += 2 if option in ('-C', '-c', '--git-dir', '--namespace', '--work-tree') else 1
+    if arguments[index : index + 1] != ('grep',):
+        return ()
+    pairs = list(_read_arguments(arguments[index + 1 :], _VALUES['grep']))
+    return tuple(str(folder / root) for root in _list_roots('grep', pairs, has_input=False))
 
 
 def _list_find_roots(arguments: tuple[str, ...]) -> tuple[str, ...]:
