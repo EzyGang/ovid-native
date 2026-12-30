@@ -13,10 +13,11 @@ from ovid_core.sessions import RunEnd, SessionContext, SessionHookRunner
 from ovid_core.tools import ToolEffect, ToolExecutionContext
 from pytest_mock import MockerFixture
 
+from ovid_native.snapshots.errors import SnapshotError
 from ovid_native.snapshots.git import GitSnapshotStore
 from ovid_native.snapshots.hook import SnapshotHook, can_change_files
 from ovid_native.snapshots.models import RunSnapshot
-from ovid_native.snapshots.undo import UndoPlan, plan_undo, undo_last_turn
+from ovid_native.snapshots.undo import UndoPlan, build_undo_command, plan_undo, undo_last_turn
 
 
 def create_call(source: ToolCallSource = 'ovid', name: str = 'write', effect: ToolEffect | None = None) -> ToolCall:
@@ -140,6 +141,24 @@ def test_a_cancelled_undo_restores_the_files_and_forgets_the_turn(tmp_path: Path
     asyncio.run(run())
 
     assert (note.read_text(), records.snapshots) == ('one\n', [])
+
+
+def test_the_undo_command_gives_the_reason_of_a_failed_snapshot(tmp_path: Path, mocker: MockerFixture) -> None:
+    (tmp_path / 'project').mkdir()
+    records = MemoryRecords()
+    store = GitSnapshotStore(tmp_path / 'store')
+    hook = SnapshotHook[None](store=store, root=tmp_path / 'project', record=records.record_snapshot)
+    conversation_id, run_id = ConversationId.new(), RunId.new()
+    command = build_undo_command(hook, records)
+
+    async def run() -> None:
+        await call_tool(hook, conversation_id, run_id, create_call())
+        await end_run(hook, conversation_id, run_id)
+        mocker.patch.object(store, 'diff', side_effect=SnapshotError('The disk is full'))
+        with pytest.raises(AgentRunError, match='The disk is full'):
+            await command.handler(mocker.Mock(), mocker.Mock(), {'conversation_id': str(conversation_id)})
+
+    asyncio.run(run())
 
 
 def test_a_change_of_the_user_between_two_runs_is_a_conflict_only_for_a_file_of_the_runs(tmp_path: Path) -> None:

@@ -1,3 +1,4 @@
+import re
 from collections.abc import Callable, Collection, Sequence
 from pathlib import Path
 from threading import Lock
@@ -7,8 +8,9 @@ from ovid_native.execution import run_native
 from ovid_native.snapshots.errors import SnapshotError
 from ovid_native.snapshots.ignore import read_outer_rules
 from ovid_native.snapshots.indexes import prepare_index_folder
-from ovid_native.snapshots.rules import SnapshotRules, find_unknown_paths
-from ovid_native.snapshots.runner import GitRunner
+from ovid_native.snapshots.rules import SnapshotRules, find_unknown_paths, read_modes
+from ovid_native.snapshots.runner import GitRunner, build_git_error
+from ovid_native.snapshots.targets import NESTED_REPOSITORY, find_restore_targets, is_covered, is_unreadable
 
 
 DEFAULT_IGNORE_PATTERNS = (
@@ -96,9 +98,9 @@ class GitSnapshotStore:
             self._git.run(root, 'update-index', '--force-remove', '-z', '--stdin', stdin=ignored)
 
     def _snapshot_sync(self, root: Path) -> str:
-        self._add_files(root)
-        message = f'{self._message}\n\n{SnapshotRules(self._rules[root]).render()}'
+        rules = SnapshotRules(self._rules[root], tuple(sorted(self._add_files(root))))
         tree = self._git.run(root, 'write-tree').strip()
+        message = f'{self._message}\n\n{rules.render()}'
         ref = f'{self._ref_prefix}/{self._git.get_workspace_key(root)}'
         read_last = ('for-each-ref', '--format=%(objectname) %(tree) %(contents)', ref)
         last = self._git.run(root, *read_last)
@@ -121,8 +123,8 @@ class GitSnapshotStore:
         return last.partition(' ')[0]
 
     def _diff_sync(self, root: Path, old: str, new: str | None) -> tuple[str, ...]:
-        if new is None:
-            self._add_files(root)
+        """Compare two snapshots, without the files whose state in one of them is unknown."""
+        skipped = self._add_files(root) if new is None else ()
         revisions = ('--cached', '--end-of-options', old) if new is None else ('--end-of-options', old, new)
         output = self._git.run(root, 'diff', '--name-status', '-z', '--no-renames', *revisions, '--')
         fields = output.split('\0')
@@ -130,46 +132,73 @@ class GitSnapshotStore:
         if not changes:
             return ()
 
-        unknown = self._find_unknown(root, old, [path for path, status in changes.items() if status == 'A'])
+        unknown = {
+            *skipped,
+            *self._find_unknown(root, old, [path for path, status in changes.items() if status == 'A']),
+        }
+        if new is not None:
+            unknown.update(self._find_unknown(root, new, ()))
 
-        return tuple(path for path in changes if path not in unknown)
+        return tuple(path for path in changes if not is_covered(path, unknown))
 
     def _restore_sync(self, root: Path, snapshot_id: str, paths: Sequence[str]) -> tuple[str, ...]:
-        listed = self._git.run(root, 'ls-tree', '-r', '-z', '--name-only', '--end-of-options', snapshot_id)
-        present = {*listed.split('\0')}.intersection(paths)
-        skipped = self._find_unknown(root, snapshot_id, [path for path in paths if path not in present])
+        skipped = self._add_files(root)
+        present = read_modes(self._git.run(root, 'ls-files', '--stage', '-z'))
+        stored = read_modes(self._git.run(root, 'ls-tree', '-r', '-z', '--end-of-options', snapshot_id))
+        unknown = self._find_unknown(root, snapshot_id, [path for path in paths if path not in stored])
+        targets = find_restore_targets(root, paths, stored=stored, present=present, unknown={*skipped, *unknown})
 
         # The removal comes first, because a removed file can have the name of a restored folder, and the reverse.
-        for path in paths:
-            target = root / path
-            # A snapshot holds no file behind a symbolic link, so such a target is a file outside the snapshot.
-            is_removed = path not in present and path not in skipped
-            if is_removed and target.parent.is_dir() and target.parent.resolve() == target.parent:
-                target.unlink(missing_ok=True)
-
-        if present:
+        for path in targets.removed:
+            (root / path).unlink(missing_ok=True)
+        if targets.written:
             options = ('--pathspec-from-file=-', '--pathspec-file-nul')
-            names = '\0'.join(sorted(present))
+            names = '\0'.join(targets.written)
             self._git.run(root, '--literal-pathspecs', 'checkout', snapshot_id, *options, stdin=names)
 
-        return tuple(sorted(skipped))
+        return targets.skipped
 
     def _find_unknown(self, root: Path, snapshot_id: str, absent: Sequence[str]) -> Collection[str]:
         return find_unknown_paths(self._git, root, snapshot_id, absent, present_rules=self._rules[root])
 
-    def _add_files(self, root: Path) -> None:
-        """Bring the index up to date without a Git process in a nested repository.
+    def _add_files(self, root: Path) -> set[str]:
+        """Bring the index up to date, and return the files and folders that Git could not add.
 
         `add` runs `git status` in each nested repository of the index, and that process obeys the configuration of
         the nested repository, with its filters, hooks and file monitor. `update-index` only reads its present commit.
         """
+        # Without access to the workspace, Git only warns, and the snapshot would be empty.
+        next(root.iterdir(), None)
         folders = (folder.resolve() for folder in self._excluded)
         excluded = [folder.relative_to(root).as_posix() for folder in folders if folder.is_relative_to(root)]
-        entries = self._git.run(root, 'ls-files', '--stage', '-z').split('\0')
-        nested = [entry.partition('\t')[2] for entry in entries if entry.startswith('160000 ')]
+        modes = read_modes(self._git.run(root, 'ls-files', '--stage', '-z'))
+        nested = [path for path, mode in modes.items() if mode == NESTED_REPOSITORY]
+        options = ('--ignore-errors', '--pathspec-from-file=-', '--pathspec-file-nul')
 
-        pathspecs = ('.', *(f':(exclude,literal){path}' for path in (*excluded, *nested)))
-        options = ('--pathspec-from-file=-', '--pathspec-file-nul')
-        self._git.run(root, 'add', '-A', *options, stdin='\0'.join(pathspecs))
+        skipped: set[str] = set()
+        while True:
+            pathspecs = ('.', *(f':(exclude,literal){path}' for path in (*excluded, *nested, *sorted(skipped))))
+            added = self._git.call(root, 'add', '-A', *options, stdin='\0'.join(pathspecs))
+            refused = _find_refused_paths(added.stderr.decode(errors='surrogateescape'))
+            if added.returncode == 0:
+                break
+            # An error that no file explains, for example a full disk, makes the snapshot fail.
+            left = self._git.run(root, 'ls-files', '--others', '--modified', '--exclude-standard', '-z').split('\0')
+            refused.update(path for path in left if is_unreadable(root / path))
+            if refused <= skipped:
+                raise build_git_error(added)
+            skipped |= refused
+
         if nested:
             self._git.run(root, 'update-index', '--add', '--remove', '-z', '--stdin', stdin='\0'.join(nested))
+
+        return skipped | refused
+
+
+def _find_refused_paths(messages: str) -> set[str]:
+    """Find the folders without access, the nested repositories without a commit, and the names that Git refuses."""
+    pattern = (
+        r"^(?:warning: could not open directory|error: invalid path) '(.+?)/?'(?::|$)"
+        r"|^error: '(.+?)/?' does not have a commit checked out$"
+    )
+    return {found[1] or found[2] for found in re.finditer(pattern, messages, re.MULTILINE)}
