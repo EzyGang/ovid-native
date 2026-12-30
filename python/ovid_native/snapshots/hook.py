@@ -3,11 +3,13 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Literal
 
+from ovid_core.errors import ToolExecutionError
 from ovid_core.hooks import BaseToolHook, ToolCall
 from ovid_core.runtime import ConversationId, RunId
 from ovid_core.sessions import BaseSessionHook, RunEnd, SessionContext
 from ovid_core.tools import ToolExecutionContext
 
+from ovid_native.snapshots.errors import SnapshotError
 from ovid_native.snapshots.models import RunSnapshot, SnapshotStore
 
 
@@ -49,7 +51,11 @@ class SnapshotHook[Deps](BaseToolHook[Deps], BaseSessionHook):
         if can_change_files(call) and self.store.is_available(self.root):
             async with self._lock:
                 if self._snapshot_runs.get(run.conversation_id) != run.run_id:
-                    await self._take_snapshot(run.conversation_id, run.run_id, 'before')
+                    try:
+                        await self._take_snapshot(run.conversation_id, run.run_id, 'before')
+                    except SnapshotError as error:
+                        # The model and the user see the text of this error type in the denial.
+                        raise ToolExecutionError(f'The snapshot of the workspace failed. {error}') from error
                     self._snapshot_runs[run.conversation_id] = run.run_id
                     self._unfinished.add(run.conversation_id)
 

@@ -26,6 +26,7 @@ async def serve(
     model_factory: ModelFactory | None = None,
 ) -> None:
     """Serve the agent for the project in `root` on stdin and stdout. `state` keeps what must survive a restart."""
+    root = root.resolve()
     store = SqliteStore(state / 'conversations.db')
     snapshots = GitSnapshotStore(state / 'snapshots', excluded_folders=(state,))
     undo_hook = SnapshotHook[None](store=snapshots, root=root, record=store.record_snapshot)
