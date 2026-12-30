@@ -1,5 +1,6 @@
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from contextlib import suppress
 from pathlib import Path
 
 from ovid_native import _native
@@ -8,6 +9,7 @@ from ovid_native.command.errors import (
     CommandCancelledError,
     CommandClosedError,
     CommandConfigurationError,
+    CommandError,
 )
 from ovid_native.command.models import (
     CommandJobSignal,
@@ -92,7 +94,19 @@ class CommandEngine:
             request.max_buffer_bytes,
             request.owner_tag,
         )
-        values = await self._run_job_operation(lambda: self._jobs.start(native_request))
+        started: list[int] = []
+
+        def start_job() -> _native.NativeCommandJobSnapshot:
+            values = self._jobs.start(native_request)
+            started.append(values[0])
+            return values
+
+        try:
+            values = await self._run_job_operation(start_job)
+        except asyncio.CancelledError:
+            # The start runs to its end, and no caller gets the ID that can stop the job.
+            await self._discard_jobs(started, request.cwd)
+            raise
         self._job_paths[values[0]] = self._resolve_command_path(request.cwd)
         return self._convert_snapshot(values)
 
@@ -144,6 +158,13 @@ class CommandEngine:
 
     async def reap_orphans(self) -> WorkspaceReapReport:
         return await reap_orphans(self._workspace)
+
+    async def _discard_jobs(self, job_ids: Sequence[int], cwd: str | None) -> None:
+        for job_id in job_ids:
+            # A closed session has stopped the job already.
+            with suppress(CommandError):
+                await self.signal(job_id, 'kill')
+            self._invalidate(self._resolve_command_path(cwd), _native.get_workspace_revision(self._workspace))
 
     async def _run_job_operation[Result](self, operation: Callable[[], Result]) -> Result:
         return await run_native_translated(operation, translator=_ERROR_TRANSLATOR)

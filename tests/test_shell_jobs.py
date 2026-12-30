@@ -2,6 +2,8 @@ import asyncio
 import shlex
 import subprocess
 import sys
+import threading
+import time
 from datetime import timedelta
 from pathlib import Path
 
@@ -14,6 +16,7 @@ from ovid_core.runtime.events import CapabilityEvent
 from pytest_mock import MockerFixture
 from shell_support import SECRET, build_context, run_in_workspace
 
+from ovid_native import _native
 from ovid_native.command.engine import CommandEngine
 from ovid_native.command.models import WorkspaceCommandJobRequest
 from ovid_native.fff import FffFindRequest
@@ -130,6 +133,41 @@ def test_a_failed_save_does_not_stop_the_report_and_a_failed_start_adds_no_comma
         return reports.texts[job.conversation_id]
 
     assert run_in_workspace(tmp_path, scenario).endswith('built\n\n\nThe full output could not be saved: disk full.')
+
+
+@pytest.mark.parametrize('pty', (False, True))
+def test_a_cancel_during_the_start_stops_the_command(tmp_path: Path, mocker: MockerFixture, pty: bool) -> None:
+    beat = tmp_path / 'beat'
+    launched = threading.Event()
+
+    async def scenario(workspace: NativeWorkspaceSession) -> None:
+        engine = workspace.command_jobs
+        native = engine._jobs
+
+        def start_slowly(request: _native.NativeCommandJobRequest) -> _native.NativeCommandJobSnapshot:
+            snapshot = native.start(request)
+            launched.set()
+            time.sleep(0.5)
+            return snapshot
+
+        mocker.patch.object(engine, '_jobs', mocker.Mock(wraps=native, start=start_slowly))
+        jobs = ShellJobs(workspace=workspace)
+        conversation_id = ConversationId.new()
+        starting = asyncio.create_task(start(jobs, build_python_command(HEARTBEAT, pty=pty), conversation_id, pty=pty))
+        while not launched.is_set() or not beat.exists():
+            await asyncio.sleep(0.01)
+
+        starting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await starting
+        size = beat.stat().st_size
+        await asyncio.sleep(0.3)
+
+        assert beat.stat().st_size == size
+        assert [job.status for job in await engine.list()] == ['killed']
+        assert jobs.list_jobs(conversation_id) == ()
+
+    run_in_workspace(tmp_path, scenario)
 
 
 def test_a_cancel_of_a_command_that_already_exited_keeps_its_result(tmp_path: Path) -> None:
