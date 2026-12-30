@@ -109,6 +109,39 @@ def test_undo_restores_all_runs_of_the_last_changed_turn_and_refuses_conflicts_a
     asyncio.run(run())
 
 
+def test_a_cancelled_undo_restores_the_files_and_forgets_the_turn(tmp_path: Path, mocker: MockerFixture) -> None:
+    note = tmp_path / 'project' / 'note.txt'
+    note.parent.mkdir()
+    note.write_text('one\n')
+    records = MemoryRecords()
+    store = GitSnapshotStore(tmp_path / 'store')
+    hook = SnapshotHook[None](store=store, root=note.parent, record=records.record_snapshot)
+    conversation_id, run_id = ConversationId.new(), RunId.new()
+
+    async def run() -> None:
+        await call_tool(hook, conversation_id, run_id, create_call())
+        note.write_text('two\n')
+        await end_run(hook, conversation_id, run_id)
+        restoring, restore = asyncio.Event(), store.restore
+
+        async def restore_slowly(root: Path, snapshot_id: str, paths: tuple[str, ...]) -> tuple[str, ...]:
+            skipped = await restore(root, snapshot_id, paths)
+            restoring.set()
+            await asyncio.sleep(0.05)
+            return skipped
+
+        mocker.patch.object(store, 'restore', restore_slowly)
+        undo = asyncio.create_task(undo_last_turn(hook, records, conversation_id))
+        await restoring.wait()
+        undo.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await undo
+
+    asyncio.run(run())
+
+    assert (note.read_text(), records.snapshots) == ('one\n', [])
+
+
 def test_a_change_of_the_user_between_two_runs_is_a_conflict_only_for_a_file_of_the_runs(tmp_path: Path) -> None:
     project = tmp_path / 'project'
     project.mkdir()

@@ -89,6 +89,7 @@ The [server guide](https://github.com/EzyGang/ovid-core/blob/main/docs/content/a
 - A sandbox. A command that you approve can do everything that your user account can do.
 - Background commands after a restart. The server stops each of them when it ends.
 - An undo of the file changes that a background command makes after its run.
+- A command that takes an undo back. The result of `undo` has the ID of a snapshot from directly before the undo in `backup_id`. `plan_redo` and `apply_undo` from `ovid_native.snapshots.undo` restore it.
 - A limit for reads. The `read` tool can read each file that your user account can read. Only a restricted folder needs an answer. `WorkspaceFileReadsCapability(only_workspace=True)` limits an agent that only reads.
 - A check whether you trust the project. The rules in its files go to the model. The Git facts are safe without trust: Git starts no program that the project configures.
 - Stored approvals. A `GrantStore` in the policy adds them.

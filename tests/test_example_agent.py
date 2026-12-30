@@ -107,7 +107,7 @@ def test_edit_waits_for_the_approval_and_undo_restores_each_file_of_the_turn(tmp
             assert (app.read_text(), notes.exists()) == ('limit = 1\n', False)
 
             nothing = await client.run_command('undo', undo)
-            assert nothing == {'snapshot_id': None, 'paths': [], 'conflicts': []}
+            assert nothing == {'snapshot_id': None, 'paths': [], 'conflicts': [], 'backup_id': None, 'skipped': []}
 
     asyncio.run(scenario())
 
