@@ -1,13 +1,15 @@
 use brush_parser::ParserOptions;
 use brush_parser::ast::{
-    AndOr, CaseClauseCommand, Command, CompoundCommand as CompoundNode, CompoundList,
-    ExtendedTestExpr, IfClauseCommand, RedirectList, Word,
+    AndOr, AndOrList, CaseClauseCommand, Command, CompoundCommand as CompoundNode, CompoundList,
+    ExtendedTestExpr, ForClauseCommand, IfClauseCommand, Pipeline, RedirectList, SeparatorOperator,
+    Word,
 };
 
 use crate::command::CommandError;
 use crate::command::parse::nesting::check_nesting;
 use crate::command::parse::{
-    CompoundCommand, Expansion, MAX_NESTING, ParsedCommand, Redirects, build_nesting_error,
+    CompoundCommand, Expansion, MAX_NESTING, ParsedCommand, Redirects, ShellWord,
+    build_nesting_error,
 };
 
 /// Reads the syntax tree of a text and of each text in it that the shell can run.
@@ -16,6 +18,9 @@ pub(super) struct Reader<'a> {
     pub(super) output: ParsedCommand,
     /// The text that brace expansion made so far, in all words.
     pub(super) expansion_bytes: usize,
+    /// The place of the current shell in `ParsedCommand::shells`.
+    pub(super) shell: usize,
+    pub(super) is_piped: bool,
     depth: usize,
 }
 
@@ -23,8 +28,13 @@ impl<'a> Reader<'a> {
     pub(super) fn new(options: &'a ParserOptions) -> Self {
         Self {
             options,
-            output: ParsedCommand::default(),
+            output: ParsedCommand {
+                shells: vec![0],
+                ..ParsedCommand::default()
+            },
             expansion_bytes: 0,
+            shell: 0,
+            is_piped: false,
             depth: 0,
         }
     }
@@ -43,7 +53,7 @@ impl<'a> Reader<'a> {
 
     /// Reads the text of a command substitution, which the shell parses only when it runs it.
     pub(super) fn read_substitution(&mut self, text: &str) -> Result<Expansion, CommandError> {
-        match self.descend(|reader| reader.read_text(text)) {
+        match self.descend(|reader| reader.read_in_subshell(|reader| reader.read_text(text))) {
             Ok(()) => Ok(Expansion::Value),
             Err(CommandError::Syntax(_)) => {
                 self.output.rejected_texts.push(text.to_owned());
@@ -66,19 +76,51 @@ impl<'a> Reader<'a> {
         result
     }
 
+    /// Reads commands whose changes to the shell, such as another folder, end with them.
+    pub(super) fn read_in_subshell<F>(&mut self, read: F) -> Result<(), CommandError>
+    where
+        F: FnOnce(&mut Self) -> Result<(), CommandError>,
+    {
+        let outer = self.shell;
+        self.shell = self.output.shells.len();
+        self.output.shells.push(outer);
+        let result = read(self);
+        self.shell = outer;
+        result
+    }
+
     pub(super) fn read_list(&mut self, list: &CompoundList) -> Result<(), CommandError> {
-        for item in &list.0 {
-            let others = item.0.additional.iter().map(|next| match next {
-                AndOr::And(pipeline) | AndOr::Or(pipeline) => pipeline,
-            });
-            for command in std::iter::once(&item.0.first)
-                .chain(others)
-                .flat_map(|pipeline| &pipeline.seq)
-            {
-                self.read_command(command)?;
+        list.0.iter().try_for_each(|item| match item.1 {
+            SeparatorOperator::Async => {
+                self.read_in_subshell(|reader| reader.read_pipelines(&item.0))
             }
+            SeparatorOperator::Sequence => self.read_pipelines(&item.0),
+        })
+    }
+
+    fn read_pipelines(&mut self, list: &AndOrList) -> Result<(), CommandError> {
+        self.read_pipeline(&list.first)?;
+        list.additional.iter().try_for_each(|next| match next {
+            AndOr::And(pipeline) | AndOr::Or(pipeline) => self.read_pipeline(pipeline),
+        })
+    }
+
+    fn read_pipeline(&mut self, pipeline: &Pipeline) -> Result<(), CommandError> {
+        if let [command] = pipeline.seq.as_slice() {
+            return self.read_command(command);
         }
-        Ok(())
+
+        let outer = self.is_piped;
+        let result = pipeline
+            .seq
+            .iter()
+            .enumerate()
+            .try_for_each(|(index, command)| {
+                self.is_piped = outer || index > 0;
+                self.read_in_subshell(|reader| reader.read_command(command))
+            });
+        self.is_piped = outer;
+        result
     }
 
     fn read_command(&mut self, command: &Command) -> Result<(), CommandError> {
@@ -91,6 +133,7 @@ impl<'a> Reader<'a> {
                 self.output.compounds.push(CompoundCommand {
                     kind: "function",
                     redirects: Redirects::default(),
+                    assignments: Vec::new(),
                 });
                 self.read_compound(&function.body.0, function.body.1.as_ref())
             }
@@ -106,9 +149,10 @@ impl<'a> Reader<'a> {
         self.output.compounds.push(CompoundCommand {
             kind: get_kind(compound),
             redirects: Redirects::default(),
+            assignments: Vec::new(),
         });
 
-        self.descend(|reader| reader.read_body(compound))?;
+        self.descend(|reader| reader.read_body(compound, index))?;
         for redirect in redirects.into_iter().flat_map(|list| &list.0) {
             let mut read = Redirects::default();
             self.read_redirect(redirect, &mut read)?;
@@ -119,7 +163,7 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
-    fn read_body(&mut self, compound: &CompoundNode) -> Result<(), CommandError> {
+    fn read_body(&mut self, compound: &CompoundNode, index: usize) -> Result<(), CommandError> {
         match compound {
             CompoundNode::Arithmetic(command) => {
                 self.read_expression(&command.expr.value).map(drop)
@@ -134,11 +178,11 @@ impl<'a> Reader<'a> {
                 self.read_list(&clause.body.list)
             }
             CompoundNode::BraceGroup(group) => self.read_list(&group.list),
-            CompoundNode::Subshell(subshell) => self.read_list(&subshell.list),
+            CompoundNode::Subshell(subshell) => {
+                self.read_in_subshell(|reader| reader.read_list(&subshell.list))
+            }
             CompoundNode::ForClause(clause) => {
-                for value in clause.values.iter().flatten() {
-                    self.read_fields(&value.value)?;
-                }
+                self.output.compounds[index].assignments = self.read_loop_values(clause)?;
                 self.read_list(&clause.body.list)
             }
             CompoundNode::CaseClause(clause) => self.read_case(clause),
@@ -147,9 +191,35 @@ impl<'a> Reader<'a> {
                 self.read_list(&clause.0)?;
                 self.read_list(&clause.1.list)
             }
-            CompoundNode::Coprocess(coprocess) => self.read_command(&coprocess.body),
+            CompoundNode::Coprocess(coprocess) => {
+                self.read_in_subshell(|reader| reader.read_command(&coprocess.body))
+            }
             CompoundNode::ExtendedTest(test) => self.read_test(&test.expr),
         }
+    }
+
+    /// Returns each value of the loop variable as an assignment.
+    fn read_loop_values(
+        &mut self,
+        clause: &ForClauseCommand,
+    ) -> Result<Vec<ShellWord>, CommandError> {
+        let Some(values) = &clause.values else {
+            return Ok(vec![ShellWord {
+                text: format!("{}=$@", clause.variable_name),
+                expansion: Expansion::Value,
+            }]);
+        };
+
+        let mut assignments = Vec::new();
+        for value in values {
+            for word in self.read_fields(&value.value)? {
+                assignments.push(ShellWord {
+                    text: format!("{}={}", clause.variable_name, word.text),
+                    expansion: word.expansion,
+                });
+            }
+        }
+        Ok(assignments)
     }
 
     fn read_case(&mut self, clause: &CaseClauseCommand) -> Result<(), CommandError> {

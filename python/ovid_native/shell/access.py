@@ -4,6 +4,7 @@ import re
 from collections.abc import Iterator
 from pathlib import PurePath
 
+from ovid_core.credentials.environment import SECRET_VARIABLES
 from ovid_core.tools.access import CallAccess, CommandAccess
 from ovid_core.tools.commands import CommandReading
 
@@ -26,7 +27,10 @@ async def describe_shell_call(arguments: ShellCommandArguments, *, platform_shel
 
 
 def _describe_call(arguments: ShellCommandArguments, *, platform_shell: bool) -> CallAccess:
-    reading = read_command(arguments.command, platform_shell=platform_shell)
+    # Only a path matters for a check. Each other value stays unknown, because it can be a secret.
+    paths = {name: value for name, value in os.environ.items() if PurePath(value).is_absolute()}
+    known = {name: value for name, value in paths.items() if name not in SECRET_VARIABLES}
+    reading = read_command(arguments.command, platform_shell=platform_shell, variables={**known, **arguments.env})
     if arguments.env:
         # A variable such as `PATH` can change what each program does.
         reading = reading.model_copy(update={'certain': ()})

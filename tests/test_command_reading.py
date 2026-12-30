@@ -185,6 +185,8 @@ def test_the_command_that_another_program_runs_is_possible(command: str) -> None
         ('cd /dev; > sda', '', ('>', '/dev/sda')),
         ('{ x; } > /dev/sda', '', ('>', '/dev/sda')),
         ('A=1 x 2> log', 'x', ('>', 'log')),
+        ('cd C:/ && x C:/a b', 'x', ('C:/a', 'C://b')),
+        ("cd / && bash -c 'x a'", 'x', ('//a',)),
     ),
 )
 def test_possible_commands_have_the_arguments_that_the_text_implies(

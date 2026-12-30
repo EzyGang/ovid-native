@@ -1,5 +1,7 @@
 import re
+from collections.abc import Sequence
 from functools import cache
+from itertools import dropwhile, takewhile
 
 from ovid_core.tools.commands import ShellWord, get_program
 
@@ -112,6 +114,13 @@ def get_payloads(words: tuple[ShellWord, ...]) -> tuple[str, ...]:
     if is_shell(program) or program in ('su', 'runuser', 'flock', 'script'):
         return _get_command_option(arguments)
     return _get_windows_command(program, arguments)
+
+
+def split_find_words(words: Sequence[ShellWord]) -> tuple[tuple[ShellWord, ...], tuple[ShellWord, ...]]:
+    """Return the search folders of `find`, and its tests and commands."""
+    rest = tuple(dropwhile(lambda word: re.fullmatch(r'-[HLPEXdsx]+|-O\d', word.text), words))
+    roots = tuple(takewhile(lambda word: word.text[:1] not in ('-', '(', '!'), rest))
+    return roots, rest[len(roots) :]
 
 
 def find_launched_words(words: tuple[ShellWord, ...], launcher: str) -> tuple[ShellWord, ...] | None:

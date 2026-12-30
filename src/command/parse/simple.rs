@@ -1,6 +1,6 @@
 use brush_parser::ast::{
-    Assignment, AssignmentName, AssignmentValue, CommandPrefixOrSuffixItem, IoFileRedirectKind,
-    IoFileRedirectTarget, IoRedirect, SimpleCommand as SimpleNode, Word,
+    Assignment, AssignmentName, AssignmentValue, CommandPrefixOrSuffixItem, CompoundList,
+    IoFileRedirectKind, IoFileRedirectTarget, IoRedirect, SimpleCommand as SimpleNode, Word,
 };
 
 use crate::command::CommandError;
@@ -12,7 +12,11 @@ impl Reader<'_> {
         // The commands in its substitutions come after the command, so it takes its place first.
         let index = self.output.commands.len();
         self.output.commands.push(SimpleCommand::default());
-        let mut command = SimpleCommand::default();
+        let mut command = SimpleCommand {
+            shell: self.shell,
+            is_piped: self.is_piped,
+            ..SimpleCommand::default()
+        };
 
         for item in simple.prefix.iter().flat_map(|prefix| &prefix.0) {
             self.read_item(item, &mut command)?;
@@ -96,7 +100,7 @@ impl Reader<'_> {
             }
             CommandPrefixOrSuffixItem::ProcessSubstitution(_, substitution) => {
                 command.words.push(ShellWord::unlisted(&item.to_string()));
-                self.descend(|reader| reader.read_list(&substitution.list))
+                self.read_process_substitution(&substitution.list)
             }
         }
     }
@@ -147,10 +151,14 @@ impl Reader<'_> {
                 Ok((!is_open).then_some(word))
             }
             IoFileRedirectTarget::ProcessSubstitution(_, substitution) => {
-                self.descend(|reader| reader.read_list(&substitution.list))?;
+                self.read_process_substitution(&substitution.list)?;
                 Ok(Some(ShellWord::unlisted(&target.to_string())))
             }
         }
+    }
+
+    fn read_process_substitution(&mut self, list: &CompoundList) -> Result<(), CommandError> {
+        self.descend(|reader| reader.read_in_subshell(|reader| reader.read_list(list)))
     }
 
     /// Reads a word that the shell accepts only when it expands to one field.

@@ -14,7 +14,7 @@ type NativeFileRedirects = list[
 ]
 type NativeRedirects = tuple[NativeFileRedirects, list[NativeShellWord]]
 type NativeParsedCommand = tuple[
-    list[tuple[list[NativeShellWord], list[NativeShellWord], NativeRedirects]],
+    list[tuple[list[NativeShellWord], list[NativeShellWord], NativeRedirects, int, bool]],
     list[
         tuple[
             Literal[
@@ -31,9 +31,11 @@ type NativeParsedCommand = tuple[
                 'while',
             ],
             NativeRedirects,
+            list[NativeShellWord],
         ]
     ],
     list[str],
+    list[int],
 ]
 type NativeWorkspaceObservationReceipt = tuple[str, str, str, int, list[tuple[int, int]], bool]
 type NativeWorkspaceRenderedLine = tuple[int, str, str]

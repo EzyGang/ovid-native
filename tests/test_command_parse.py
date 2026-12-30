@@ -36,7 +36,18 @@ def test_parse_command_describes_what_the_text_runs() -> None:
     group = CompoundCommand(
         kind='group', redirects=(FileRedirect(operator='&>>', target=_known('all')),), here_texts=()
     )
-    assert parsed == ParsedCommand(commands=(log, echo), compounds=(group,), rejected_texts=('| x',))
+    assert parsed == ParsedCommand(commands=(log, echo), compounds=(group,), rejected_texts=('| x',), shells=(0, 0))
+
+
+def test_parse_command_names_the_subshells_the_pipes_and_the_values_of_a_loop() -> None:
+    parsed = parse_command('for x in a $b; do c; done | (d)')
+
+    assert [(command.words[0].text, command.shell, command.is_piped) for command in parsed.commands] == [
+        ('c', 1, False),
+        ('d', 3, True),
+    ]
+    assert parsed.shells == (0, 0, 0, 2)
+    assert parsed.compounds[0].assignments == (_known('x=a'), ShellWord(text='x=$b', expansion='value'))
 
 
 @pytest.mark.parametrize(
