@@ -21,6 +21,7 @@ from ovid_native.ast.models import (
 from ovid_native.workspace.access import describe_paths, describe_search
 from ovid_native.workspace.evidence import EditableSourceGroup, WorkspaceSourcePresenter, build_match_span
 from ovid_native.workspace.models import WorkspaceAstProvider
+from ovid_native.workspace.secret_labels import reject_new_secret_label
 from ovid_native.workspace.toolsets import WorkspaceResultTool, WorkspaceSourceTool, WorkspaceSourceToolset
 
 
@@ -91,6 +92,16 @@ class AstEditPreviewTool[Deps](
     ) -> CallAccess:
         del context
         return describe_search(arguments.scan.paths)
+
+    async def execute(
+        self, context: ToolExecutionContext[Deps], arguments: AstRewritePreviewRequest
+    ) -> AstRewritePreviewToolResult:
+        for operation in arguments.operations:
+            # A label in the pattern is a part of each file that matches.
+            reject_new_secret_label(
+                context.redactor, operation.replacement, current=operation.pattern, place='replacement'
+            )
+        return await super().execute(context, arguments)
 
     async def _build_content(self, arguments: AstRewritePreviewRequest) -> AstRewritePreviewToolContent:
         return AstRewritePreviewToolContent(preview=await self._provider.preview_rewrite(arguments))

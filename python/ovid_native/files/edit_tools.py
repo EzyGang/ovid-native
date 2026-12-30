@@ -2,7 +2,6 @@ from abc import abstractmethod
 from collections.abc import Awaitable
 from typing import Any, Unpack, cast
 
-from ovid_core.models import BaseModel
 from ovid_core.tools.access import CallAccess
 from ovid_core.tools.base import ToolExecutionContext, ToolGrammar, ToolPresentation
 from ovid_core.tools.models import ToolApproval, ToolEffect
@@ -20,6 +19,7 @@ from ovid_native.files.models import (
     WorkspacePostEditSource,
 )
 from ovid_native.files.script_results import EditScriptFile, EditScriptResult
+from ovid_native.files.secret_labels import EditArguments, reject_secret_labels
 from ovid_native.files.tool_metadata import WorkspaceEditToolMetadata
 from ovid_native.files.written_paths import describe_written_files
 from ovid_native.workspace.evidence import (
@@ -74,7 +74,7 @@ HASHLINE_DESCRIPTION = (
 )
 
 
-class _WorkspaceEditTool[Deps, Args: BaseModel](WorkspaceTool[Deps, Args, WorkspaceFilesToolResult]):
+class _WorkspaceEditTool[Deps, Args: EditArguments](WorkspaceTool[Deps, Args, WorkspaceFilesToolResult]):
     result_type = WorkspaceFilesToolResult
     script_result_type = EditScriptResult
     presentation = ToolPresentation(wire_name='edit')
@@ -104,6 +104,7 @@ class _WorkspaceEditTool[Deps, Args: BaseModel](WorkspaceTool[Deps, Args, Worksp
         context: ToolExecutionContext[Deps],
         arguments: Args,
     ) -> WorkspaceFilesToolResult:
+        await reject_secret_labels(context.redactor, self._provider, arguments)
         result = await self._apply(arguments)
         return build_tool_edit_result(result, self._presentation, script_call=context.script_call)
 
