@@ -9,12 +9,14 @@ from ovid_core.tools.access import CallAccess, CommandAccess
 from ovid_core.tools.commands import CommandReading
 
 from ovid_native.command.reading import read_command
+from ovid_native.shell._searches import list_search_roots
 from ovid_native.shell.models import ShellCommandArguments
 from ovid_native.workspace.access import get_literal_root
 
 
 # The common systems open no longer path, and the check of a longer text can take seconds.
 _MAX_PATH_CHARS = 4_096
+_HOME = re.compile(r'\$(?:env:)?(?:HOME|USERPROFILE)\b|\$\{(?:HOME|USERPROFILE)\}|%USERPROFILE%', re.IGNORECASE)
 
 
 async def describe_shell_call(arguments: ShellCommandArguments, *, platform_shell: bool = False) -> CallAccess:
@@ -35,8 +37,12 @@ def _describe_call(arguments: ShellCommandArguments, *, platform_shell: bool) ->
         # A variable such as `PATH` can change what each program does.
         reading = reading.model_copy(update={'certain': ()})
     folder = arguments.cwd or '.'
-    paths = dict.fromkeys(str(PurePath(folder, path)) for path in _list_paths(reading))
-    command = CommandAccess(folder=folder, reading=reading, paths=tuple(paths))
+    command = CommandAccess(
+        folder=folder,
+        reading=reading,
+        paths=tuple(dict.fromkeys(str(PurePath(folder, path)) for path in _list_paths(reading))),
+        searched=tuple(dict.fromkeys(str(PurePath(folder, path)) for path in _list_searched(reading))),
+    )
     return CallAccess(complete=reading.possible is not None, commands=(command,))
 
 
@@ -50,14 +56,26 @@ def _list_paths(reading: CommandReading) -> Iterator[str]:
     # A command without words is one that `cd` implies. Its arguments start with the folder of the `cd`.
     words |= dict.fromkeys((argument, False) for item in commands if not item.words for argument in item.arguments)
     for text, is_known in words:
-        # The second text is the value of a word such as `--file=secret/key`.
-        for part in (text, text.partition('=')[2]):
-            path = part if is_known else _find_expanded_folder(part)
+        # A word can hold a path after a sign, such as `--file=a`, `@a`, `HEAD:a` or `type=bind,source=a`.
+        parts = (text, *(text.partition(sign)[2] for sign in '=@:'), *re.split('[=@:,;]', text))
+        for part in dict.fromkeys(parts):
+            path = _find_path(part, is_known=is_known)
             if path and len(path) <= _MAX_PATH_CHARS:
-                yield os.path.expanduser(path)
+                yield path
 
 
-def _find_expanded_folder(text: str) -> str:
-    """Return the known start of a word with an expansion, because the shell adds the other part."""
-    home = re.sub(r'^\$(HOME\b|\{HOME\})', '~', text.strip('\'"'))
-    return get_literal_root(home, '*?[{$`')
+def _list_searched(reading: CommandReading) -> Iterator[str]:
+    for item in reading.possible or ():
+        # The entry with words has the same arguments as the one that `cd` implies.
+        roots = list_search_roots(item) if item.words else ()
+        known = {word.text for word in item.words if word.is_known}
+        for root in roots:
+            path = _find_path(root, is_known=root in known)
+            yield str(PurePath(os.path.expanduser(item.folder or '.'), path))
+
+
+def _find_path(text: str, *, is_known: bool) -> str:
+    """Return the path in a text, or the known start of it, because the shell adds the other part of an expansion."""
+    if home := _HOME.match(text.strip('\'"')):
+        text = f'~{text.strip("'\"")[home.end() :]}'.replace('\\', '/')
+    return os.path.expanduser(text if is_known else get_literal_root(text.strip('\'"'), '*?[{$`'))
