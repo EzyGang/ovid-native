@@ -75,7 +75,7 @@ The [server guide](https://github.com/EzyGang/ovid-core/blob/main/docs/content/a
 ## Choices that you make
 
 - **Tools:** `capabilities` in `agent.py` lists each tool group. Remove a line to remove its tools.
-- **Approvals:** `--approval` selects the mode: `ask` asks before each file change and each command, `write` asks only before the commands, and `yolo` asks for neither. `build_permissions` in `agent.py` denies `git push`, and allows `git status` and the changes in `docs`. A restricted folder asks in each mode. [Control permissions](https://github.com/EzyGang/ovid-core/blob/main/docs/content/guides/control-permissions.md) describes the policy and its limits.
+- **Approvals:** `--approval` selects the mode: `ask` asks before each file change and each command, `write` asks only before the commands, and `yolo` asks for neither. `build_permissions` in `agent.py` denies `git push`, and allows `git status` and the changes of the file tools in `docs`. A restricted folder asks in each mode. [Control permissions](https://github.com/EzyGang/ovid-core/blob/main/docs/content/guides/control-permissions.md) describes the policy and its limits.
 - **Models:** The model `main` answers the user, and the model `explorer` works in the background. `__main__.py` gives both the same model. Select a cheaper one for `explorer`.
 - **Project rules:** `InstructionFilesRequest` in `project.py` lists the names of the rule files. Add the names that your users have.
 - **Summary:** `trigger_ratio` and `keep_tokens` of `CompactionCapability` tell when a summary replaces old messages, and how much stays.
