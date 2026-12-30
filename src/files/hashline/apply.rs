@@ -6,6 +6,7 @@ use ovid_native_core::NormalizedText;
 use crate::files::hashline::types::{
     EditAction, HashlineRegister, HashlineRegisters, ResolvedEdit,
 };
+use crate::files::line_endings::LineEndings;
 use crate::workspace::WorkspaceError;
 
 struct PendingEdit {
@@ -15,12 +16,12 @@ struct PendingEdit {
     trailing_newline: Option<bool>,
 }
 
-/// Returns the new text of a file and fills the registers that its statements cut.
-pub(crate) fn apply_edits(
-    current: &NormalizedText,
+/// Returns the new text of a file with its line endings, and fills the registers that its statements cut.
+pub(crate) fn apply_edits<'t>(
+    current: &'t NormalizedText,
     edits: &[ResolvedEdit],
     registers: &mut HashlineRegisters,
-) -> Result<String, WorkspaceError> {
+) -> Result<(String, LineEndings<'t>), WorkspaceError> {
     let mut trailing_newline = current.source.ends_with('\n');
     let mut lines = (1..=current.count_lines())
         .filter_map(|number| current.get_line(number))
@@ -64,19 +65,22 @@ pub(crate) fn apply_edits(
     // the bodies keep their order.
     pending.reverse();
     pending.sort_by_key(|edit| (Reverse(edit.lines.start), edit.lines.is_empty()));
+    let mut endings = LineEndings::new(current);
     for edit in &pending {
         if edit.lines.end == lines.len()
             && let Some(value) = edit.trailing_newline
         {
             trailing_newline = value;
         }
-        lines.splice(edit.lines.clone(), edit.body.iter().map(String::as_str));
+        let body = edit.body.iter().map(String::as_str).collect::<Vec<_>>();
+        endings.replace_lines(edit.lines.start, &lines[edit.lines.clone()], &body);
+        lines.splice(edit.lines.clone(), body);
     }
     let mut source = lines.join("\n");
     if trailing_newline && !lines.is_empty() {
         source.push('\n');
     }
-    Ok(source)
+    Ok((source, endings))
 }
 
 impl HashlineRegisters {

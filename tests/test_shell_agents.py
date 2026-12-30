@@ -14,6 +14,7 @@ from ovid_core.persistence import InMemoryConversationStore
 from ovid_core.routing.models import ModelRef
 from ovid_core.server import (
     AgentRegistration,
+    ServerConfig,
     ServerEventHub,
     StdioCommandResultResponse,
     allow_parent_process,
@@ -211,6 +212,31 @@ def test_a_client_lists_waits_for_and_cancels_the_background_commands(tmp_path: 
     prompts = [part for message in model.requests[-1] for part in message.parts if isinstance(part, UserPromptPart)]
     assert 'ended: exited, exit code 0' in str(prompts)
     assert 'built' in str(prompts)
+
+
+def test_a_wait_is_longer_than_the_request_limit_of_the_server(tmp_path: Path) -> None:
+    script = 'import time; print("up", flush=True); time.sleep(1.5)'
+    command = shlex.join((sys.executable, '-c', script))
+    model = ScriptedModel(('shell_start', {'command': command, 'wait_seconds': 10}), 'Started.')
+
+    async def scenario(workspace: NativeWorkspaceSession) -> JsonValue:
+        jobs = ShellJobs(workspace=workspace)
+        capability = ShellJobsCapability[None](jobs=jobs, approval=NEVER)
+        agent = await build_shell_agent(model, workspace, capabilities=(capability,))
+        server = create_stdio_server(
+            agents=(AgentRegistration(id='main', description='Main', agent=agent),),
+            commands=build_shell_job_commands(jobs),
+            authorize=allow_parent_process,
+            config=ServerConfig(request_timeout_seconds=0.5),
+        )
+        async with open_stdio_client(server.run) as client:
+            run = await client.run('main', 'Start.')
+            arguments: dict[str, JsonValue] = {'conversation_id': str(run.conversation_id), 'timeout_seconds': 10}
+            waited = await client.run_command('shell-jobs-wait', arguments)
+        await jobs.aclose()
+        return waited
+
+    assert run_in_workspace(tmp_path, scenario) == {'ended': 1, 'running': 0, 'queued_reports': 0}
 
 
 def test_a_server_without_background_commands_answers_the_same_commands(tmp_path: Path) -> None:

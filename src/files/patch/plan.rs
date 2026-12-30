@@ -8,7 +8,7 @@ use ovid_native_core::{
 };
 
 use crate::files::MutationContext;
-use crate::files::patch::unified_diff::apply_unified_diff;
+use crate::files::patch::unified_diff::{AppliedDiff, apply_unified_diff};
 use crate::files::patch::{PatchOperation, PatchOperationKind};
 use crate::workspace::journal::JournalEntry;
 use crate::workspace::workflows::{carry_observation, load_complete_file, load_current};
@@ -152,7 +152,12 @@ impl PatchOperation {
         if self.destination.is_some() {
             authorization.require_complete(&self.path)?;
         }
-        let (source, required, shown) = apply_unified_diff(
+        let AppliedDiff {
+            source,
+            bytes,
+            required,
+            shown,
+        } = apply_unified_diff(
             &current,
             body,
             context.edit_policy.allow_fuzzy_replace,
@@ -160,7 +165,6 @@ impl PatchOperation {
         )?;
         authorization.require_lines(&self.path, &current, &required)?;
         let text = NormalizedText::from_replacement(&source);
-        let bytes = current.serialize_with_current(&text.source);
         let destination = self
             .destination
             .as_deref()

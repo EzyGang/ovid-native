@@ -3,6 +3,7 @@ use std::ops::Range;
 
 use ovid_native_core::{LineRange, NormalizedText, Workspace, compute_sha256};
 
+use crate::files::line_endings::LineEndings;
 use crate::files::text_similarity::find_similar_window;
 use crate::files::{EditPolicy, MutationContext};
 use crate::workspace::change::{LandedChange, build_edit_result, record_change};
@@ -60,13 +61,14 @@ pub(crate) fn replace_text(
     authorization.require_lines(&path, &current, &required)?;
     let text =
         NormalizedText::from_replacement(&apply_replacements(&current.source, &matches, &new));
+    let mut endings = LineEndings::new(&current);
+    for range in matches.iter().rev() {
+        let first_line = current.find_line_number(range.start) - 1;
+        endings.replace_text(first_line, &current.source[range.clone()], &new);
+    }
+    let bytes = endings.serialize(&text.source);
     context.ensure_active()?;
-    replace_path_atomically(
-        &target,
-        &path,
-        &before,
-        &current.serialize_with_current(&text.source),
-    )?;
+    replace_path_atomically(&target, &path, &before, &bytes)?;
 
     let landed = LandedChange {
         path,
@@ -132,7 +134,9 @@ fn find_fuzzy_match(
     let lines = (1..=current.count_lines())
         .filter_map(|number| current.get_line(number))
         .collect::<Vec<_>>();
-    let Some(found) = find_similar_window(&lines, old, policy.fuzzy_replace_threshold) else {
+    // A last line break ends the last line of the old text. It does not start one more line.
+    let old_lines = old.strip_suffix('\n').unwrap_or(old);
+    let Some(found) = find_similar_window(&lines, old_lines, policy.fuzzy_replace_threshold) else {
         return Ok(None);
     };
     if !found.is_unique {
@@ -141,8 +145,10 @@ fn find_fuzzy_match(
         ));
     }
     let first = current.get_line_bounds(found.start + 1);
-    let last = current.get_line_bounds(found.start + old.split('\n').count());
-    Ok(first
-        .zip(last)
-        .map(|(first, last)| (first.start..last.end, found.similarity)))
+    let last = current.get_line_bounds(found.start + old_lines.split('\n').count());
+    let line_break = old.len() - old_lines.len();
+    Ok(first.zip(last).map(|(first, last)| {
+        let end = (last.end + line_break).min(current.source.len());
+        (first.start..end, found.similarity)
+    }))
 }

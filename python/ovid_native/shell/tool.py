@@ -67,8 +67,14 @@ class ShellTool[Deps](WorkspaceTool[Deps, ShellArguments, ToolResult]):
         artifact = (
             None if self._artifacts is None else await self._artifacts.create_artifact(context.run.conversation_id)
         )
-        execution, changed = await self._run(self._build_request(context, arguments, artifact))
-        execution = await redact_execution(execution, artifact, context.redactor)
+        try:
+            execution, changed = await self._run(self._build_request(context, arguments, artifact))
+            execution = await redact_execution(execution, artifact, context.redactor)
+        except BaseException:
+            # The file can have the output with its secrets, and no result names the file.
+            if artifact is not None:
+                artifact.path.unlink(missing_ok=True)
+            raise
 
         is_saved = artifact is not None and execution.artifact_error is None and execution.artifact_bytes > 0
         address = artifact.address if artifact is not None and is_saved else None

@@ -6,8 +6,9 @@ use ovid_native_core::Workspace;
 use ovid_native_process::{ProcessIdentity, read_boot_id, stop_orphans};
 
 use crate::command::CommandError;
+use crate::workspace::remove_if_present;
 
-use super::{HOST, HostRecord, remove_record};
+use super::{HOST, HostRecord};
 
 /// One process that a reap stopped. It holds a prefix of the command digest, never the command.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -62,7 +63,7 @@ pub(crate) fn reap_orphans(workspace: &Workspace) -> Result<ReapReport, CommandE
             }
             stop(&record, &mut report);
         }
-        remove_record(&path).map_err(|error| build_record_error(&error))?;
+        remove_if_present(&path).map_err(|error| build_record_error(&error))?;
     }
     Ok(report)
 }

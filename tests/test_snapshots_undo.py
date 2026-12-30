@@ -13,10 +13,11 @@ from ovid_core.sessions import RunEnd, SessionContext, SessionHookRunner
 from ovid_core.tools import ToolEffect, ToolExecutionContext
 from pytest_mock import MockerFixture
 
+from ovid_native.snapshots.errors import SnapshotError
 from ovid_native.snapshots.git import GitSnapshotStore
 from ovid_native.snapshots.hook import SnapshotHook, can_change_files
 from ovid_native.snapshots.models import RunSnapshot
-from ovid_native.snapshots.undo import UndoPlan, plan_undo, undo_last_turn
+from ovid_native.snapshots.undo import UndoPlan, build_undo_command, plan_undo, undo_last_turn
 
 
 def create_call(source: ToolCallSource = 'ovid', name: str = 'write', effect: ToolEffect | None = None) -> ToolCall:
@@ -105,6 +106,57 @@ def test_undo_restores_all_runs_of_the_last_changed_turn_and_refuses_conflicts_a
         assert (undone.paths, undone.conflicts) == (('note.txt', 'plan.txt'), ())
         assert (note.read_text(), plan.exists()) == ('two\n', False)
         assert {snapshot.run_id for snapshot in records.snapshots} == {older}
+
+    asyncio.run(run())
+
+
+def test_a_cancelled_undo_restores_the_files_and_forgets_the_turn(tmp_path: Path, mocker: MockerFixture) -> None:
+    note = tmp_path / 'project' / 'note.txt'
+    note.parent.mkdir()
+    note.write_text('one\n')
+    records = MemoryRecords()
+    store = GitSnapshotStore(tmp_path / 'store')
+    hook = SnapshotHook[None](store=store, root=note.parent, record=records.record_snapshot)
+    conversation_id, run_id = ConversationId.new(), RunId.new()
+
+    async def run() -> None:
+        await call_tool(hook, conversation_id, run_id, create_call())
+        note.write_text('two\n')
+        await end_run(hook, conversation_id, run_id)
+        restoring, restore = asyncio.Event(), store.restore
+
+        async def restore_slowly(root: Path, snapshot_id: str, paths: tuple[str, ...]) -> tuple[str, ...]:
+            skipped = await restore(root, snapshot_id, paths)
+            restoring.set()
+            await asyncio.sleep(0.05)
+            return skipped
+
+        mocker.patch.object(store, 'restore', restore_slowly)
+        undo = asyncio.create_task(undo_last_turn(hook, records, conversation_id))
+        await restoring.wait()
+        undo.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await undo
+
+    asyncio.run(run())
+
+    assert (note.read_text(), records.snapshots) == ('one\n', [])
+
+
+def test_the_undo_command_gives_the_reason_of_a_failed_snapshot(tmp_path: Path, mocker: MockerFixture) -> None:
+    (tmp_path / 'project').mkdir()
+    records = MemoryRecords()
+    store = GitSnapshotStore(tmp_path / 'store')
+    hook = SnapshotHook[None](store=store, root=tmp_path / 'project', record=records.record_snapshot)
+    conversation_id, run_id = ConversationId.new(), RunId.new()
+    command = build_undo_command(hook, records)
+
+    async def run() -> None:
+        await call_tool(hook, conversation_id, run_id, create_call())
+        await end_run(hook, conversation_id, run_id)
+        mocker.patch.object(store, 'diff', side_effect=SnapshotError('The disk is full'))
+        with pytest.raises(AgentRunError, match='The disk is full'):
+            await command.handler(mocker.Mock(), mocker.Mock(), {'conversation_id': str(conversation_id)})
 
     asyncio.run(run())
 

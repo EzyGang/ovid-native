@@ -1,12 +1,16 @@
-import hashlib
-import os
-import subprocess
-from collections.abc import Callable, Sequence
+import re
+from collections.abc import Callable, Collection, Sequence
 from pathlib import Path
+from threading import Lock
 
 from ovid_native.discovery.programs import find_program
 from ovid_native.execution import run_native
 from ovid_native.snapshots.errors import SnapshotError
+from ovid_native.snapshots.ignore import read_outer_rules
+from ovid_native.snapshots.indexes import prepare_index_folder
+from ovid_native.snapshots.rules import SnapshotRules, find_unknown_paths, read_modes
+from ovid_native.snapshots.runner import GitRunner, build_git_error
+from ovid_native.snapshots.targets import NESTED_REPOSITORY, find_restore_targets, is_covered, is_unreadable
 
 
 DEFAULT_IGNORE_PATTERNS = (
@@ -26,7 +30,8 @@ DEFAULT_IGNORE_PATTERNS = (
 class GitSnapshotStore:
     """Keep the snapshots of many workspaces as commits in one bare repository, apart from the project repository.
 
-    Each workspace has its own ref and its own index, so the stat cache of the index keeps `add -A` incremental.
+    Each workspace has its own ref, and each process has its own index of it, so the stat cache of the index keeps
+    `add -A` incremental. The snapshots of a workspace are one line of commits, so `git gc` keeps all of them.
     A cancelled call waits for its Git process, because a Git process that continues would lock the index of the next
     call.
     """
@@ -42,132 +47,158 @@ class GitSnapshotStore:
         message: str = 'workspace snapshot',
         ref_prefix: str = 'refs/snapshots',
     ) -> None:
-        self._folder = folder
-        self._repository = folder / 'store.git'
+        self._git = GitRunner(folder.resolve(), author_name=author_name, author_email=author_email)
         self._excluded = (folder, *excluded_folders)
         self._ignore_text = ''.join(f'{pattern}\n' for pattern in ignore_patterns)
-        self._author_name = author_name
-        self._author_email = author_email
         self._message = message
         self._ref_prefix = ref_prefix
+        self._lock = Lock()
+        self._rules: dict[Path, str] = {}
 
     def is_available(self, root: Path) -> bool:
         return find_program('git', outside=root) is not None
 
     async def snapshot(self, root: Path) -> str:
-        return await self._run_operation(lambda: self._snapshot_sync(root))
+        return await self._run_operation(root, self._snapshot_sync)
 
     async def diff(self, root: Path, old: str, new: str | None = None) -> tuple[str, ...]:
-        return await self._run_operation(lambda: self._diff_sync(root, old, new))
+        return await self._run_operation(root, lambda workspace: self._diff_sync(workspace, old, new))
 
-    async def restore(self, root: Path, snapshot_id: str, paths: Sequence[str]) -> None:
-        if paths:
-            await self._run_operation(lambda: self._restore_sync(root, snapshot_id, paths))
+    async def restore(self, root: Path, snapshot_id: str, paths: Sequence[str]) -> tuple[str, ...]:
+        if not paths:
+            return ()
 
-    @staticmethod
-    async def _run_operation[Result](operation: Callable[[], Result]) -> Result:
+        return await self._run_operation(root, lambda workspace: self._restore_sync(workspace, snapshot_id, paths))
+
+    async def _run_operation[Result](self, root: Path, operation: Callable[[Path], Result]) -> Result:
+        def run() -> Result:
+            with self._lock:
+                workspace = root.resolve()
+                self._prepare(workspace)
+                return operation(workspace)
+
         try:
-            return await run_native(operation)
+            return await run_native(run)
         except OSError as error:
             raise SnapshotError(f'Snapshot files are not accessible: {error}') from error
 
-    def _snapshot_sync(self, root: Path) -> str:
-        self._add_files(root)
-        tree = self._run_git(root, 'write-tree').strip()
-        commit = self._run_git(root, 'commit-tree', tree, '-m', self._message).strip()
-        self._run_git(root, 'update-ref', f'{self._ref_prefix}/{self._get_workspace_key(root)}', commit)
+    def _prepare(self, root: Path) -> None:
+        self._git.prepare_repository(root, ignore_text=self._ignore_text)
+        folder = self._git.get_index_folder(root)
+        rules = f'{self._ignore_text}{read_outer_rules(root)}'
+        is_new = root not in self._rules or not folder.exists()
+        if is_new:
+            prepare_index_folder(folder)
+        if is_new or self._rules[root] != rules:
+            (folder / 'ignore').write_bytes(rules.encode(errors='surrogateescape'))
+            self._rules[root] = rules
+        if is_new:
+            # Git keeps an ignored file that a former index holds, but the rules can be newer than that index.
+            ignored = self._git.run(root, 'ls-files', '--cached', '--ignored', '--exclude-standard', '-z')
+            self._git.run(root, 'update-index', '--force-remove', '-z', '--stdin', stdin=ignored)
 
-        return commit
+    def _snapshot_sync(self, root: Path) -> str:
+        rules = SnapshotRules(self._rules[root], tuple(sorted(self._add_files(root))))
+        tree = self._git.run(root, 'write-tree').strip()
+        message = f'{self._message}\n\n{rules.render()}'
+        ref = f'{self._ref_prefix}/{self._git.get_workspace_key(root)}'
+        read_last = ('for-each-ref', '--format=%(objectname) %(tree) %(contents)', ref)
+        last = self._git.run(root, *read_last)
+
+        while last.partition(' ')[2].strip() != f'{tree} {message}':
+            previous = last.partition(' ')[0]
+            parents = ('-p', previous) if previous else ()
+            commit = self._git.run(root, 'commit-tree', tree, *parents, '-F', '-', stdin=message).strip()
+            try:
+                # With an empty old value, Git creates the ref only when it does not exist.
+                self._git.run(root, 'update-ref', ref, commit, previous)
+                return commit
+            except SnapshotError:
+                # Another process can add its snapshot at the same time.
+                present = self._git.run(root, *read_last)
+                if present == last:
+                    raise
+                last = present
+
+        return last.partition(' ')[0]
 
     def _diff_sync(self, root: Path, old: str, new: str | None) -> tuple[str, ...]:
-        if new is None:
-            self._add_files(root)
+        """Compare two snapshots, without the files whose state in one of them is unknown."""
+        skipped = self._add_files(root) if new is None else ()
         revisions = ('--cached', '--end-of-options', old) if new is None else ('--end-of-options', old, new)
-        output = self._run_git(root, 'diff', '--name-only', '-z', '--no-renames', *revisions, '--')
+        output = self._git.run(root, 'diff', '--name-status', '-z', '--no-renames', *revisions, '--')
+        fields = output.split('\0')
+        changes = dict(zip(fields[1::2], fields[::2], strict=False))
+        if not changes:
+            return ()
 
-        return tuple(path for path in output.split('\0') if path)
+        unknown = {
+            *skipped,
+            *self._find_unknown(root, old, [path for path, status in changes.items() if status == 'A']),
+        }
+        if new is not None:
+            unknown.update(self._find_unknown(root, new, ()))
 
-    def _restore_sync(self, root: Path, snapshot_id: str, paths: Sequence[str]) -> None:
-        listed = self._run_git(
-            root,
-            *('--literal-pathspecs', 'ls-tree', '-r', '-z', '--name-only', '--end-of-options', snapshot_id),
-            *('--', *paths),
-        )
-        present = {path for path in listed.split('\0') if path}
+        return tuple(path for path in changes if not is_covered(path, unknown))
+
+    def _restore_sync(self, root: Path, snapshot_id: str, paths: Sequence[str]) -> tuple[str, ...]:
+        skipped = self._add_files(root)
+        present = read_modes(self._git.run(root, 'ls-files', '--stage', '-z'))
+        stored = read_modes(self._git.run(root, 'ls-tree', '-r', '-z', '--end-of-options', snapshot_id))
+        unknown = self._find_unknown(root, snapshot_id, [path for path in paths if path not in stored])
+        targets = find_restore_targets(root, paths, stored=stored, present=present, unknown={*skipped, *unknown})
 
         # The removal comes first, because a removed file can have the name of a restored folder, and the reverse.
-        workspace = root.resolve()
-        for path in paths:
-            target = workspace / path
-            # A snapshot holds no file behind a symbolic link, so such a target is a file outside the snapshot.
-            if path not in present and target.parent.is_dir() and target.parent.resolve() == target.parent:
-                target.unlink(missing_ok=True)
+        for path in targets.removed:
+            (root / path).unlink(missing_ok=True)
+        if targets.written:
+            options = ('--pathspec-from-file=-', '--pathspec-file-nul')
+            names = '\0'.join(targets.written)
+            self._git.run(root, '--literal-pathspecs', 'checkout', snapshot_id, *options, stdin=names)
 
-        if present:
-            self._run_git(root, '--literal-pathspecs', 'checkout', snapshot_id, '--', *sorted(present))
+        return targets.skipped
 
-    def _add_files(self, root: Path) -> None:
-        """Bring the index up to date without a Git process in a nested repository.
+    def _find_unknown(self, root: Path, snapshot_id: str, absent: Sequence[str]) -> Collection[str]:
+        return find_unknown_paths(self._git, root, snapshot_id, absent, present_rules=self._rules[root])
+
+    def _add_files(self, root: Path) -> set[str]:
+        """Bring the index up to date, and return the files and folders that Git could not add.
 
         `add` runs `git status` in each nested repository of the index, and that process obeys the configuration of
         the nested repository, with its filters, hooks and file monitor. `update-index` only reads its present commit.
         """
-        workspace = root.resolve()
+        # Without access to the workspace, Git only warns, and the snapshot would be empty.
+        next(root.iterdir(), None)
         folders = (folder.resolve() for folder in self._excluded)
-        excluded = [folder.relative_to(workspace).as_posix() for folder in folders if folder.is_relative_to(workspace)]
-        entries = self._run_git(root, 'ls-files', '--stage', '-z').split('\0')
-        nested = [entry.partition('\t')[2] for entry in entries if entry.startswith('160000 ')]
+        excluded = [folder.relative_to(root).as_posix() for folder in folders if folder.is_relative_to(root)]
+        modes = read_modes(self._git.run(root, 'ls-files', '--stage', '-z'))
+        nested = [path for path, mode in modes.items() if mode == NESTED_REPOSITORY]
+        options = ('--ignore-errors', '--pathspec-from-file=-', '--pathspec-file-nul')
 
-        self._run_git(root, 'add', '-A', '--', '.', *(f':(exclude,literal){path}' for path in (*excluded, *nested)))
+        skipped: set[str] = set()
+        while True:
+            pathspecs = ('.', *(f':(exclude,literal){path}' for path in (*excluded, *nested, *sorted(skipped))))
+            added = self._git.call(root, 'add', '-A', *options, stdin='\0'.join(pathspecs))
+            refused = _find_refused_paths(added.stderr.decode(errors='surrogateescape'))
+            if added.returncode == 0:
+                break
+            # An error that no file explains, for example a full disk, makes the snapshot fail.
+            left = self._git.run(root, 'ls-files', '--others', '--modified', '--exclude-standard', '-z').split('\0')
+            refused.update(path for path in left if is_unreadable(root / path))
+            if refused <= skipped:
+                raise build_git_error(added)
+            skipped |= refused
+
         if nested:
-            self._run_git(root, 'update-index', '--add', '--remove', '--', *nested)
+            self._git.run(root, 'update-index', '--add', '--remove', '-z', '--stdin', stdin='\0'.join(nested))
 
-    @staticmethod
-    def _get_workspace_key(root: Path) -> str:
-        return hashlib.sha256(str(root.resolve()).encode()).hexdigest()[:16]
+        return skipped | refused
 
-    def _run_git(self, root: Path, *arguments: str) -> str:
-        git = find_program('git', outside=root)
-        if git is None:
-            raise SnapshotError('Git is not available')
 
-        self._prepare_repository(git)
-        index = self._folder / 'indexes' / self._get_workspace_key(root)
-
-        return self._run_process(git, root, {'GIT_WORK_TREE': str(root), 'GIT_INDEX_FILE': str(index)}, *arguments)
-
-    def _prepare_repository(self, git: Path) -> None:
-        exclude_file = self._repository / 'info' / 'exclude'
-        for folder in (self._folder, self._folder / 'indexes', exclude_file.parent):
-            folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if not exclude_file.exists() or exclude_file.read_text(encoding='utf-8') != self._ignore_text:
-            exclude_file.write_text(self._ignore_text, encoding='utf-8')
-        if not (self._repository / 'HEAD').exists():
-            self._run_process(git, self._folder, {}, 'init', '-q', '--bare', str(self._repository))
-
-    def _run_process(self, git: Path, cwd: Path, variables: dict[str, str], *arguments: str) -> str:
-        """Run Git with the configuration of the snapshot repository only, and without hooks."""
-        inherited = {name: value for name, value in os.environ.items() if not name.startswith('GIT_')}
-        environment = {
-            **inherited,
-            'GIT_DIR': str(self._repository),
-            'GIT_CONFIG_GLOBAL': os.devnull,
-            'GIT_CONFIG_NOSYSTEM': '1',
-            'GIT_AUTHOR_NAME': self._author_name,
-            'GIT_AUTHOR_EMAIL': self._author_email,
-            'GIT_COMMITTER_NAME': self._author_name,
-            'GIT_COMMITTER_EMAIL': self._author_email,
-            **variables,
-        }
-        completed = subprocess.run(
-            (str(git), '-c', f'core.hooksPath={os.devnull}', *arguments),
-            cwd=cwd,
-            env=environment,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            check=False,
-        )
-        if completed.returncode != 0:
-            raise SnapshotError(f'Git failed: {completed.stderr.decode(errors="replace").strip()}')
-
-        return completed.stdout.decode(errors='surrogateescape')
+def _find_refused_paths(messages: str) -> set[str]:
+    """Find the folders without access, the nested repositories without a commit, and the names that Git refuses."""
+    pattern = (
+        r"^(?:warning: could not open directory|error: invalid path) '(.+?)/?'(?::|$)"
+        r"|^error: '(.+?)/?' does not have a commit checked out$"
+    )
+    return {found[1] or found[2] for found in re.finditer(pattern, messages, re.MULTILINE)}

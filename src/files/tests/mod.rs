@@ -10,9 +10,11 @@ use crate::workspace::{EditResult, WorkspaceError, read_file};
 mod change;
 mod hashline;
 mod hashline_rejection;
+mod line_endings;
 mod observation_carry;
 mod patch_paths;
 mod replace;
+mod staging;
 mod workflow;
 
 fn apply_register_operation(

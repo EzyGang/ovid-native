@@ -5,19 +5,10 @@ from pathlib import Path
 
 import pytest
 from pytest_mock import MockerFixture
+from snapshot_support import read_files, write_files
 
 from ovid_native.snapshots.errors import SnapshotError
 from ovid_native.snapshots.git import DEFAULT_IGNORE_PATTERNS, GitSnapshotStore
-
-
-def write_files(folder: Path, files: dict[str, str]) -> None:
-    for name, content in files.items():
-        (folder / name).parent.mkdir(parents=True, exist_ok=True)
-        (folder / name).write_text(content)
-
-
-def read_files(folder: Path) -> dict[str, str]:
-    return {path.relative_to(folder).as_posix(): path.read_text() for path in folder.rglob('*') if path.is_file()}
 
 
 def test_store_restores_changed_and_created_files(tmp_path: Path) -> None:
@@ -141,13 +132,13 @@ def test_cancelled_snapshot_waits_for_git_and_does_not_block_the_next_one(
     run_process = subprocess.run
 
     def run_after_release(
-        command: tuple[str, ...], *, cwd: Path, env: dict[str, str], stdin: int, capture_output: bool, check: bool
+        command: tuple[str, ...], *, cwd: Path, env: dict[str, str], input: bytes, capture_output: bool, check: bool
     ) -> subprocess.CompletedProcess[bytes]:
         started.set()
         release.wait(timeout=10)
-        return run_process(command, cwd=cwd, env=env, stdin=stdin, capture_output=capture_output, check=check)
+        return run_process(command, cwd=cwd, env=env, input=input, capture_output=capture_output, check=check)
 
-    mocker.patch('ovid_native.snapshots.git.subprocess.run', side_effect=run_after_release)
+    mocker.patch('ovid_native.snapshots.runner.subprocess.run', side_effect=run_after_release)
 
     async def run() -> None:
         task = asyncio.create_task(store.snapshot(project))

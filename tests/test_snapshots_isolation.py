@@ -1,18 +1,13 @@
 import asyncio
 import os
-import subprocess
 from pathlib import Path
 
 import pytest
 from pytest_mock import MockerFixture
+from snapshot_support import run_git
 
 from ovid_native.snapshots.errors import SnapshotError
 from ovid_native.snapshots.git import GitSnapshotStore
-
-
-def run_git(folder: Path, *arguments: str) -> None:
-    identity = ('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid')
-    subprocess.run(('git', *identity, *arguments), cwd=folder, check=True, capture_output=True)
 
 
 def create_repository(folder: Path) -> None:

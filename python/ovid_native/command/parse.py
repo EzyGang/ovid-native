@@ -14,7 +14,7 @@ def parse_command(command: str) -> ParsedCommand:
     """
     ensure_native_compatibility()
     try:
-        commands, compounds, rejected_texts = _native.parse_command_text(command)
+        commands, compounds, rejected_texts, shells = _native.parse_command_text(command)
     except _ERROR_TRANSLATOR.native_errors as error:
         raise _ERROR_TRANSLATOR(error) from error
 
@@ -25,14 +25,22 @@ def parse_command(command: str) -> ParsedCommand:
                 assignments=_convert_words(assignments),
                 redirects=_convert_redirects(redirects),
                 here_texts=_convert_words(here_texts),
+                shell=shell,
+                is_piped=is_piped,
             )
-            for words, assignments, (redirects, here_texts) in commands
+            for words, assignments, (redirects, here_texts), shell, is_piped in commands
         ),
         compounds=tuple(
-            CompoundCommand(kind=kind, redirects=_convert_redirects(redirects), here_texts=_convert_words(here_texts))
-            for kind, (redirects, here_texts) in compounds
+            CompoundCommand(
+                kind=kind,
+                redirects=_convert_redirects(redirects),
+                here_texts=_convert_words(here_texts),
+                assignments=_convert_words(assignments),
+            )
+            for kind, (redirects, here_texts), assignments in compounds
         ),
         rejected_texts=tuple(rejected_texts),
+        shells=tuple(shells),
     )
 
 

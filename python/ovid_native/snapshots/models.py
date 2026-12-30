@@ -32,8 +32,15 @@ class SnapshotStore(Protocol):
 
     @abstractmethod
     async def diff(self, root: Path, old: str, new: str | None = None) -> tuple[str, ...]:
-        """Return the paths that differ between two snapshots. Without `new`, compare with the workspace now."""
+        """Return the paths that differ between two snapshots. Without `new`, compare with the workspace now.
+
+        A file that a snapshot could not hold, for example an ignored file, is not a difference.
+        """
 
     @abstractmethod
-    async def restore(self, root: Path, snapshot_id: str, paths: Sequence[str]) -> None:
-        """Give each path its state in the snapshot. Remove a path that the snapshot does not hold."""
+    async def restore(self, root: Path, snapshot_id: str, paths: Sequence[str]) -> tuple[str, ...] | None:
+        """Give each path its state in the snapshot. Remove a path that did not exist then.
+
+        Return the paths that stay as they are, because the store cannot restore them. `None` tells that it restored
+        all of them. An error before the first change is better than a restore of some paths.
+        """

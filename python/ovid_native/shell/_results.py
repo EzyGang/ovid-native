@@ -1,4 +1,4 @@
-import asyncio
+from functools import partial
 
 from ovid_core.artifacts import Artifact
 from ovid_core.redaction import SecretRedactor
@@ -6,22 +6,29 @@ from ovid_core.tools.models import ToolResult
 from pydantic import JsonValue
 
 from ovid_native.command.models import WorkspaceCommandResult
+from ovid_native.execution import run_native
 from ovid_native.shell.models import OutputLimit, ShellScriptResult
 
 
 async def redact_execution(
     execution: WorkspaceCommandResult, artifact: Artifact | None, redactor: SecretRedactor
 ) -> WorkspaceCommandResult:
-    """Redact the parts of a secret at the omission, and the artifact file that native wrote."""
+    """Redact the parts of a secret at the omission, and the artifact file that native wrote.
+
+    An incomplete artifact file goes away, because the result does not name it.
+    """
     update: dict[str, str] = {}
     if execution.omitted_bytes:
         update = {
             'head': redactor.redact_cut(execution.head, end=True),
             'tail': redactor.redact_cut(execution.tail, start=True),
         }
-    if artifact is not None and execution.artifact_bytes and execution.artifact_error is None:
+    if artifact is not None and execution.artifact_error is not None:
+        artifact.path.unlink(missing_ok=True)
+    elif artifact is not None and execution.artifact_bytes:
         try:
-            await asyncio.to_thread(redactor.redact_file, artifact.path)
+            # A cancelled call waits for the end, so the replacement cannot create the file again after its removal.
+            await run_native(partial(redactor.redact_file, artifact.path))
         except OSError as error:
             artifact.path.unlink(missing_ok=True)
             update['artifact_error'] = str(error)

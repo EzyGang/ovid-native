@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use crate::workspace::workflows::find_edit_span;
 
 /// The counts include the rows that a limit keeps out of `rows`.
@@ -61,14 +63,25 @@ pub(crate) fn compute_file_diff(before: &str, after: &str) -> FileDiff {
 /// Lists the changed rows from top to bottom. The removed rows of one place come before its added rows.
 fn list_changes(old: &[&str], new: &[&str]) -> Vec<(DiffRowKind, usize)> {
     let mut changes = Vec::new();
+    for (removed, added) in list_replaced_rows(old, new) {
+        changes.extend(removed.map(|index| (DiffRowKind::Removed, index)));
+        changes.extend(added.map(|index| (DiffRowKind::Added, index)));
+    }
+    changes
+}
+
+/// Lists each range of old rows with the range of new rows that takes its place, from top to bottom.
+pub(crate) fn list_replaced_rows(old: &[&str], new: &[&str]) -> Vec<(Range<usize>, Range<usize>)> {
+    let mut replaced = Vec::new();
     let (mut next_old, mut next_new) = (0, 0);
     let end = (old.len(), new.len());
     for (kept_old, kept_new) in find_kept_rows(old, new).into_iter().chain([end]) {
-        changes.extend((next_old..kept_old).map(|index| (DiffRowKind::Removed, index)));
-        changes.extend((next_new..kept_new).map(|index| (DiffRowKind::Added, index)));
+        if (next_old, next_new) != (kept_old, kept_new) {
+            replaced.push((next_old..kept_old, next_new..kept_new));
+        }
         (next_old, next_new) = (kept_old + 1, kept_new + 1);
     }
-    changes
+    replaced
 }
 
 /// Pairs the rows that both texts keep, with the greedy algorithm of Myers ("An O(ND) Difference Algorithm").

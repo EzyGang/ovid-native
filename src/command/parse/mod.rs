@@ -24,6 +24,8 @@ pub(crate) struct ParsedCommand {
     pub commands: Vec<SimpleCommand>,
     pub compounds: Vec<CompoundCommand>,
     pub rejected_texts: Vec<String>,
+    /// The parent of each shell. The first entry is the shell of the text.
+    pub shells: Vec<usize>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -31,12 +33,17 @@ pub(crate) struct SimpleCommand {
     pub words: Vec<ShellWord>,
     pub assignments: Vec<ShellWord>,
     pub redirects: Redirects,
+    /// The place in `ParsedCommand::shells` of the shell that runs the command.
+    pub shell: usize,
+    pub is_piped: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct CompoundCommand {
     pub kind: &'static str,
     pub redirects: Redirects,
+    /// Each value of the variable of a `for` loop.
+    pub assignments: Vec<ShellWord>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]

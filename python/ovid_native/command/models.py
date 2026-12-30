@@ -83,6 +83,8 @@ class SimpleCommand(BaseModel):
     assignments: tuple[ShellWord, ...]
     redirects: tuple[FileRedirect, ...]
     here_texts: tuple[ShellWord, ...]
+    shell: int = Field(default=0, description='The place in `ParsedCommand.shells` of the shell that runs the command.')
+    is_piped: bool = Field(default=False, description='The command reads the output of the command before it.')
 
 
 class CompoundCommand(BaseModel):
@@ -101,6 +103,7 @@ class CompoundCommand(BaseModel):
     ]
     redirects: tuple[FileRedirect, ...]
     here_texts: tuple[ShellWord, ...]
+    assignments: tuple[ShellWord, ...] = Field(default=(), description='Each value of the variable of a `for` loop.')
 
 
 class ParsedCommand(BaseModel):
@@ -111,4 +114,9 @@ class ParsedCommand(BaseModel):
     rejected_texts: tuple[str, ...] = Field(
         description='The command substitutions that the parser rejects. The shell accepts one only when the command '
         'changes the shell options first.'
+    )
+    shells: tuple[int, ...] = Field(
+        default=(0,),
+        description='The parent of each shell. The first entry is the shell of the text, and each other entry is a '
+        'subshell, whose changes end with it.',
     )

@@ -105,6 +105,50 @@ fn every_command_that_the_text_can_run_is_listed_in_source_order() {
 }
 
 #[test]
+fn each_command_names_the_shell_that_runs_it_and_whether_a_pipe_gives_its_input() {
+    for (text, expected, shells) in [
+        ("a; { b; } && c", "a0 b0 c0", vec![0]),
+        ("a; (b; (c)); d", "a0 b1 c2 d0", vec![0, 0, 1]),
+        ("a & b", "a1 b0", vec![0, 0]),
+        (
+            "a | b | while c; do d; done; e",
+            "a1 |b2 |c3 |d3 e0",
+            vec![0, 0, 0, 0],
+        ),
+        ("a $(b) <(c); d", "a0 b1 c2 d0", vec![0, 0, 0]),
+        ("coproc x { a; }; b", "a1 b0", vec![0, 0]),
+    ] {
+        let parsed = parse_command(text).expect("text should parse");
+        let commands: Vec<String> = parsed
+            .commands
+            .iter()
+            .map(|command| {
+                let pipe = if command.is_piped { "|" } else { "" };
+                format!("{pipe}{}{}", command.words[0].text, command.shell)
+            })
+            .collect();
+        assert_eq!(
+            (commands.join(" ").as_str(), parsed.shells),
+            (expected, shells),
+            "{text:?}"
+        );
+    }
+}
+
+#[test]
+fn a_loop_lists_each_value_of_its_variable() {
+    let parsed = parse_command("for x in a {b,c} *.d $e; do f; done; for x; do g; done")
+        .expect("text should parse");
+    let values: Vec<String> = parsed
+        .compounds
+        .iter()
+        .map(|compound| format_words(&compound.assignments))
+        .collect();
+
+    assert_eq!(values, ["x=a ?x=b ?x=c ?x=*.d ?x=$e", "?x=$@"]);
+}
+
+#[test]
 fn a_substitution_that_the_parser_rejects_does_not_hide_the_other_commands() {
     let parsed = parse_command("a $(b | | c); d").expect("text should parse");
 

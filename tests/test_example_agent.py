@@ -1,19 +1,23 @@
 import asyncio
+import contextlib
 import os
 import subprocess
 import sys
+from functools import partial
 from pathlib import Path
 
 import pytest
 from command_support import build_python_command
-from example_client import EXAMPLES, open_client, open_process
+from example_client import CONFIG, EXAMPLES, open_client, open_process
 from git_support import HostileRepository, isolate_git
 from ovid_core.messages import AgentMessage, ToolReturnPart
 from ovid_core.permissions import ApprovalMode
-from ovid_core.testing import ScriptedModel
+from ovid_core.testing import ScriptedModel, open_stdio_client
 from ovid_core.tools import ToolCallApproved, ToolCallDenied
 from pydantic import JsonValue
 from pytest_mock import MockerFixture
+
+from coding_agent.server import serve
 
 
 # Each run of 6 characters occurs one time, so a test can find each part that a cut leaves.
@@ -107,9 +111,27 @@ def test_edit_waits_for_the_approval_and_undo_restores_each_file_of_the_turn(tmp
             assert (app.read_text(), notes.exists()) == ('limit = 1\n', False)
 
             nothing = await client.run_command('undo', undo)
-            assert nothing == {'snapshot_id': None, 'paths': [], 'conflicts': []}
+            assert nothing == {'snapshot_id': None, 'paths': [], 'conflicts': [], 'backup_id': None, 'skipped': []}
 
     asyncio.run(scenario())
+
+
+def test_undo_works_with_a_relative_project_folder(tmp_path: Path, project: Path) -> None:
+    model = ScriptedModel(('write', {'path': 'notes.txt', 'content': 'new\n'}, 'write-1'), 'Done.')
+    start = partial(serve, Path('project'), state=Path('state'), config=CONFIG, mode='yolo', model_factory=model)
+
+    async def scenario() -> None:
+        async with open_stdio_client(start) as client:
+            result = await client.run('coding', 'Write a note.')
+            assert (project / 'notes.txt').read_text() == 'new\n'
+            undone = await client.run_command('undo', {'conversation_id': str(result.conversation_id)})
+            assert isinstance(undone, dict)
+            assert undone['paths'] == ['notes.txt']
+
+    with contextlib.chdir(tmp_path):
+        asyncio.run(scenario())
+
+    assert not (project / 'notes.txt').exists()
 
 
 def test_denied_command_does_not_run(tmp_path: Path, project: Path) -> None:

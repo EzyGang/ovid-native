@@ -8,6 +8,7 @@ from ovid_native.files.edit_modes import EditModeState
 from ovid_native.files.edit_tools import build_tool_edit_result
 from ovid_native.files.models import WorkspaceFilesToolResult, WorkspaceWriteRequest
 from ovid_native.files.script_results import EditScriptResult
+from ovid_native.files.secret_labels import reject_secret_labels
 from ovid_native.files.written_paths import describe_written_files
 from ovid_native.workspace.evidence import capture_source_presentation
 from ovid_native.workspace.models import WorkspaceFilesProvider
@@ -56,6 +57,7 @@ class WriteTool[Deps](WorkspaceTool[Deps, WorkspaceWriteRequest, WorkspaceFilesT
         context: ToolExecutionContext[Deps],
         arguments: WorkspaceWriteRequest,
     ) -> WorkspaceFilesToolResult:
+        await reject_secret_labels(context.redactor, self._provider, arguments)
         written = await self._provider.write_file(arguments)
         selection = self._state.current
         presentation = capture_source_presentation(selection.mode, selection.generation)

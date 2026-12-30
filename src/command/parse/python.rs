@@ -7,9 +7,9 @@ use crate::command::python::to_python_error;
 use crate::python_boundary::native_tuples;
 
 native_tuples! {
-    ParsedCommand { commands, compounds, rejected_texts }
-    SimpleCommand { words, assignments, redirects }
-    CompoundCommand { kind, redirects }
+    ParsedCommand { commands, compounds, rejected_texts, shells }
+    SimpleCommand { words, assignments, redirects, shell, is_piped }
+    CompoundCommand { kind, redirects, assignments }
     Redirects { files, here_texts }
     ShellWord {
         text,

@@ -8,6 +8,7 @@ use ovid_native_core::Workspace;
 use tempfile::TempDir;
 
 use super::{build_request, create_workspace};
+use crate::command::output::OutputArtifact;
 use crate::command::{CommandError, execute};
 
 struct DetachedSleeper {
@@ -96,6 +97,38 @@ fn command_cancellation_ends_the_wait_for_held_output_within_100_ms() {
     assert!(ended.exists());
     assert!(matches!(result, Err(CommandError::Cancelled)), "{result:?}");
     assert!(latency <= Duration::from_millis(100), "{latency:?}");
+}
+
+#[test]
+fn command_cancellation_ends_the_artifact_file_while_a_detached_process_prints() {
+    let (temporary, workspace, _sleeper) = create_sleeper_workspace();
+    let artifact = temporary.path().join("output.txt");
+    let mut request = build_request(
+        "python3 -c 'import os, time; from pathlib import Path\n\
+         if os.fork(): os._exit(0)\n\
+         os.setsid(); Path(\"sleeper.pid\").write_text(str(os.getpid()))\n\
+         for _ in range(3000): os.write(1, b\"x\" * 1000); time.sleep(0.01)' &\n\
+         sleep 30",
+    );
+    request.max_output_bytes = 10;
+    request.artifact = Some(OutputArtifact {
+        path: artifact.clone(),
+        max_bytes: 1 << 20,
+    });
+    let cancellation = request.cancellation.clone();
+    let worker = thread::spawn(move || execute(&workspace, request));
+    let waited = Instant::now();
+    while !artifact.exists() && waited.elapsed() < Duration::from_secs(10) {
+        thread::sleep(Duration::from_millis(1));
+    }
+
+    cancellation.cancel();
+    let result = worker.join().expect("command worker should join");
+    let size = fs::metadata(&artifact).expect("artifact").len();
+    thread::sleep(Duration::from_millis(200));
+
+    assert!(matches!(result, Err(CommandError::Cancelled)), "{result:?}");
+    assert_eq!(fs::metadata(&artifact).expect("artifact").len(), size);
 }
 
 fn create_sleeper_workspace() -> (TempDir, Workspace, DetachedSleeper) {

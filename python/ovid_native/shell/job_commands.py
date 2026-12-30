@@ -59,12 +59,13 @@ def build_shell_job_commands(jobs: ShellJobs | None, *, prefix: str = 'shell-job
             handler=build_command_handler(CancelArguments[str], partial(_cancel_jobs, jobs)),
             concurrent=True,
         ),
-        # The timeout argument bounds the wait, and it can be longer than the default command deadline.
+        # The timeout argument bounds the wait, and it can be longer than each limit of the server.
         register_command(
             command_id=f'{prefix}-wait',
             description='Wait until every background command of a conversation has ended or used its wait time',
             handler=build_command_handler(ShellJobsWaitArguments, partial(_wait_for_jobs, jobs)),
             timeout_seconds=None,
+            request_timeout=False,
         ),
     )
 

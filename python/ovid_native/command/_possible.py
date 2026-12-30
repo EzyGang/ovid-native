@@ -1,9 +1,10 @@
 import re
 from collections.abc import Iterator, Sequence
-from itertools import dropwhile, takewhile
+from itertools import dropwhile
 
 from ovid_core.tools.commands import FileRedirect, PossibleCommand, ShellWord, get_program
 
+from ovid_native.command._folders import Starts, get_known_folder, join_path, track_folders
 from ovid_native.command._launchers import (
     FIND_COMMANDS,
     find_launched_words,
@@ -12,7 +13,10 @@ from ovid_native.command._launchers import (
     is_assignment,
     is_find,
     is_shell,
+    split_find_words,
 )
+from ovid_native.command._variables import Variables, add_variables, expand_commands
+from ovid_native.command._windows import WINDOWS_SHELLS
 from ovid_native.command.errors import CommandConfigurationError, CommandParseLimitError, CommandSyntaxError
 from ovid_native.command.models import ParsedCommand, SimpleCommand
 from ovid_native.command.parse import parse_command
@@ -30,83 +34,116 @@ def parse_accepted_text(text: str) -> ParsedCommand | None:
 
 
 def list_possible_commands(
-    text: str, parsed: ParsedCommand | None, depth: int = 0, *, platform_shell: bool = False
+    text: str,
+    parsed: ParsedCommand | None,
+    variables: Variables,
+    *,
+    depth: int = 0,
+    folder: str = '',
+    platform_shell: bool = False,
 ) -> list[PossibleCommand]:
     """Return the complete text and each command that the text can run, at each depth.
 
+    `variables` holds the values that the text gets from outside, and `folder` is the folder where it starts.
     A `CommandError` means that nobody can tell what the text runs.
     """
-    whole = PossibleCommand(texts=(' '.join(text.split()),), program='', arguments=())
+    whole = _build_text(text, folder)
     if parsed is None:
         # The shell rejects the text too, so the raw parts only have to catch a command that runs anyway.
         return [whole, *_split_raw(text)]
 
-    starts = [_list_starts(simple.words) for simple in parsed.commands]
-    found = [whole, *_build_commands(parsed.commands, starts)]
-    found.extend(
-        _build_command((), (), redirects=compound.redirects) for compound in parsed.compounds if compound.redirects
-    )
+    written = (*_list_compounds(parsed), *parsed.commands)
+    variables = add_variables(written, variables)
+    found, payloads = [whole], dict[tuple[str, str], None]()
+    for commands in expand_commands(written, variables):
+        starts = [_list_starts(simple.words) for simple in commands]
+        folders = track_folders(commands, parsed.shells, starts, folder)
+        found.extend(_build_commands(written, commands, starts, folders))
+        payloads |= dict.fromkeys(_list_payloads(commands, starts, folders))
     found.extend(command for rejected in parsed.rejected_texts for command in _split_raw(rejected))
     # The shell of the platform reads a text in another way, and `shopt` changes how the shell reads a later text.
     if platform_shell or any(command.program == 'shopt' for command in found):
         found.extend(_split_raw(text))
-    payloads = [payload for payload in dict.fromkeys(_list_payloads(parsed, starts)) if payload.strip()]
     if payloads and depth == 3:
         raise CommandParseLimitError('the command is nested too deeply for a check')
-    for payload in payloads:
-        found.extend(list_possible_commands(payload, parse_accepted_text(payload), depth + 1))
-    return found
+    for payload, start in payloads:
+        inner = parse_accepted_text(payload)
+        found.extend(list_possible_commands(payload, inner, variables, depth=depth + 1, folder=start))
+    return list(dict.fromkeys(found))
+
+
+def _list_compounds(parsed: ParsedCommand) -> Iterator[SimpleCommand]:
+    """Return each loop and group that opens a file or sets a variable, as a command without a program."""
+    for item in parsed.compounds:
+        if item.assignments or item.redirects or item.here_texts:
+            yield SimpleCommand(
+                words=(), assignments=item.assignments, redirects=item.redirects, here_texts=item.here_texts
+            )
+
+
+def _build_text(text: str, folder: str) -> PossibleCommand:
+    return PossibleCommand(texts=(' '.join(text.split()),), program='', arguments=(), folder=get_known_folder(folder))
 
 
 def _split_raw(text: str) -> Iterator[PossibleCommand]:
-    for part in re.split(r'[\n;|&()`]', text):
+    # A `{` as a word of its own starts a block of PowerShell.
+    for part in re.split(r'[\n;|&()`]|(?<!\S)[{}](?!\S)', text):
         texts = part.split()
         words = tuple(ShellWord(text=text, expansion='other') for text in texts)
         for start in _list_starts(tuple(ShellWord(text=text, expansion='none') for text in texts)):
             yield _build_command(words, start)
 
 
-def _build_commands(commands: Sequence[SimpleCommand], starts: list[list[_Words]]) -> Iterator[PossibleCommand]:
-    folder = ''
-    for index, (simple, programs) in enumerate(zip(commands, starts, strict=True)):
+def _build_commands(
+    written: Sequence[SimpleCommand], commands: Sequence[SimpleCommand], starts: Starts, folders: list[str]
+) -> Iterator[PossibleCommand]:
+    """Return the entries of each command. `commands` holds the `written` commands with the values of variables."""
+    for index, (simple, programs, folder) in enumerate(zip(commands, starts, folders, strict=True)):
+        if simple is not written[index]:
+            yield _build_text(' '.join(_get_texts(written[index].words)), folder)
         words = (*simple.assignments, *simple.words)
+        has_input = simple.is_piped or bool(simple.here_texts)
         for start in programs or [()]:
-            yield _build_command(words, start, redirects=simple.redirects)
+            yield _build_command(words, start, redirects=simple.redirects, folder=folder, has_input=has_input)
         if inputs := _list_inputs(simple, commands[max(index - 1, 0) : index], programs):
-            yield from (_build_command(words, start) for start in _list_starts((*simple.words, *inputs)))
+            for start in _list_starts((*simple.words, *inputs)):
+                yield _build_command((*words, *inputs), start, folder=folder, has_input=has_input)
         if folder:
-            targets = [
-                part
-                for redirect in simple.redirects
-                for part in (redirect.operator, _join_path(folder, redirect.target.text))
-            ]
+            targets = _list_targets(simple.redirects, folder)
             for start in programs or [()]:
-                arguments = (*(_join_path(folder, word.text) for word in start[1:]), *targets)
+                arguments = (*(join_path(folder, word.text) for word in start[1:]), *targets)
                 yield PossibleCommand(
                     texts=(), program=get_program(start[0].text) if start else '', arguments=arguments
                 )
-        change = next((start for start in programs if get_program(start[0].text) in ('cd', 'pushd')), None)
-        if change is not None:
-            target = next((word.text for word in change[1:] if not word.text.startswith('-')), None)
-            folder = _join_path(folder, target) if target else '' if change[1:] else '~'
 
 
-def _build_command(words: _Words, start: _Words, *, redirects: tuple[FileRedirect, ...] = ()) -> PossibleCommand:
-    targets = tuple(part for redirect in redirects for part in (redirect.operator, redirect.target.text))
+def _list_targets(redirects: Sequence[FileRedirect], folder: str = '') -> tuple[str, ...]:
+    return tuple(
+        part for redirect in redirects for part in (redirect.operator, join_path(folder, redirect.target.text))
+    )
+
+
+def _build_command(
+    words: _Words,
+    start: _Words,
+    *,
+    redirects: tuple[FileRedirect, ...] = (),
+    folder: str | None = None,
+    has_input: bool = False,
+) -> PossibleCommand:
+    targets = _list_targets(redirects)
     return PossibleCommand(
         texts=(' '.join((*_get_texts(words), *targets)), ' '.join((*_get_texts(start), *targets))),
         program=get_program(start[0].text) if start else '',
         arguments=(*_get_texts(start[1:]), *targets),
         words=words,
         redirects=redirects,
+        folder=None if folder is None else get_known_folder(folder),
+        has_input=has_input,
     )
 
 
-def _join_path(folder: str, path: str) -> str:
-    return f'{folder}/{path}' if folder and path[:1] not in ('/', '~', '$', '%', '-') else path
-
-
-def _list_inputs(simple: SimpleCommand, previous: Sequence[SimpleCommand], programs: list[_Words]) -> _Words:
+def _list_inputs(simple: SimpleCommand, previous: Sequence[SimpleCommand], programs: Sequence[_Words]) -> _Words:
     """Return the arguments that `xargs` reads from a here-text or from an `echo` before it."""
     if not any(get_program(start[0].text) in ('xargs', 'gxargs', 'parallel', 'gparallel') for start in programs):
         return ()
@@ -156,9 +193,7 @@ def _list_launched(words: _Words) -> Iterator[_Words]:
 
 def _list_find_commands(words: _Words) -> Iterator[_Words]:
     """Return the commands of `find`, and what they do to the search folders when no test limits the found files."""
-    rest = tuple(dropwhile(lambda word: re.fullmatch(r'-[HLPEXdsx]+|-O\d', word.text), words))
-    roots = tuple(takewhile(lambda word: word.text[:1] not in ('-', '(', '!'), rest))
-    rest = rest[len(roots) :]
+    roots, rest = split_find_words(words)
     commands, tests, index = list[_Words](), list[str](), 0
     while index < len(rest):
         test, index = rest[index].text, index + 1
@@ -192,11 +227,19 @@ def _has_limiting_test(tests: list[str]) -> bool:
     )
 
 
-def _list_payloads(parsed: ParsedCommand, starts: list[list[_Words]]) -> Iterator[str]:
-    for start in (start for programs in starts for start in programs):
-        yield from get_payloads(start)
-    if any(is_shell(word.text) for simple in parsed.commands for word in simple.words):
-        yield from (text.text for command in (*parsed.commands, *parsed.compounds) for text in command.here_texts)
+def _list_payloads(commands: Sequence[SimpleCommand], starts: Starts, folders: list[str]) -> Iterator[tuple[str, str]]:
+    """Return each text that a program in the commands runs, and the folder where it starts."""
+    texts = [
+        (text, folder)
+        for programs, folder in zip(starts, folders, strict=True)
+        for start in programs
+        for text in get_payloads(start)
+    ]
+    words = [word.text for simple in commands for word in simple.words]
+    if any(is_shell(text) or get_program(text) in WINDOWS_SHELLS for text in words):
+        inputs = zip(commands, folders, strict=True)
+        texts += [(text.text, folder) for command, folder in inputs for text in command.here_texts]
+    yield from ((text, folder) for text, folder in texts if text.strip())
 
 
 def _get_texts(words: _Words) -> tuple[str, ...]:
