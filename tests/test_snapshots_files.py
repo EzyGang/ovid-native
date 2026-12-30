@@ -12,7 +12,7 @@ from ovid_core.hooks import ToolCall
 from ovid_core.runtime import ConversationId, RunContext, RunId
 from ovid_core.tools import ToolEffect, ToolExecutionContext
 from pytest_mock import MockerFixture
-from snapshot_support import build_run, list_snapshot, read_files, run_git, write_files
+from snapshot_support import build_run, list_snapshot, prevent_reads, read_files, run_git, write_files
 
 from ovid_native.snapshots.errors import SnapshotError
 from ovid_native.snapshots.git import GitSnapshotStore
@@ -44,11 +44,30 @@ def test_no_command_line_grows_with_the_number_of_files(tmp_path: Path, mocker: 
     assert max(lengths) < 2000
 
 
+def test_snapshot_skips_a_name_and_a_repository_that_git_refuses(tmp_path: Path) -> None:
+    project, state = tmp_path / 'project', tmp_path / 'store'
+    # Git refuses the name `git~1` on each system, the same as it refuses `NUL` on Windows.
+    write_files(project, {'a.txt': 'one\n', 'git~1': 'one\n', 'empty-clone/x': 'one\n', 'gone': 'one\n'})
+    run_git(project / 'empty-clone', 'init', '-q')
+    store = GitSnapshotStore(state)
+
+    async def run() -> tuple[str, ...]:
+        await store.snapshot(project)
+        (project / 'gone').unlink()
+        before = await store.snapshot(project)
+        assert list_snapshot(state, before) == ['a.txt']
+        write_files(project, {'a.txt': 'two\n', 'git~1': 'two\n'})
+        plan = await plan_undo(store, root=project, snapshots=build_run(before, await store.snapshot(project)))
+        return (await apply_undo(store, root=project, plan=plan)).paths
+
+    assert asyncio.run(run()) == ('a.txt',)
+    assert ((project / 'a.txt').read_text(), (project / 'git~1').read_text()) == ('one\n', 'two\n')
+
+
 @needs_permission_bits
 def test_snapshot_skips_what_git_cannot_add_and_an_undo_does_not_touch_it(tmp_path: Path) -> None:
     project, state = tmp_path / 'project', tmp_path / 'store'
-    # Git refuses the name `git~1` on each system, the same as it refuses `NUL` on Windows.
-    write_files(project, {'a.txt': 'one\n', 'was-open': 'one\n', 'closed': 'one\n', 'dir/x': 'one\n', 'git~1': 'one\n'})
+    write_files(project, {'a.txt': 'one\n', 'was-open': 'one\n', 'closed': 'one\n', 'dir/x': 'one\n'})
     write_files(project, {'empty-clone/x': 'one\n', 'gone': 'one\n'})
     run_git(project / 'empty-clone', 'init', '-q')
     os.mkfifo(project / 'pipe')
@@ -84,13 +103,11 @@ def test_snapshot_skips_what_git_cannot_add_and_an_undo_does_not_touch_it(tmp_pa
         'closed': 'two\n',
         'dir/x': 'one\n',
         'dir/y': 'two\n',
-        'git~1': 'one\n',
         'unlisted/x': 'one\n',
     }
 
 
-@needs_permission_bits
-def test_undo_leaves_a_changed_file_that_lost_its_read_permission(tmp_path: Path) -> None:
+def test_undo_leaves_a_changed_file_that_nobody_can_read_now(tmp_path: Path) -> None:
     project, state = tmp_path / 'project', tmp_path / 'store'
     write_files(project, {'a.txt': 'one\n', 'b.txt': 'one\n'})
     store = GitSnapshotStore(state)
@@ -99,23 +116,23 @@ def test_undo_leaves_a_changed_file_that_lost_its_read_permission(tmp_path: Path
         before = await store.snapshot(project)
         write_files(project, {'a.txt': 'two\n', 'b.txt': 'two\n'})
         after = await store.snapshot(project)
-        (project / 'b.txt').chmod(0)
-        assert list_snapshot(state, await store.snapshot(project)) == ['a.txt', 'b.txt']
-        plan = await plan_undo(store, root=project, snapshots=build_run(before, after))
-        assert (plan.paths, plan.conflicts) == (('a.txt', 'b.txt'), ())
-        assert (await apply_undo(store, root=project, plan=plan)).skipped == ('b.txt',)
-        (project / 'b.txt').chmod(0o600)
+        # With another time, Git reads the file again.
+        os.utime(project / 'b.txt', (1, 1))
+        with prevent_reads(project / 'b.txt'):
+            assert list_snapshot(state, await store.snapshot(project)) == ['a.txt', 'b.txt']
+            plan = await plan_undo(store, root=project, snapshots=build_run(before, after))
+            assert (plan.paths, plan.conflicts) == (('a.txt', 'b.txt'), ())
+            assert (await apply_undo(store, root=project, plan=plan)).skipped == ('b.txt',)
 
     asyncio.run(run())
 
     assert read_files(project) == {'a.txt': 'one\n', 'b.txt': 'two\n'}
 
 
-@needs_permission_bits
-def test_a_store_without_write_access_denies_the_tool_call_with_the_reason(
+def test_a_store_that_git_cannot_write_denies_the_tool_call_with_the_reason(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
-    project, objects = tmp_path / 'project', tmp_path / 'store' / 'store.git' / 'objects'
+    project = tmp_path / 'project'
     write_files(project, {'a.txt': 'one\n'})
     store = GitSnapshotStore(tmp_path / 'store')
     hook = SnapshotHook[None](store=store, root=project, record=mocker.AsyncMock())
@@ -127,15 +144,11 @@ def test_a_store_without_write_access_denies_the_tool_call_with_the_reason(
     async def run() -> None:
         await store.snapshot(project)
         write_files(project, {'b.txt': 'new\n'})
-        folders = [objects, *(folder for folder in objects.iterdir() if folder.is_dir())]
-        for folder in folders:
-            folder.chmod(0o500)
-        try:
-            with pytest.raises(ToolExecutionError, match='snapshot of the workspace failed. .*insufficient permission'):
-                await hook.handle_tool_start(context, call)
-        finally:
-            for folder in folders:
-                folder.chmod(0o700)
+        (project / 'a.txt').unlink()
+        (index,) = (tmp_path / 'store' / 'indexes').glob('*/index')
+        index.with_name('index.lock').touch()
+        with pytest.raises(ToolExecutionError, match='snapshot of the workspace failed. .*index.lock'):
+            await hook.handle_tool_start(context, call)
 
     asyncio.run(run())
 

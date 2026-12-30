@@ -1,4 +1,8 @@
+import ctypes
 import subprocess
+import sys
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 
 from ovid_core.runtime import ConversationId, RunId
@@ -16,6 +20,27 @@ def read_files(folder: Path) -> dict[str, str]:
     files = (path for path in folder.rglob('*') if path.is_file() and '.git' not in path.parts)
 
     return {path.relative_to(folder).as_posix(): path.read_text() for path in files}
+
+
+@contextmanager
+def prevent_reads(path: Path) -> Generator[None]:
+    """Make a file unreadable. On Windows, an open handle that shares nothing does this, the same as a busy program."""
+    if sys.platform == 'win32':
+        kernel = ctypes.windll.kernel32
+        kernel.CreateFileW.restype = ctypes.c_void_p
+        handle = kernel.CreateFileW(str(path), 0x80000000, 0, None, 3, 0, None)
+        assert handle != ctypes.c_void_p(-1).value
+        try:
+            yield
+        finally:
+            kernel.CloseHandle(ctypes.c_void_p(handle))
+        return
+
+    path.chmod(0)
+    try:
+        yield
+    finally:
+        path.chmod(0o600)
 
 
 def run_git(folder: Path, *arguments: str) -> str:

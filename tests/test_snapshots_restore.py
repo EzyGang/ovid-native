@@ -6,14 +6,12 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
+from pytest_mock import MockerFixture
 from snapshot_support import build_run, create_clone, read_files, run_git, write_files
 
 from ovid_native.snapshots.errors import SnapshotError
 from ovid_native.snapshots.git import GitSnapshotStore
 from ovid_native.snapshots.undo import UndoPlan, apply_undo, plan_redo, plan_undo
-
-
-needs_permission_bits = pytest.mark.skipif(os.name == 'nt', reason='Windows folders have no permission bits')
 
 
 def test_undo_restores_the_files_and_names_the_repository_that_the_turn_cloned(tmp_path: Path) -> None:
@@ -57,29 +55,41 @@ def test_undo_keeps_the_files_of_a_repository_that_lost_its_git_folder(tmp_path:
     assert read_files(project) == {'vendor/library.txt': 'one\n'}
 
 
+def test_restore_skips_a_path_that_another_file_blocks(tmp_path: Path) -> None:
+    project = tmp_path / 'project'
+    write_files(project, {'.gitignore': '*.key\n', 'a': 'one\n', 'b/x': 'one\n'})
+    store = GitSnapshotStore(tmp_path / 'store')
+
+    async def run() -> tuple[str, ...]:
+        before = await store.snapshot(project)
+        for name in ('a', 'b'):
+            (project / name).rename(tmp_path / name)
+        write_files(project, {'a/new': 'new\n', 'a/private.key': 'mine\n', 'b': 'mine\n'})
+        return await store.restore(project, before, ('a', 'a/new', 'b/x'))
+
+    assert asyncio.run(run()) == ('a', 'b/x')
+    assert read_files(project) == {'.gitignore': '*.key\n', 'a/private.key': 'mine\n', 'b': 'mine\n'}
+
+
 @pytest.mark.skipif(os.name == 'nt', reason='Windows needs a privilege to create a symlink')
-def test_restore_skips_a_path_that_another_file_or_link_blocks(tmp_path: Path) -> None:
+def test_restore_replaces_a_link_and_writes_nothing_behind_one(tmp_path: Path) -> None:
     project, outside = tmp_path / 'project', tmp_path / 'outside'
-    write_files(project, {'.gitignore': '*.key\n', 'a': 'one\n', 'b/x': 'one\n', 'c/x': 'one\n', 'd': 'one\n'})
+    write_files(project, {'c/x': 'one\n', 'd': 'one\n'})
     write_files(outside, {'x': 'mine\n'})
     store = GitSnapshotStore(tmp_path / 'store')
 
     async def run() -> tuple[str, ...]:
         before = await store.snapshot(project)
-        for name in ('a', 'b', 'c', 'd'):
+        for name in ('c', 'd'):
             (project / name).rename(tmp_path / name)
-        write_files(project, {'a/new': 'new\n', 'a/private.key': 'mine\n', 'b': 'mine\n'})
         (project / 'c').symlink_to(outside, target_is_directory=True)
         (project / 'd').symlink_to(outside / 'x')
-        return await store.restore(project, before, ('a', 'a/new', 'b/x', 'c/x', 'd'))
+        return await store.restore(project, before, ('c/x', 'd'))
 
-    skipped = asyncio.run(run())
-
-    assert skipped == ('a', 'b/x', 'c/x')
+    assert asyncio.run(run()) == ('c/x',)
     assert read_files(outside) == {'x': 'mine\n'}
     assert not (project / 'd').is_symlink()
-    files = {name: content for name, content in read_files(project).items() if name != 'c/x'}
-    assert files == {'.gitignore': '*.key\n', 'a/private.key': 'mine\n', 'b': 'mine\n', 'd': 'one\n'}
+    assert (project / 'd').read_text() == 'one\n'
 
 
 def test_restore_keeps_a_file_that_the_store_cannot_hold_now(tmp_path: Path) -> None:
@@ -98,8 +108,7 @@ def test_restore_keeps_a_file_that_the_store_cannot_hold_now(tmp_path: Path) -> 
     assert (project / 'config.txt').read_text() == 'mine\n'
 
 
-@needs_permission_bits
-def test_restore_changes_no_file_when_a_folder_is_not_writable(tmp_path: Path) -> None:
+def test_restore_changes_no_file_when_a_folder_is_not_writable(tmp_path: Path, mocker: MockerFixture) -> None:
     project = tmp_path / 'project'
     write_files(project, {'a.txt': 'one\n', 'locked/b.txt': 'one\n'})
     store = GitSnapshotStore(tmp_path / 'store')
@@ -108,12 +117,9 @@ def test_restore_changes_no_file_when_a_folder_is_not_writable(tmp_path: Path) -
         before = await store.snapshot(project)
         write_files(project, {'a.txt': 'two\n', 'locked/b.txt': 'two\n', 'new.txt': 'new\n'})
         plan = await plan_undo(store, root=project, snapshots=build_run(before, await store.snapshot(project)))
-        (project / 'locked').chmod(0o500)
-        try:
-            with pytest.raises(SnapshotError, match='this folder is not writable: .*locked'):
-                await apply_undo(store, root=project, plan=plan)
-        finally:
-            (project / 'locked').chmod(0o700)
+        mocker.patch.object(os, 'access', side_effect=lambda path, mode: Path(path).name != 'locked')
+        with pytest.raises(SnapshotError, match='this folder is not writable: .*locked'):
+            await apply_undo(store, root=project, plan=plan)
 
     asyncio.run(run())
 

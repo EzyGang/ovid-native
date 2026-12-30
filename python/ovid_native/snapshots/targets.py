@@ -85,7 +85,6 @@ def _is_blocked(root: Path, path: str, removed: Collection[str]) -> bool:
         return True
 
     target = root / path
-    if target.is_symlink():
-        return False
-    entries = (Path(folder, name) for folder, names, files in os.walk(target) for name in (*names, *files))
+    tree = () if target.is_symlink() else os.walk(target)
+    entries = (Path(folder, name) for folder, names, files in tree for name in (*names, *files))
     return any(_is_file(entry) and entry.relative_to(root).as_posix() not in removed for entry in entries)

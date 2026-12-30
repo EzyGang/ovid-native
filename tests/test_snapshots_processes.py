@@ -118,7 +118,6 @@ def test_a_snapshot_follows_the_ref_that_another_process_moved(tmp_path: Path, m
     assert run_git(state / 'store.git', 'rev-list', last).split() == [last, *moved, first]
 
 
-@pytest.mark.skipif(os.name == 'nt', reason='Windows folders have no permission bits')
 def test_a_ref_that_git_cannot_write_makes_the_snapshot_fail(tmp_path: Path) -> None:
     project, state = tmp_path / 'project', tmp_path / 'store'
     write_files(project, {'a.txt': 'one\n'})
@@ -127,13 +126,10 @@ def test_a_ref_that_git_cannot_write_makes_the_snapshot_fail(tmp_path: Path) -> 
     async def run() -> None:
         await store.snapshot(project)
         write_files(project, {'a.txt': 'two\n'})
-        refs = state / 'store.git' / 'refs' / 'snapshots'
-        refs.chmod(0o500)
-        try:
-            with pytest.raises(SnapshotError, match='Git failed'):
-                await store.snapshot(project)
-        finally:
-            refs.chmod(0o700)
+        (ref,) = (state / 'store.git' / 'refs' / 'snapshots').iterdir()
+        ref.with_name(f'{ref.name}.lock').touch()
+        with pytest.raises(SnapshotError, match='Git failed'):
+            await store.snapshot(project)
 
     asyncio.run(run())
 

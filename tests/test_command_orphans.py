@@ -49,9 +49,13 @@ asyncio.run(main())
 def test_reap_stops_the_processes_of_a_killed_host(tmp_path: Path) -> None:
     host, (job, command) = _start_host(tmp_path)
     leaders, grandchildren = (job[0], command[0]), (job[1], command[1])
+    # In a virtual environment on Windows, `host` is only a launcher, and the recorded host ends a moment after it.
+    records = (tmp_path / 'state' / 'processes').glob('*.record')
+    recorded_hosts = [int(path.name.partition('-')[0]) for path in records]
     host.kill()
     host.wait()
 
+    assert has_ended_within(recorded_hosts, seconds=10)
     if sys.platform == 'win32':
         assert has_ended_within((*leaders, *grandchildren), seconds=10)
     if sys.platform == 'linux':  # [UNVERIFIED locally]

@@ -145,18 +145,19 @@ def test_the_access_lists_each_folder_that_a_command_reads_completely(command: s
     _, access = describe(command)
     _, below = describe(command, cwd='sub')
 
-    assert list(access.searched) == searched
+    assert list(access.searched) == [str(PurePath(path)) for path in searched]
     assert list(below.searched) == [str(PurePath('sub', path)) for path in searched]
 
 
 def test_a_variable_of_the_process_shows_only_a_path_and_no_secret(mocker: MockerFixture) -> None:
-    secrets = {'OPENAI_API_KEY': '/looks/like/a/path', 'NAME': 'plain-value'}
-    mocker.patch.dict(os.environ, {'KEY_FILE': '/vault/key', 'OTHER': '/other', **secrets})
+    key_file, other, secret = (str(PurePath(HOME, name)) for name in ('key-file', 'other', 'looks-like-a-path'))
+    secrets = {'OPENAI_API_KEY': secret, 'NAME': 'plain-value'}
+    mocker.patch.dict(os.environ, {'KEY_FILE': key_file, 'OTHER': other, **secrets})
 
     _, access = describe('cat "$KEY_FILE" "$OTHER" "$OPENAI_API_KEY" "$NAME"', env={'OTHER': 'docs/a'})
 
-    assert {'/vault/key', 'docs/a'} <= set(access.paths)
-    assert not {'/other', '/looks/like/a/path', 'plain-value'} & set(access.paths)
+    assert {key_file, str(PurePath('docs/a'))} <= set(access.paths)
+    assert not {other, secret, 'plain-value'} & set(access.paths)
     assert 'plain-value' not in access.model_dump_json()
 
 
