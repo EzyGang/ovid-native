@@ -16,6 +16,7 @@ from ovid_native.command._launchers import (
     split_find_words,
 )
 from ovid_native.command._variables import Variables, add_variables, expand_commands
+from ovid_native.command._windows import WINDOWS_SHELLS
 from ovid_native.command.errors import CommandConfigurationError, CommandParseLimitError, CommandSyntaxError
 from ovid_native.command.models import ParsedCommand, SimpleCommand
 from ovid_native.command.parse import parse_command
@@ -85,7 +86,8 @@ def _build_text(text: str, folder: str) -> PossibleCommand:
 
 
 def _split_raw(text: str) -> Iterator[PossibleCommand]:
-    for part in re.split(r'[\n;|&()`]', text):
+    # A `{` as a word of its own starts a block of PowerShell.
+    for part in re.split(r'[\n;|&()`]|(?<!\S)[{}](?!\S)', text):
         texts = part.split()
         words = tuple(ShellWord(text=text, expansion='other') for text in texts)
         for start in _list_starts(tuple(ShellWord(text=text, expansion='none') for text in texts)):
@@ -234,7 +236,7 @@ def _list_payloads(commands: Sequence[SimpleCommand], starts: Starts, folders: l
         for text in get_payloads(start)
     ]
     words = [word.text for simple in commands for word in simple.words]
-    if any(is_shell(text) for text in words):
+    if any(is_shell(text) or get_program(text) in WINDOWS_SHELLS for text in words):
         inputs = zip(commands, folders, strict=True)
         texts += [(text.text, folder) for command, folder in inputs for text in command.here_texts]
     yield from ((text, folder) for text, folder in texts if text.strip())

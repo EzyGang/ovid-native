@@ -5,6 +5,8 @@ from itertools import dropwhile, takewhile
 
 from ovid_core.tools.commands import ShellWord, get_program
 
+from ovid_native.command._windows import WINDOWS_SHELLS, get_windows_payloads
+
 
 # The options of each program that runs the command in its arguments. `ab` are options without a value, `a:` takes a
 # value, `a::` takes a value only in the same word, `a!` runs no command, and the value of `a*` holds the first words
@@ -50,6 +52,9 @@ _LAUNCHERS = {
     'unshare': 'CTUcfimnpru G: R: S: w: --cgroup --fork --ipc --map-current-user --map-root-user --mount --mount-proc '
     '--net --pid --root: --setgid: --setuid: --user --uts --wd:',
     'watch': 'Cbcegprtwx d:: n: q: s: --color --differences --errexit --exec --interval: --no-title --precise',
+    'wsl': 'e h! l! t! v! d: u: --cd: --distribution: --distribution-id: --exec --export! --help! --import! '
+    '--install! --list! --manage! --mount! --set-default! --set-version! --shell-type: --shutdown! --status! --system '
+    '--terminate! --unmount! --unregister! --update! --user: --version!',
     'xargs': '0Xoprtx E: I: J: L: P: R: S: a: d: e:: i:: l:: n: s: --arg-file: --delimiter: --interactive --max-args: '
     '--max-lines --max-procs: --no-run-if-empty --null --replace --verbose',
 }
@@ -85,7 +90,7 @@ def runs_other_program(words: tuple[ShellWord, ...]) -> bool:
 def can_run_unknown_text(words: tuple[ShellWord, ...]) -> bool:
     """Return true when an expansion can become an option that makes the program run a text."""
     program = get_program(words[0].text)
-    if program in ('pwsh', 'powershell', 'cmd'):
+    if program in WINDOWS_SHELLS:
         return not all(word.is_known for word in words)
     if is_find(program):
         return any(word.expansion == 'value' for word in words)
@@ -108,12 +113,12 @@ def get_payloads(words: tuple[ShellWord, ...]) -> tuple[str, ...]:
     if program == 'printf' and any(word.startswith('-v') for word in arguments):
         # The shell runs the substitutions in the index of the variable after `-v`.
         return arguments[:2]
-    if program in ('watch', 'parallel', 'gparallel'):
+    if program in ('watch', 'parallel', 'gparallel', 'wsl'):
         command = find_launched_words(words, _LAUNCHERS[program.removeprefix('g')])
         return arguments if command is None else (' '.join(word.text for word in command),)
     if is_shell(program) or program in ('su', 'runuser', 'flock', 'script'):
         return _get_command_option(arguments)
-    return _get_windows_command(program, arguments)
+    return get_windows_payloads(program, arguments) if program in WINDOWS_SHELLS else ()
 
 
 def split_find_words(words: Sequence[ShellWord]) -> tuple[tuple[ShellWord, ...], tuple[ShellWord, ...]]:
@@ -147,12 +152,6 @@ def find_launched_words(words: tuple[ShellWord, ...], launcher: str) -> tuple[Sh
         elif kind == ':' and value is None:
             words = words[1:]
     return words[operands:]
-
-
-def _get_windows_command(program: str, arguments: tuple[str, ...]) -> tuple[str, ...]:
-    options = {'pwsh': ('-c', '-command'), 'powershell': ('-c', '-command'), 'cmd': ('/c',)}.get(program, ())
-    found = next((index for index, word in enumerate(arguments) if word.lower() in options), None)
-    return () if found is None else (' '.join(arguments[found + 1 :]),)
 
 
 def _get_command_option(arguments: tuple[str, ...]) -> tuple[str, ...]:
