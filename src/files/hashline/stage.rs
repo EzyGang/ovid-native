@@ -1,10 +1,10 @@
 use std::fs;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use crate::workspace::journal::{CrashPoint, is_crash_requested};
 use crate::workspace::{
-    FileIdentity, WorkspaceError, ensure_current_file, overwrite_path_atomically,
+    FileIdentity, WorkspaceError, ensure_current_file, link_or_move, overwrite_path_atomically,
+    remove_if_present,
 };
 
 pub(crate) struct StagedHashlineFile {
@@ -52,14 +52,14 @@ impl StagedHashlineFile {
             }
             None => self.source.clone(),
         };
-        if let Err(error) = fs::hard_link(&final_source, destination) {
+        if let Err(error) = link_or_move(&final_source, destination) {
             let message = WorkspaceError::Write(format!(
                 "cannot move {} to {destination_relative}: {error}",
                 self.relative
             ));
             return Err(self.restore_or(message));
         }
-        if let Err(error) = fs::remove_file(&self.source) {
+        if let Err(error) = remove_if_present(&self.source) {
             let rollback = fs::remove_file(destination);
             if rollback.is_ok() {
                 let message = WorkspaceError::Write(format!(
@@ -76,7 +76,7 @@ impl StagedHashlineFile {
                 changes: Vec::new(),
             });
         }
-        if final_source != self.source && fs::remove_file(&final_source).is_err() {
+        if final_source != self.source && remove_if_present(&final_source).is_err() {
             let _ = self.directory.keep();
             return Err(WorkspaceError::PartialCommit {
                 landed: vec![destination_relative.to_owned()],
@@ -89,14 +89,7 @@ impl StagedHashlineFile {
 
     /// Moves the file back to its path and returns `error`, or names the place where the file stays.
     fn restore_or(self, error: WorkspaceError) -> WorkspaceError {
-        // Some disks, for example exFAT, have no hard links. A rename can replace a file, so it needs a free path.
-        let is_free = || {
-            fs::symlink_metadata(&self.original)
-                .is_err_and(|error| error.kind() == ErrorKind::NotFound)
-        };
-        let is_restored = fs::hard_link(&self.source, &self.original).is_ok()
-            || (is_free() && fs::rename(&self.source, &self.original).is_ok());
-        if is_restored {
+        if link_or_move(&self.source, &self.original).is_ok() {
             return error;
         }
         let kept = self.directory.keep();

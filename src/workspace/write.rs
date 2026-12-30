@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use ovid_native_core::{
@@ -27,7 +27,13 @@ pub(crate) fn ensure_current_file(
     expected_sha256: &str,
     expected_identity: &FileIdentity,
 ) -> Result<(), WorkspaceError> {
-    if read_file_identity(target, relative)?.0 != expected_identity.0 {
+    let current = read_file_identity(target, relative)?.0;
+    // A move on exFAT gives an empty file another identity.
+    let is_empty = || {
+        let metadata = current.as_file().metadata();
+        metadata.is_ok_and(|metadata| metadata.len() == 0)
+    };
+    if current != expected_identity.0 && !is_empty() {
         return Err(WorkspaceError::Stale(format!(
             "rewrite target identity changed: {relative}"
         )));
@@ -86,13 +92,15 @@ pub(crate) fn create_file(
         .write_all(contents)
         .and_then(|()| temporary.as_file().sync_all())
         .map_err(|error| WorkspaceError::Write(format!("cannot write {relative}: {error}")))?;
-    temporary.persist_noclobber(&target).map_err(|error| {
-        WorkspaceError::Write(format!(
-            "cannot commit new workspace file {relative}: {}",
-            error.error
-        ))
-    })?;
-    Ok(())
+    temporary
+        .persist_noclobber(&target)
+        .map(drop)
+        .or_else(|failed| rename_to_free_path(failed.file.path(), &target))
+        .map_err(|error| {
+            WorkspaceError::Write(format!(
+                "cannot commit new workspace file {relative}: {error}"
+            ))
+        })
 }
 
 pub(crate) fn replace_path_atomically(
@@ -121,16 +129,30 @@ pub(crate) fn move_file_noclobber(
     relative: &str,
     destination_relative: &str,
 ) -> Result<(), WorkspaceError> {
-    fs::hard_link(source, destination).map_err(|error| {
+    link_or_move(source, destination).map_err(|error| {
         WorkspaceError::Write(format!(
             "cannot move {relative} to {destination_relative}: {error}"
         ))
     })?;
-    fs::remove_file(source).map_err(|_| WorkspaceError::PartialCommit {
+    remove_if_present(source).map_err(|_| WorkspaceError::PartialCommit {
         landed: vec![destination_relative.to_owned()],
         changes: Vec::new(),
         pending: vec![relative.to_owned()],
     })
+}
+
+/// Links a file to a free path. On a disk without hard links, for example exFAT, the file moves there instead.
+///
+/// A file that exists at the new path stays.
+pub(crate) fn link_or_move(source: &Path, destination: &Path) -> io::Result<()> {
+    fs::hard_link(source, destination).or_else(|_| rename_to_free_path(source, destination))
+}
+
+pub(crate) fn remove_if_present(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
 }
 
 /// Returns a temporary file in `directory` whose `contents` are on the disk.
@@ -142,6 +164,14 @@ pub(crate) fn write_synced_temporary(
     temporary.write_all(contents)?;
     temporary.as_file().sync_all()?;
     Ok(temporary)
+}
+
+/// A plain rename replaces an existing file, so an empty file takes the path first.
+fn rename_to_free_path(source: &Path, destination: &Path) -> io::Result<()> {
+    fs::File::create_new(destination).map(drop)?;
+    fs::rename(source, destination).inspect_err(|_| {
+        let _ = fs::remove_file(destination);
+    })
 }
 
 fn ensure_current_path(
