@@ -27,6 +27,8 @@ pub(crate) fn discover_named_files(
         .cloned()
         .collect::<HashSet<_>>();
     let root = canonicalize_directory(root, "discovery root")?;
+    // With `require_git`, the rules of a repository end at its own folder, but a folder without one has no rules.
+    let is_in_repository = find_ancestor_entry(&root, ".git")?.is_some();
     let mut builder = WalkBuilder::new(&root);
     builder
         .follow_links(false)
@@ -35,7 +37,7 @@ pub(crate) fn discover_named_files(
         .git_ignore(true)
         .git_exclude(true)
         .git_global(false)
-        .require_git(false)
+        .require_git(is_in_repository)
         .parents(true)
         .max_depth(Some(request.max_depth))
         .sort_by_file_path(|left, right| left.cmp(right))
