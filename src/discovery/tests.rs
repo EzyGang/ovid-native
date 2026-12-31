@@ -74,6 +74,25 @@ fn reads_optional_utf8_files_in_input_order_and_reports_each_skipped_file() {
 }
 
 #[test]
+fn a_repository_above_the_repository_of_the_project_hides_no_file() {
+    let home = tempfile::tempdir().expect("home");
+    let project = home.path().join("project");
+    fs::create_dir_all(project.join("src")).expect("project");
+    fs::create_dir(home.path().join(".git")).expect("repository marker");
+    fs::write(home.path().join(".gitignore"), "*\n").expect("ignore rules");
+    fs::create_dir(project.join(".git")).expect("repository marker");
+    fs::write(project.join("src/AGENTS.md"), "rules").expect("context file");
+
+    let result = discover_named_files(
+        &project,
+        &build_request(200),
+        &WorkControl::new(Cancellation::new(), None),
+    );
+
+    assert_eq!(result.expect("discovery").paths, ["src/AGENTS.md"]);
+}
+
+#[test]
 fn discovers_named_files_with_ignore_and_requested_directory_exclusions() {
     let root = tempfile::tempdir().expect("root");
     fs::create_dir(root.path().join(".git")).expect("repository marker");
