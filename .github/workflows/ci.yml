@@ -29,6 +29,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: EzyGang/ovid-core
+          ref: rc/0.4.0
           path: ovid-core
           persist-credentials: false
       - name: Install uv and Python
@@ -121,6 +122,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: EzyGang/ovid-core
+          ref: rc/0.4.0
           path: ovid-core
           persist-credentials: false
       - name: Install uv and Python
@@ -191,6 +193,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: EzyGang/ovid-core
+          ref: rc/0.4.0
           path: ovid-core
           persist-credentials: false
       - name: Check out the tests of the released plugins
@@ -262,6 +265,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: EzyGang/ovid-core
+          ref: rc/0.4.0
           path: ovid-core
           persist-credentials: false
       - name: Install uv and Python
