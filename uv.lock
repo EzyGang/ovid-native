@@ -1534,7 +1534,7 @@ wheels = [
 
 [[package]]
 name = "ovid-core"
-version = "0.3.1"
+version = "0.4.0"
 source = { editable = "../ovid-core" }
 dependencies = [
     { name = "filelock" },
@@ -1590,7 +1590,7 @@ dev = [
 
 [[package]]
 name = "ovid-native"
-version = "0.3.1"
+version = "0.4.0"
 source = { editable = "." }
 dependencies = [
     { name = "lark" },
