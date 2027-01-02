@@ -32,18 +32,19 @@ It does not retain or compare shared-runner timings.
 Record a release result:
 
 ```bash
-uv run task benchmark-record -- --record-version 0.1.0
+uv run task benchmark-record -- --record-version <version>
 uv run task benchmark-report
 ```
 
 `benchmark-record` rejects a version that differs from the installed distribution, an unknown Git commit, a development profile, a dirty worktree, or an existing destination. `--allow-dirty` exists for investigation, not accepted release data. Results use `benchmarks/data/v<suite>/<package-version>/<machine-key>.json`. Never overwrite a record.
+[Benchmark history](results.md) shows the recorded results.
 
 Compare equivalent records:
 
 ```bash
 uv run task benchmark-compare -- \
-  benchmarks/data/v1/0.1.0/<machine>.json \
-  benchmarks/data/v1/0.2.0/<machine>.json
+  benchmarks/data/v3/<old version>/<machine>.json \
+  benchmarks/data/v3/<new version>/<machine>.json
 ```
 
 Comparison requires matching suite, fixture, machine, and build-profile metadata.

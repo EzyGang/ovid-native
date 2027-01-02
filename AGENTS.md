@@ -14,7 +14,6 @@ Use this dependency direction:
 
 ```text
 Ovid application
-
       |
       v
 ovid_native Python API ------> ovid_core public contracts
@@ -50,16 +49,22 @@ crates/
 └── ovid-native-process/              Published process scopes, pseudoterminals, and orphan cleanup
 src/
 ├── <domain>/                         Rust algorithms and PyO3 exports
+├── workspace/                        Native workspace session, and the capsule for Rust extensions
 └── lib.rs                            Private extension module
 python/ovid_native/
 ├── <domain>/                         Models, engines, tools, and capabilities
+├── workspace/                        Workspace session, builder, and contracts that the domains share
 ├── _native.pyi                       Type declarations for Rust exports
-├── execution.py                     Public shared boundary execution
+├── execution.py                      Public shared boundary execution
+├── runtime.py                        Check of the native API version
 └── __init__.py                       Empty by design
 tests/
 └── test_<domain>_*.py                Python and installed-extension contracts
 benchmarks/                           Public end-to-end performance contracts
-examples/rust-extension/              Third-party Rust extension example, outside the Cargo workspace
+examples/
+├── coding_agent/                     Complete coding agent, which the guide in ovid-core builds
+├── document_assistant/               Agent that answers questions about documents over HTTP
+└── rust-extension/                   Third-party Rust extension, outside the Cargo workspace
 ../ovid-core/docs/content/native/     User guides
 ```
 
@@ -88,34 +93,40 @@ Generated extensions, Python caches, `target/`, `dist/`, coverage output, and do
 - The distribution is `ovid-native`.
 - The import package is `ovid_native`.
 - The private extension is `ovid_native._native`.
-- Keep the versions in `pyproject.toml` and `Cargo.toml` equal.
-- Cargo generates and commits `Cargo.lock`. Update it with Cargo. Never edit it by hand.
+- Keep the versions in `pyproject.toml` and `Cargo.toml` equal. `Cargo.toml` and the crates also pin each internal crate to this version, and `examples/rust-extension` uses it too.
+- Cargo generates `Cargo.lock`, and uv generates `uv.lock`. Commit both, and update each with its tool. Never edit them by hand.
 - Follow semantic versioning independently from `ovid-core`.
 - Declare the supported `ovid-core` range in `pyproject.toml`.
 - Increment the native API version from `_native.get_runtime_info()` when Python and Rust become incompatible.
-- A pushed `ovid-crates-v<version>` tag publishes `ovid-native-process`, `ovid-native-core`, and `ovid-native-ext`. The tag version must equal the workspace version and every internal version pin.
-- Release changes go on an `rc/<version>` branch, including the `version` bump. The owner tags `v<version>` on that branch and runs the manual "Build and Publish" workflow on the tag, which publishes the wheels and the source distribution to PyPI. Then the `rc/<version>` branch merges into `main`. When `ovid-native` needs a new `ovid-core` version, release `ovid-core` first.
+
+## Release process
+
+When `ovid-native` needs a new `ovid-core` version, release `ovid-core` first.
+
+1. Put the release changes on an `rc/<version>` branch, including the version bump.
+2. The owner tags `v<version>` on that branch and creates the GitHub release of the tag. Its notes are the changelog.
+3. The owner runs the manual "Build and Publish" workflow on the tag. It publishes the wheels and the source distribution to PyPI and attaches the files to the GitHub release.
+4. The owner pushes the tag `ovid-crates-v<version>`. It publishes `ovid-native-process`, `ovid-native-core`, and `ovid-native-ext` to crates.io. The tag version must equal the workspace version and every internal version pin.
+5. Merge the `rc/<version>` branch into `main`.
+
+Each source distribution must contain all Rust source and workspace dependencies required for its build.
 
 ## Development commands
 
+Clone `ovid-core` into the same parent folder, because `uv sync` installs it from `../ovid-core`.
 Run commands from the repository root:
 
-```bash
-uv sync
-uv run maturin develop
-uv run task ruff
-uv run task ruff-lint
-uv run task ty-lint
-uv run task rust-lint
-uv run task rust-tests
-uv run task tests
-uv run task build
-```
-
-Run `uv run maturin develop` after changing Rust exports and before Python tests that import `_native`.
-
-The release process supports source distributions.
-Each source distribution must contain all Rust source and workspace dependencies required for its build.
+| Command | Effect |
+| --- | --- |
+| `uv sync` | Install the locked dependencies and build the extension |
+| `uv run maturin develop` | Build the extension again. Run it after changing Rust code and before the Python tests. |
+| `uv run task ruff` | Format the Python code and apply the lint fixes |
+| `uv run task rust` | Format the Rust code |
+| `uv run task checks` | Run the static quality gates: Ruff lint, ty, rustfmt, Clippy, and Aposlop |
+| `uv run task rust-tests` | Run the Rust tests |
+| `uv run task tests` | Run the Python tests with the coverage check |
+| `uv run pytest --no-cov <path>` | Run some Python tests without the coverage check |
+| `uv run task build` | Build the release wheel and the source distribution |
 
 ## Python rules
 
@@ -191,19 +202,6 @@ Order file contents for a first-time reader:
 4. implementations and private helpers in call order
 
 Documentation comments state API guarantees. Do not explain private code that is already clear from its name and type.
-
-## Documentation rules
-
-- Use ASD-STE100 Issue 9 as the writing guide.
-- Use one term for one meaning. Keep API names and necessary technical nouns exact.
-- Use active voice unless the actor is unknown.
-- Limit descriptive sentences to 25 words.
-- Limit procedural sentences to 20 words and one instruction.
-- Use no more than six sentences in one paragraph.
-- Do not use contractions or semicolons.
-- Use a vertical list when a sentence contains several items or actions.
-- Give information in a general-to-specific order.
-- Keep examples small and make each prerequisite explicit.
 
 ## PyO3 boundary rules
 
@@ -296,7 +294,7 @@ For each native operation, test:
 
 Keep Rust test code out of production files:
 
-- Put the Rust tests of a domain in the `<domain>/tests/` folder. Start with `<domain>/tests/mod.rs` and split the tests into files in that folder.
+- Put the Rust tests of a domain in the `<domain>/tests/` folder. Start with `<domain>/tests/mod.rs` and split the tests into files in that folder. A small domain can have one file `<domain>/tests.rs`.
 - A production file can contain only one test item: `#[cfg(test)] mod tests;`.
 - Do not put a `*_tests.rs`, `tests_*.rs`, or `test_fixtures.rs` module next to production files.
 - Do not add a production function or a `#[cfg(test)]` block that only tests use. When a test must change production behavior, let the test inject a hook.
@@ -307,12 +305,9 @@ Use `mocker: MockerFixture` for every Python double, patch, spy, or environment 
 Before completion, run:
 
 ```bash
-uv run task ruff
-uv run task ty-lint
-uv run task ruff-lint
-uv run task rust-lint
+uv run ruff format --check ./python/ovid_native ./tests ./benchmarks ./examples
+uv run task checks
 uv run task rust-tests
-uv run task aposlop
 uv run maturin develop
 uv run task tests
 uv run task build
@@ -322,16 +317,29 @@ The Python integration layer requires 100% branch coverage. Install the built wh
 
 Do not weaken checks or thresholds. If a repository problem blocks a check, report the exact blocker.
 
-`uv run task checks` runs the static quality gates, including the Aposlop check.
-The check runs `uvx aposlop@latest`, so local runs and CI always use the newest Aposlop release, even when an older Aposlop is installed as a uv tool.
-Inspect Aposlop findings with `uvx aposlop@latest . --format json`.
-Keep production duplicate, complexity, and file-length findings at zero without adding unreviewed ignores or weakening the policy.
+### Aposlop
 
+Aposlop finds duplicate code, high complexity, and long files. `uv run task checks` includes it, and `uv run task aposlop` runs it alone.
 
-# Output guidance
+- The task runs `uvx aposlop@latest`, so local runs and CI always use the newest release, even when an older Aposlop is installed as a uv tool.
+- Inspect the findings with `uvx aposlop@latest . --format json`.
+- Keep production duplicate, complexity, and file-length findings at zero without adding unreviewed ignores or weakening the policy.
+- The skills in `.agents/skills/aposlop*` describe how to change code, change tests, and resolve a finding.
 
-Write for an audience that has no knowledge of this conversation, meaning:
+## Output
 
-- No leaking of intermediate steps.
-- No breadcrumbs.
-- Final code, comments, and output should present final data and content with no indication of intermediate steps.
+Use ASD-STE100 Issue 9 as the writing guide.
+
+- Use one term for one meaning. Keep API names and necessary technical nouns exact.
+- Use active voice unless the actor is unknown.
+- Limit descriptive sentences to 25 words.
+- Limit procedural sentences to 20 words and one instruction.
+- Write each complete sentence on one Markdown line. Do not wrap a sentence manually.
+- Use a vertical list when one sentence contains many items or actions.
+- Give information in a general-to-specific order.
+- Keep examples small and make each prerequisite explicit.
+- Do not use contractions or semicolons.
+- Use no more than six sentences in one paragraph.
+- Write for readers who do not know this conversation.
+- Do not include intermediate steps or breadcrumbs.
+- Present final code, comments, and output without development history.

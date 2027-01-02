@@ -16,6 +16,8 @@ jobs:
     name: Publish crates
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    environment:
+      name: release
     permissions:
       contents: read
     steps:
@@ -45,7 +47,8 @@ jobs:
           '
       # One command publishes the crates in dependency order. The verification builds
       # ovid-native-ext with the interpreter in PYO3_PYTHON.
+      # crates.io does not trust this workflow yet, so the job needs a token.
       - name: Publish the crates
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-        run: cargo publish --locked -p ovid-native-process -p ovid-native-core -p ovid-native-ext
+        run: cargo publish --locked -p ovid-native-process -p ovid-native-core -p ovid-native-ext # zizmor: ignore[use-trusted-publishing]

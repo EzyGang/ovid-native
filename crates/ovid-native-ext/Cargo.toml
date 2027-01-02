@@ -6,7 +6,8 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-readme = false
+homepage.workspace = true
+readme = "README.md"
 keywords = ["pyo3", "workspace", "extension", "ovid"]
 categories = ["api-bindings"]
 
