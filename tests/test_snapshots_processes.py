@@ -156,10 +156,12 @@ def test_windows_process_check_asks_the_kernel_and_never_signals(
     kernel32.OpenProcess.return_value = handle
     kernel32.GetExitCodeProcess.side_effect = query
     mocker.patch.object(sys, 'platform', 'win32')
-    mocker.patch('ctypes.WinDLL', create=True, return_value=kernel32)
+    library = mocker.patch('ctypes.WinDLL', create=True, return_value=kernel32)
     mocker.patch('ctypes.get_last_error', create=True, return_value=last_error)
     kill = mocker.patch('ovid_native.snapshots.indexes.os.kill')
 
     assert is_process_alive(42) is expected
+    library.assert_called_once_with('kernel32', use_last_error=True)
+    kernel32.OpenProcess.assert_called_once_with(0x1000, False, 42)
     assert kernel32.CloseHandle.call_count == (1 if handle else 0)
     kill.assert_not_called()
