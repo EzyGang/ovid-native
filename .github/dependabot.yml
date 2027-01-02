@@ -1,18 +1,27 @@
 version: 2
 updates:
+  # The `uv` ecosystem rejects the path source `../ovid-core`, which is outside this repository.
+  # The `pip` ecosystem does not change `uv.lock`, so run `uv lock` on the branch of each pull request.
   - package-ecosystem: pip
     directory: '/'
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     groups:
       python-dependencies:
         patterns:
           - '*'
 
+  # The example has its own `Cargo.lock`, which also locks the dependencies of the published crates.
   - package-ecosystem: cargo
-    directory: '/'
+    directories:
+      - '/'
+      - '/examples/rust-extension'
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     groups:
       rust-dependencies:
         patterns:
@@ -30,6 +39,8 @@ updates:
     directory: '/'
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     groups:
       actions:
         patterns:

@@ -5,11 +5,13 @@ on:
     paths:
       - '.github/workflows/benchmarks.yml'
       - 'benchmarks/**'
-      - 'python/ovid_native/ast/**'
-      - 'python/ovid_native/fff/**'
-      - 'python/ovid_native/search/**'
+      - 'crates/**'
+      - 'python/ovid_native/**'
       - 'src/**'
+      - 'Cargo.lock'
+      - 'Cargo.toml'
       - 'pyproject.toml'
+      - 'rust-toolchain.toml'
       - 'uv.lock'
   workflow_dispatch:
 
