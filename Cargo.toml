@@ -7,6 +7,7 @@ edition = "2024"
 rust-version = "1.97"
 license = "MIT"
 repository = "https://github.com/EzyGang/ovid-native"
+homepage = "https://ovid.ezygang.digital/core/native/"
 
 [workspace.dependencies]
 globset = "=0.4.22"
@@ -21,12 +22,13 @@ unsafe_code = "forbid"
 
 [package]
 name = "ovid-native"
-description = "Complete native Rust operations for Ovid applications"
+description = "Workspace tools for AI agents, written in Rust: files, search, shell commands and undo"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
 readme = "README.md"
 publish = false
 
