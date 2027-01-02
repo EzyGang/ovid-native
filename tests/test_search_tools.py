@@ -1,4 +1,3 @@
-import asyncio
 from pathlib import Path
 from typing import cast
 
@@ -8,8 +7,6 @@ from tool_support import create_source_toolset
 
 from ovid_native.files.edit_modes import EditMode
 from ovid_native.search import (
-    GlobRequest,
-    GlobTool,
     GrepContextLine,
     GrepFileCoverage,
     GrepFileMatches,
@@ -26,36 +23,9 @@ from ovid_native.workspace.models import WorkspaceSearchProvider
 from ovid_native.workspace.service import NativeWorkspaceSession
 
 
-def test_search_tools_execute_glob_and_auto_mode_grep(tmp_path: Path) -> None:
-    (tmp_path / 'sample.py').write_text('value = (\n')
-    workspace = NativeWorkspaceSession(root=tmp_path)
-    glob = GlobTool[None](provider=workspace.search)
-    toolset = create_source_toolset(SearchSourceToolset, workspace, workspace.search, GrepTool)
-    [grep] = asyncio.run(toolset.get_tools(build_context().run))
-
-    discovered = asyncio.run(
-        glob.execute(
-            build_context(),
-            GlobRequest(patterns=('*.py',), order='path'),
-        )
-    )
-    searched = asyncio.run(
-        grep.execute(
-            build_context(),
-            GrepToolRequest(pattern='(', scan=SearchScanOptions(paths=('sample.py',))),
-        )
-    )
-
-    assert discovered.content['result']['matches'][0]['path'] == 'sample.py'
-    assert searched.content['result']['interpreted_as_literal'] is True
-    assert searched.content['result']['files'][0]['matches'][0]['text'] == '('
-    asyncio.run(workspace.close())
-
-
-def test_source_toolset_keeps_inflight_presentation_and_recaptures_next_step(tmp_path: Path) -> None:
-    async def run() -> None:
-        (tmp_path / 'sample.py').write_text(f'{"x" * 3_000}\nvalue = 1\nafter\n')
-        workspace = NativeWorkspaceSession(root=tmp_path, edit_mode=EditMode.HASHLINE)
+async def test_source_toolset_keeps_inflight_presentation_and_recaptures_next_step(tmp_path: Path) -> None:
+    (tmp_path / 'sample.py').write_text(f'{"x" * 3_000}\nvalue = 1\nafter\n')
+    async with NativeWorkspaceSession(root=tmp_path, edit_mode=EditMode.HASHLINE) as workspace:
         toolset = create_source_toolset(SearchSourceToolset, workspace, workspace.search, GrepTool)
         run_context = build_context().run
         assert [tool.id for tool in await toolset.get_tools(run_context)] == ['ovid_native.search.grep']
@@ -73,19 +43,15 @@ def test_source_toolset_keeps_inflight_presentation_and_recaptures_next_step(tmp
         assert cast(str, first.content).startswith('[sample.py#')
         assert isinstance(second.content, dict)
         assert second.content['result']['files'][0]['path'] == 'sample.py'
-        await workspace.close()
-
-    asyncio.run(run())
 
 
-def test_hashline_grep_content_reports_truncation_pagination_skips_and_empty_results(tmp_path: Path) -> None:
-    async def run() -> None:
-        (tmp_path / 'a.txt').write_text('needle\nneedle\n')
-        (tmp_path / 'b.txt').write_text('needle b\n')
-        (tmp_path / 'binary.txt').write_bytes(b'nee\0dle')
-        (tmp_path / 'oversized.txt').write_bytes(f'needle {"x" * 50}\n'.encode())
-        (tmp_path / 'literal.py').write_text('value = (\n')
-        workspace = NativeWorkspaceSession(root=tmp_path, edit_mode=EditMode.HASHLINE)
+async def test_hashline_grep_content_reports_truncation_pagination_skips_and_empty_results(tmp_path: Path) -> None:
+    (tmp_path / 'a.txt').write_text('needle\nneedle\n')
+    (tmp_path / 'b.txt').write_text('needle b\n')
+    (tmp_path / 'binary.txt').write_bytes(b'nee\0dle')
+    (tmp_path / 'oversized.txt').write_bytes(f'needle {"x" * 50}\n'.encode())
+    (tmp_path / 'literal.py').write_text('value = (\n')
+    async with NativeWorkspaceSession(root=tmp_path, edit_mode=EditMode.HASHLINE) as workspace:
         grep = await _create_hashline_grep_tool(workspace, workspace.search)
         scan = SearchScanOptions(paths=('a.txt', 'b.txt', 'binary.txt', 'oversized.txt'))
         page = {'pattern': 'needle', 'scan': scan, 'file_limit': 2, 'matches_per_file': 1, 'max_file_bytes': 16}
@@ -109,56 +75,53 @@ def test_hashline_grep_content_reports_truncation_pagination_skips_and_empty_res
         ]
         assert cast(str, literal.content).split('\n\n')[-1] == 'The pattern was searched as a literal string.'
         assert missing.content == 'No matches (4 files searched).\nSkipped files: 1 binary.'
-        await workspace.close()
-
-    asyncio.run(run())
 
 
-def test_hashline_grep_content_reports_incomplete_scans_and_empty_pages(tmp_path: Path, mocker: MockerFixture) -> None:
-    async def run() -> None:
-        (tmp_path / 'a.txt').write_text('needle\n')
-        start = GrepPosition(line=1, column=1, byte_offset=0)
-        match = GrepMatch(
-            text='needle',
-            range=GrepRange(start=start, end=GrepPosition(line=1, column=7, byte_offset=6)),
-            line_text='needle',
-            matched_lines=(GrepContextLine(line_number=1, text='needle'),),
-        )
-        file = GrepFileMatches(
-            path='a.txt',
-            matches=(match,),
-            total_matches=200,
-            matches_truncated=True,
-            total_matches_exact=False,
-            coverage=GrepFileCoverage(searched_bytes=7, total_bytes=7, complete=True),
-        )
-        timed_out = GrepResult(
-            files=(file,),
-            pattern_engine='rust',
-            interpreted_as_literal=False,
-            completion='deadline_reached',
-            files_searched=3,
-            files_with_matches=1,
-            files_with_matches_exact=False,
-            skipped_binary_files=0,
-            skipped_encoding_files=1,
-            skipped_large_files=2,
-            next_file_offset=1,
-            truncated=True,
-        )
-        empty_page = timed_out.model_copy(
-            update={
-                'files': (),
-                'completion': 'file_limit_reached',
-                'files_with_matches': 4,
-                'skipped_encoding_files': 0,
-                'skipped_large_files': 0,
-                'next_file_offset': None,
-            }
-        )
-        provider = mocker.Mock()
-        provider.grep = mocker.AsyncMock(side_effect=(timed_out, empty_page))
-        workspace = NativeWorkspaceSession(root=tmp_path, edit_mode=EditMode.HASHLINE)
+async def test_hashline_grep_content_reports_incomplete_scans_and_empty_pages(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    (tmp_path / 'a.txt').write_text('needle\n')
+    start = GrepPosition(line=1, column=1, byte_offset=0)
+    match = GrepMatch(
+        text='needle',
+        range=GrepRange(start=start, end=GrepPosition(line=1, column=7, byte_offset=6)),
+        line_text='needle',
+        matched_lines=(GrepContextLine(line_number=1, text='needle'),),
+    )
+    file = GrepFileMatches(
+        path='a.txt',
+        matches=(match,),
+        total_matches=200,
+        matches_truncated=True,
+        total_matches_exact=False,
+        coverage=GrepFileCoverage(searched_bytes=7, total_bytes=7, complete=True),
+    )
+    timed_out = GrepResult(
+        files=(file,),
+        pattern_engine='rust',
+        interpreted_as_literal=False,
+        completion='deadline_reached',
+        files_searched=3,
+        files_with_matches=1,
+        files_with_matches_exact=False,
+        skipped_binary_files=0,
+        skipped_encoding_files=1,
+        skipped_large_files=2,
+        next_file_offset=1,
+        truncated=True,
+    )
+    empty_page = timed_out.model_copy(
+        update={
+            'files': (),
+            'completion': 'file_limit_reached',
+            'files_with_matches': 4,
+            'skipped_encoding_files': 0,
+            'skipped_large_files': 0,
+            'next_file_offset': None,
+        }
+    )
+    provider = mocker.Mock(grep=mocker.AsyncMock(side_effect=(timed_out, empty_page)))
+    async with NativeWorkspaceSession(root=tmp_path, edit_mode=EditMode.HASHLINE) as workspace:
         grep = await _create_hashline_grep_tool(workspace, provider)
 
         partial = await grep.execute(build_context(), GrepToolRequest(pattern='needle'))
@@ -173,9 +136,6 @@ def test_hashline_grep_content_reports_incomplete_scans_and_empty_pages(tmp_path
         assert past_end.content == (
             'No matching files at this file_offset (4 in total).\nIncomplete: the scan file limit was reached.'
         )
-        await workspace.close()
-
-    asyncio.run(run())
 
 
 async def _create_hashline_grep_tool(

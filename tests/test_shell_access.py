@@ -1,4 +1,3 @@
-import asyncio
 import os
 from pathlib import PurePath
 
@@ -14,9 +13,9 @@ from ovid_native.shell.models import ShellStartArguments
 HOME = os.path.expanduser('~')
 
 
-def describe(command: str, **fields: JsonValue) -> tuple[bool, CommandAccess]:
+async def describe(command: str, **fields: JsonValue) -> tuple[bool, CommandAccess]:
     arguments = ShellStartArguments.model_validate({'command': command, 'wait_seconds': 0, **fields})
-    access = asyncio.run(describe_shell_call(arguments, platform_shell=arguments.pty))
+    access = await describe_shell_call(arguments, platform_shell=arguments.pty)
     [found] = access.commands
     assert (access.paths, access.resources) == ((), ())
     return access.complete, found
@@ -32,10 +31,10 @@ def describe(command: str, **fields: JsonValue) -> tuple[bool, CommandAccess]:
         ('eval eval eval eval git push', {}, [], False),
     ),
 )
-def test_a_command_that_can_run_another_program_is_not_certain(
+async def test_a_command_that_can_run_another_program_is_not_certain(
     command: str, fields: dict[str, JsonValue], certain: list[str], complete: bool
 ) -> None:
-    is_complete, access = describe(command, **fields)
+    is_complete, access = await describe(command, **fields)
 
     assert [item.exact_text for item in access.reading.certain] == certain
     assert (is_complete, access.folder) == (complete, '.')
@@ -70,9 +69,9 @@ def test_a_command_that_can_run_another_program_is_not_certain(
         ('for name in key; do cat secret/$name; done', 'secret/key'),
     ),
 )
-def test_the_access_lists_each_path_that_a_word_shows(command: str, path: str) -> None:
-    _, access = describe(command)
-    _, below = describe(command, cwd='sub')
+async def test_the_access_lists_each_path_that_a_word_shows(command: str, path: str) -> None:
+    _, access = await describe(command)
+    _, below = await describe(command, cwd='sub')
 
     assert str(PurePath(path)) in access.paths
     assert below.folder == 'sub'
@@ -141,28 +140,28 @@ def test_the_access_lists_each_path_that_a_word_shows(command: str, path: str) -
         ('rm -r "$X/build" *.egg-info', []),
     ),
 )
-def test_the_access_lists_each_folder_that_a_command_reads_completely(command: str, searched: list[str]) -> None:
-    _, access = describe(command)
-    _, below = describe(command, cwd='sub')
+async def test_the_access_lists_each_folder_that_a_command_reads_completely(command: str, searched: list[str]) -> None:
+    _, access = await describe(command)
+    _, below = await describe(command, cwd='sub')
 
     assert list(access.searched) == [str(PurePath(path)) for path in searched]
     assert list(below.searched) == [str(PurePath('sub', path)) for path in searched]
 
 
-def test_a_variable_of_the_process_shows_only_a_path_and_no_secret(mocker: MockerFixture) -> None:
+async def test_a_variable_of_the_process_shows_only_a_path_and_no_secret(mocker: MockerFixture) -> None:
     key_file, other, secret = (str(PurePath(HOME, name)) for name in ('key-file', 'other', 'looks-like-a-path'))
     secrets = {'OPENAI_API_KEY': secret, 'NAME': 'plain-value'}
     mocker.patch.dict(os.environ, {'KEY_FILE': key_file, 'OTHER': other, **secrets})
 
-    _, access = describe('cat "$KEY_FILE" "$OTHER" "$OPENAI_API_KEY" "$NAME"', env={'OTHER': 'docs/a'})
+    _, access = await describe('cat "$KEY_FILE" "$OTHER" "$OPENAI_API_KEY" "$NAME"', env={'OTHER': 'docs/a'})
 
     assert {key_file, str(PurePath('docs/a'))} <= set(access.paths)
     assert not {other, secret, 'plain-value'} & set(access.paths)
     assert 'plain-value' not in access.model_dump_json()
 
 
-def test_the_access_has_no_path_that_no_system_can_open() -> None:
-    _, access = describe(f'cat {"x" * 5000} short')
+async def test_the_access_has_no_path_that_no_system_can_open() -> None:
+    _, access = await describe(f'cat {"x" * 5000} short')
 
     assert 'short' in access.paths
     assert max(map(len, access.paths)) < 100

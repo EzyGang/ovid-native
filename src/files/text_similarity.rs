@@ -41,7 +41,7 @@ pub(super) fn find_similar_window(
             }
             candidate.extend(line.chars());
         }
-        let distance = compute_levenshtein_distance(&pattern, &candidate);
+        let distance = strsim::generic_levenshtein(&pattern, &candidate);
         let similarity = compute_similarity(distance, pattern.len(), length);
         if similarity < required {
             continue;
@@ -66,19 +66,4 @@ fn compute_similarity(distance: usize, left_length: usize, right_length: usize) 
         0 => 1.0,
         maximum => 1.0 - distance as f64 / maximum as f64,
     }
-}
-
-fn compute_levenshtein_distance(left: &[char], right: &[char]) -> usize {
-    let mut previous = (0..=right.len()).collect::<Vec<_>>();
-    let mut current = vec![0; right.len() + 1];
-    for (left_index, left_character) in left.iter().enumerate() {
-        current[0] = left_index + 1;
-        for (right_index, right_character) in right.iter().enumerate() {
-            current[right_index + 1] = (previous[right_index + 1] + 1)
-                .min(current[right_index] + 1)
-                .min(previous[right_index] + usize::from(left_character != right_character));
-        }
-        std::mem::swap(&mut previous, &mut current);
-    }
-    previous[right.len()]
 }

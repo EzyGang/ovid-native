@@ -162,11 +162,7 @@ impl FilesState {
         Ok(MutationContext {
             mode,
             mode_generation: selection.generation,
-            policy_generation: policy.generation,
-            policy: policy.policy,
-            edit_policy_generation: edit_policy.generation,
-            edit_policy: edit_policy.policy,
-            cancellation: Cancellation::new(),
+            ..MutationContext::write(policy, edit_policy, Cancellation::new())
         })
     }
 

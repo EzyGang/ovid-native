@@ -9,7 +9,6 @@ from ovid_core.errors import ConfigurationError
 from ovid_core.routing.models import ModelRef
 from ovid_core.services import AgentServices
 from ovid_core.testing import ScriptedModel
-from shell_support import run_in_workspace
 
 from ovid_native.ast import AstCapability
 from ovid_native.fff import FffCapability
@@ -27,7 +26,9 @@ NATIVE_TYPES: tuple[type[BaseCapability[Any]], ...] = (
 )
 
 
-def run_configured_agent(root: Path, *specs: CapabilitySpecConfig) -> tuple[list[tuple[str, str]], frozenset[str]]:
+async def run_configured_agent(
+    root: Path, *specs: CapabilitySpecConfig
+) -> tuple[list[tuple[str, str]], frozenset[str]]:
     """Return the ID and the source of each capability of an agent, and the tools that its model sees."""
     model = ScriptedModel('done')
     factory = AgentFactory(
@@ -36,7 +37,7 @@ def run_configured_agent(root: Path, *specs: CapabilitySpecConfig) -> tuple[list
         capability_types=NATIVE_TYPES,
     )
 
-    async def scenario(workspace: NativeWorkspaceSession) -> list[tuple[str, str]]:
+    async with NativeWorkspaceSession(root=root) as workspace:
         definition = AgentDefinition[None, str](
             model=ModelRef(name='test'),
             deps_type=type(None),
@@ -45,23 +46,21 @@ def run_configured_agent(root: Path, *specs: CapabilitySpecConfig) -> tuple[list
         )
         agent = await factory.build(definition)
         await agent.run('Hello.', deps=None)
-        return [(item.id, item.source) for item in agent.diagnostics.extensions if item.kind == 'capability']
-
-    capabilities = run_in_workspace(root, scenario)
+        capabilities = [(item.id, item.source) for item in agent.diagnostics.extensions if item.kind == 'capability']
     return capabilities, model.visible_tools[0]
 
 
 @pytest.mark.parametrize(
     'name', ['ovid_native.files', 'ovid_native.file_reads', 'ovid_native.search', 'ovid_native.fff', 'ovid_native.ast']
 )
-def test_configuration_builds_native_capability(tmp_path: Path, name: str) -> None:
-    capabilities, _ = run_configured_agent(tmp_path, CapabilitySpecConfig(type=name))
+async def test_configuration_builds_native_capability(tmp_path: Path, name: str) -> None:
+    capabilities, _ = await run_configured_agent(tmp_path, CapabilitySpecConfig(type=name))
 
     assert capabilities == [(name, 'configuration')]
 
 
-def test_configuration_applies_native_capability_arguments(tmp_path: Path) -> None:
-    _, tools = run_configured_agent(
+async def test_configuration_applies_native_capability_arguments(tmp_path: Path) -> None:
+    _, tools = await run_configured_agent(
         tmp_path,
         CapabilitySpecConfig(type='ovid_native.search'),
         CapabilitySpecConfig(
@@ -76,6 +75,6 @@ def test_configuration_applies_native_capability_arguments(tmp_path: Path) -> No
 @pytest.mark.parametrize(
     'args', [{'unknown': True}, {'wire_names': {'missing': 'name'}}, {'descriptions': {'grep': ''}}]
 )
-def test_configuration_rejects_invalid_native_arguments(tmp_path: Path, args: dict[str, Any]) -> None:
+async def test_configuration_rejects_invalid_native_arguments(tmp_path: Path, args: dict[str, Any]) -> None:
     with pytest.raises(ConfigurationError, match="'ovid_native.search' rejected its arguments"):
-        run_configured_agent(tmp_path, CapabilitySpecConfig(type='ovid_native.search', args=args))
+        await run_configured_agent(tmp_path, CapabilitySpecConfig(type='ovid_native.search', args=args))

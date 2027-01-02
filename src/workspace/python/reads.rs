@@ -11,7 +11,7 @@ use crate::workspace::python::results::{
 use crate::workspace::{
     RehydrationStatus, WorkspaceDirectoryRead, WorkspaceDirectoryTreeRead, WorkspaceFileRead,
     list_directory, observe_source_lines, read_bytes, read_directory_tree, read_file,
-    rehydrate_observation, resolve_observation, validate_observed_lines,
+    rehydrate_observation, validate_observed_lines,
 };
 
 #[pyfunction]
@@ -80,7 +80,9 @@ fn resolve_workspace_observation(
     tag: &str,
 ) -> PyResult<NativeObservationReceipt> {
     workspace
-        .run(py, |workspace| resolve_observation(workspace, path, tag))
+        .run(py, |workspace| {
+            validate_observed_lines(workspace, path, tag, &[])
+        })
         .map(convert_receipt)
 }
 

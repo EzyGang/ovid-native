@@ -23,9 +23,7 @@ pub(crate) fn apply_edits<'t>(
     registers: &mut HashlineRegisters,
 ) -> Result<(String, LineEndings<'t>), WorkspaceError> {
     let mut trailing_newline = current.source.ends_with('\n');
-    let mut lines = (1..=current.count_lines())
-        .filter_map(|number| current.get_line(number))
-        .collect::<Vec<_>>();
+    let mut lines = current.source.lines().collect::<Vec<_>>();
     let mut pending = Vec::with_capacity(edits.len());
     for ResolvedEdit {
         lines: range,

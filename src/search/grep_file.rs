@@ -12,15 +12,11 @@ use crate::search::{
 };
 use crate::workspace::{WorkspaceError, read_content};
 
-pub(crate) enum FileSearch {
-    Binary,
-    Encoding,
-    Searched(GrepFileMatches),
-}
-
 /// The result of the search of one walked entry.
 pub(crate) enum Outcome {
-    Searched(FileSearch),
+    Searched(GrepFileMatches),
+    Binary,
+    Encoding,
     LargeSkipped,
     Deadline,
     Failed(SearchError),
@@ -55,7 +51,7 @@ pub(crate) fn search_entry(
     }
 
     match search_file(entry, request, matcher, searcher, control) {
-        Ok(searched) => Outcome::Searched(searched),
+        Ok(outcome) => outcome,
         Err(WorkspaceError::Cancelled) => Outcome::Failed(SearchError::Cancelled),
         Err(WorkspaceError::Deadline) => Outcome::Deadline,
         Err(WorkspaceError::Read(message)) => Outcome::Failed(SearchError::Read(format!(
@@ -72,20 +68,18 @@ fn search_file(
     matcher: &CompiledMatcher,
     searcher: &mut Searcher,
     control: &WorkControl,
-) -> Result<FileSearch, WorkspaceError> {
+) -> Result<Outcome, WorkspaceError> {
     let content = read_content(&entry.path, request.max_file_bytes as u64, control)?;
     if content.binary {
-        return Ok(FileSearch::Binary);
+        return Ok(Outcome::Binary);
     }
-    let (source, searched_bytes) = match std::str::from_utf8(&content.bytes) {
-        Ok(source) => (source, content.searched_bytes),
+    let source = match std::str::from_utf8(&content.bytes) {
+        Ok(source) => source,
         Err(error) if !content.complete && error.error_len().is_none() => {
-            let valid_bytes = &content.bytes[..error.valid_up_to()];
-            let source = std::str::from_utf8(valid_bytes)
-                .map_err(|_| WorkspaceError::Read("invalid UTF-8 prefix boundary".to_owned()))?;
-            (source, valid_bytes.len() as u64)
+            std::str::from_utf8(&content.bytes[..error.valid_up_to()])
+                .map_err(|_| WorkspaceError::Read("invalid UTF-8 prefix boundary".to_owned()))?
         }
-        Err(_) => return Ok(FileSearch::Encoding),
+        Err(_) => return Ok(Outcome::Encoding),
     };
     let collected = match matcher {
         CompiledMatcher::Rust(matcher) => {
@@ -108,14 +102,14 @@ fn search_file(
     };
     let total_matches = collected.ranges.len();
 
-    Ok(FileSearch::Searched(GrepFileMatches {
+    Ok(Outcome::Searched(GrepFileMatches {
         path: entry.relative.clone(),
         matches_truncated: retained.len() < total_matches || !collected.is_exact,
         matches: retained,
         total_matches,
         total_matches_exact: collected.is_exact,
         coverage: GrepCoverage {
-            searched_bytes,
+            searched_bytes: source.len() as u64,
             total_bytes: content.total_bytes,
             complete: content.complete,
         },

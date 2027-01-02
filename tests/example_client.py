@@ -13,6 +13,7 @@ from coding_agent.server import serve
 
 EXAMPLES = Path(__file__).parents[1] / 'examples'
 CONFIG = OvidConfig(models={name: ModelConfig(provider='openai', model='scripted') for name in ('main', 'explorer')})
+EDIT = '*** Begin Patch\n*** Update File: app.py\n@@\n-limit = 1\n+limit = 2\n*** End Patch'
 
 
 def open_client(

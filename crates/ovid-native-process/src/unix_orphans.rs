@@ -6,6 +6,8 @@ use crate::linux_processes as processes;
 use crate::macos_processes as processes;
 use crate::{ProcessIdentity, ProcessScope, ScopeMembers, unix};
 
+pub(crate) use processes::read_boot_id;
+
 /// A live process and its process group.
 pub(crate) struct Inspected {
     pub identity: ProcessIdentity,
@@ -14,10 +16,6 @@ pub(crate) struct Inspected {
 
 pub(crate) fn find_identity(pid: u32) -> Option<ProcessIdentity> {
     processes::inspect(pid).map(|process| process.identity)
-}
-
-pub(crate) fn read_boot_id() -> Option<String> {
-    processes::read_boot_id()
 }
 
 /// Reads the process list, which skips zombies, so a group of zombies has no live member.
@@ -30,7 +28,7 @@ pub(crate) fn has_live_group_member(group: i32) -> bool {
 pub(crate) fn sample(scopes: &[&ProcessScope]) -> Vec<ScopeMembers> {
     let groups = scopes
         .iter()
-        .map(|scope| scope.read_members(unix::group).flatten())
+        .map(|scope| scope.read_members(|members| members.group).flatten())
         .collect::<Vec<_>>();
     let members =
         processes::list_group_members(&groups.iter().flatten().copied().collect::<Vec<_>>());

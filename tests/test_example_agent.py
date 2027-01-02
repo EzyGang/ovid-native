@@ -8,41 +8,28 @@ from pathlib import Path
 
 import pytest
 from command_support import build_python_command
-from example_client import CONFIG, EXAMPLES, open_client, open_process
+from example_client import CONFIG, EDIT, EXAMPLES, open_client, open_process
 from git_support import HostileRepository, isolate_git
-from ovid_core.messages import AgentMessage, ToolReturnPart
+from ovid_core.messages import AgentMessage
 from ovid_core.permissions import ApprovalMode
 from ovid_core.testing import ScriptedModel, open_stdio_client
 from ovid_core.tools import ToolCallApproved, ToolCallDenied
 from pydantic import JsonValue
 from pytest_mock import MockerFixture
+from shell_support import get_tool_returns
 
 from coding_agent.server import serve
 
 
 # Each run of 6 characters occurs one time, so a test can find each part that a cut leaves.
 SECRET = 'q7Rz2LmX9vKc4TfB8nWd1HsY6gJp3EaU'
-EDIT = '*** Begin Patch\n*** Update File: app.py\n@@\n-limit = 1\n+limit = 2\n*** End Patch'
-
-
-@pytest.fixture
-def project(tmp_path: Path) -> Path:
-    folder = tmp_path / 'project'
-    folder.mkdir()
-    (folder / 'app.py').write_text('limit = 1\n')
-    return folder
 
 
 def get_tool_results(messages: tuple[AgentMessage, ...]) -> list[tuple[str, str, JsonValue]]:
-    return [
-        (part.tool_name, part.outcome, part.content)
-        for message in messages
-        for part in message.parts
-        if isinstance(part, ToolReturnPart)
-    ]
+    return [(part.tool_name, part.outcome, part.content) for part in get_tool_returns(messages)]
 
 
-def test_agent_knows_the_project_rules_and_the_repository_at_the_start_of_each_run(
+async def test_agent_knows_the_project_rules_and_the_repository_at_the_start_of_each_run(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
     isolate_git(mocker)
@@ -53,13 +40,10 @@ def test_agent_knows_the_project_rules_and_the_repository_at_the_start_of_each_r
         path.write_text(rule)
     model = ScriptedModel(('read', {'path': 'notes.txt'}), 'One.', 'Two.')
 
-    async def scenario() -> None:
-        async with open_client(tmp_path, model) as client:
-            await client.run('coding', 'Read the notes.')
-            repository.configure({'filter.evil.clean': repository.program.as_posix()})
-            await client.run('coding', 'Read them again.')
-
-    asyncio.run(scenario())
+    async with open_client(tmp_path, model) as client:
+        await client.run('coding', 'Read the notes.')
+        repository.configure({'filter.evil.clean': repository.program.as_posix()})
+        await client.run('coding', 'Read them again.')
 
     first, same, second = (instructions or '' for instructions in model.instructions)
     assert first == same
@@ -69,7 +53,9 @@ def test_agent_knows_the_project_rules_and_the_repository_at_the_start_of_each_r
     assert not repository.marker.exists()
 
 
-def test_edit_waits_for_the_approval_and_undo_restores_each_file_of_the_turn(tmp_path: Path, project: Path) -> None:
+async def test_edit_waits_for_the_approval_and_undo_restores_each_file_of_the_turn(
+    tmp_path: Path, project: Path
+) -> None:
     model = ScriptedModel(
         ('read', {'path': 'app.py'}),
         ('edit', {'input': EDIT}, 'edit-1'),
@@ -80,47 +66,44 @@ def test_edit_waits_for_the_approval_and_undo_restores_each_file_of_the_turn(tmp
     )
     app, notes = project / 'app.py', project / 'notes.txt'
 
-    async def scenario() -> None:
-        async with open_client(tmp_path, model) as client:
-            paused = await client.run('coding', 'Set the limit to 2.')
-            assert paused.requests is not None
-            assert [(call.tool_name, call.kind) for call in paused.requests.calls] == [('edit', 'approval')]
-            assert app.read_text() == 'limit = 1\n'
+    async with open_client(tmp_path, model) as client:
+        paused = await client.run('coding', 'Set the limit to 2.')
+        assert paused.requests is not None
+        assert [(call.tool_name, call.kind) for call in paused.requests.calls] == [('edit', 'approval')]
+        assert app.read_text() == 'limit = 1\n'
 
-            conversation_id = paused.conversation_id
-            paused = await client.run('coding', answers={'edit-1': ToolCallApproved()}, conversation_id=conversation_id)
-            assert paused.requests is not None
-            done = await client.run('coding', answers={'write-1': ToolCallApproved()}, conversation_id=conversation_id)
-            assert (done.output, app.read_text(), notes.read_text()) == ('Done.', 'limit = 2\n', 'new\n')
+        conversation_id = paused.conversation_id
+        paused = await client.run('coding', answers={'edit-1': ToolCallApproved()}, conversation_id=conversation_id)
+        assert paused.requests is not None
+        done = await client.run('coding', answers={'write-1': ToolCallApproved()}, conversation_id=conversation_id)
+        assert (done.output, app.read_text(), notes.read_text()) == ('Done.', 'limit = 2\n', 'new\n')
 
-            await client.run('coding', 'Check it.', conversation_id=conversation_id)
-            await client.run('coding', answers={'check': ToolCallApproved()}, conversation_id=conversation_id)
+        await client.run('coding', 'Check it.', conversation_id=conversation_id)
+        await client.run('coding', answers={'check': ToolCallApproved()}, conversation_id=conversation_id)
 
-        # A second server on the same state folder stands for a restart.
-        undo: JsonValue = {'conversation_id': str(conversation_id)}
-        async with open_client(tmp_path, model) as client:
-            app.write_text('limit = 3\n')
-            conflict = await client.run_command('undo', undo)
-            assert isinstance(conflict, dict)
-            assert (conflict['conflicts'], app.read_text()) == (['app.py'], 'limit = 3\n')
+    # A second server on the same state folder stands for a restart.
+    undo: JsonValue = {'conversation_id': str(conversation_id)}
+    async with open_client(tmp_path, model) as client:
+        app.write_text('limit = 3\n')
+        conflict = await client.run_command('undo', undo)
+        assert isinstance(conflict, dict)
+        assert (conflict['conflicts'], app.read_text()) == (['app.py'], 'limit = 3\n')
 
-            app.write_text('limit = 2\n')
-            undone = await client.run_command('undo', undo)
-            assert isinstance(undone, dict)
-            assert (undone['paths'], undone['conflicts']) == (['app.py', 'notes.txt'], [])
-            assert (app.read_text(), notes.exists()) == ('limit = 1\n', False)
+        app.write_text('limit = 2\n')
+        undone = await client.run_command('undo', undo)
+        assert isinstance(undone, dict)
+        assert (undone['paths'], undone['conflicts']) == (['app.py', 'notes.txt'], [])
+        assert (app.read_text(), notes.exists()) == ('limit = 1\n', False)
 
-            nothing = await client.run_command('undo', undo)
-            assert nothing == {'snapshot_id': None, 'paths': [], 'conflicts': [], 'backup_id': None, 'skipped': []}
-
-    asyncio.run(scenario())
+        nothing = await client.run_command('undo', undo)
+        assert nothing == {'snapshot_id': None, 'paths': [], 'conflicts': [], 'backup_id': None, 'skipped': []}
 
 
-def test_undo_works_with_a_relative_project_folder(tmp_path: Path, project: Path) -> None:
+async def test_undo_works_with_a_relative_project_folder(tmp_path: Path, project: Path) -> None:
     model = ScriptedModel(('write', {'path': 'notes.txt', 'content': 'new\n'}, 'write-1'), 'Done.')
     start = partial(serve, Path('project'), state=Path('state'), config=CONFIG, mode='yolo', model_factory=model)
 
-    async def scenario() -> None:
+    with contextlib.chdir(tmp_path):
         async with open_stdio_client(start) as client:
             result = await client.run('coding', 'Write a note.')
             assert (project / 'notes.txt').read_text() == 'new\n'
@@ -128,24 +111,18 @@ def test_undo_works_with_a_relative_project_folder(tmp_path: Path, project: Path
             assert isinstance(undone, dict)
             assert undone['paths'] == ['notes.txt']
 
-    with contextlib.chdir(tmp_path):
-        asyncio.run(scenario())
-
     assert not (project / 'notes.txt').exists()
 
 
-def test_denied_command_does_not_run(tmp_path: Path, project: Path) -> None:
+async def test_denied_command_does_not_run(tmp_path: Path, project: Path) -> None:
     model = ScriptedModel(('shell', {'command': 'echo x > marker'}, 'shell-1'), 'Understood.')
 
-    async def scenario() -> None:
-        async with open_client(tmp_path, model) as client:
-            paused = await client.run('coding', 'Create a marker.')
-            answers = {'shell-1': ToolCallDenied(message='No marker.')}
-            result = await client.run('coding', answers=answers, conversation_id=paused.conversation_id)
+    async with open_client(tmp_path, model) as client:
+        paused = await client.run('coding', 'Create a marker.')
+        answers = {'shell-1': ToolCallDenied(message='No marker.')}
+        result = await client.run('coding', answers=answers, conversation_id=paused.conversation_id)
 
-        assert result.output == 'Understood.'
-
-    asyncio.run(scenario())
+    assert result.output == 'Understood.'
 
     assert get_tool_results(model.requests[-1]) == [('shell', 'denied', 'No marker.')]
     assert not (project / 'marker').exists()
@@ -158,7 +135,7 @@ def test_denied_command_does_not_run(tmp_path: Path, project: Path) -> None:
         ('write', {'echo', 'restricted'}, 'limit = 2\n'),
     ),
 )
-def test_mode_and_rules_select_the_calls_that_ask(
+async def test_mode_and_rules_select_the_calls_that_ask(
     tmp_path: Path, project: Path, mode: ApprovalMode, asked: set[str], text: str
 ) -> None:
     model = ScriptedModel(
@@ -173,20 +150,17 @@ def test_mode_and_rules_select_the_calls_that_ask(
         ],
     )
 
-    async def scenario() -> None:
-        async with open_client(tmp_path, model, mode) as client:
-            paused = await client.run('coding', 'Go.')
+    async with open_client(tmp_path, model, mode) as client:
+        paused = await client.run('coding', 'Go.')
 
-        assert paused.requests is not None
-        assert {call.tool_call_id for call in paused.requests.calls} == asked
-
-    asyncio.run(scenario())
+    assert paused.requests is not None
+    assert {call.tool_call_id for call in paused.requests.calls} == asked
 
     assert (project / 'app.py').read_text() == text
     assert (project / 'docs/a.md').read_text() == 'x'
 
 
-def test_shell_reports_the_exit_code_and_a_timeout(tmp_path: Path, project: Path) -> None:
+async def test_shell_reports_the_exit_code_and_a_timeout(tmp_path: Path, project: Path) -> None:
     model = ScriptedModel(
         [
             ('shell', {'command': 'echo out; echo err >&2; exit 3'}, 'fails'),
@@ -199,13 +173,10 @@ def test_shell_reports_the_exit_code_and_a_timeout(tmp_path: Path, project: Path
         'Done.',
     )
 
-    async def scenario() -> None:
-        async with open_client(tmp_path, model) as client:
-            paused = await client.run('coding', 'Go.')
-            answers = {'fails': ToolCallApproved(), 'sleeps': ToolCallApproved()}
-            await client.run('coding', answers=answers, conversation_id=paused.conversation_id)
-
-    asyncio.run(scenario())
+    async with open_client(tmp_path, model) as client:
+        paused = await client.run('coding', 'Go.')
+        answers = {'fails': ToolCallApproved(), 'sleeps': ToolCallApproved()}
+        await client.run('coding', answers=answers, conversation_id=paused.conversation_id)
 
     assert get_tool_results(model.requests[-1]) == [
         ('shell', 'success', 'out\nerr\nCommand exited with code 3.'),
@@ -213,33 +184,28 @@ def test_shell_reports_the_exit_code_and_a_timeout(tmp_path: Path, project: Path
     ]
 
 
-def test_background_command_waits_for_the_approval_and_reports(tmp_path: Path, project: Path) -> None:
+async def test_background_command_waits_for_the_approval_and_reports(tmp_path: Path, project: Path) -> None:
     command = build_python_command('import time; print("up", flush=True); time.sleep(1); open("built", "w")')
     model = ScriptedModel(
         ('shell_start', {'command': command, 'wait_seconds': 10}, 'start-1'), 'It builds.', 'The build ended.'
     )
 
-    async def scenario() -> None:
-        async with open_client(tmp_path, model) as client:
-            paused = await client.run('coding', 'Build it.')
-            assert paused.requests is not None
-            assert [(call.tool_name, call.kind) for call in paused.requests.calls] == [('shell_start', 'approval')]
-            conversation_id = paused.conversation_id
-            started = await client.run(
-                'coding', answers={'start-1': ToolCallApproved()}, conversation_id=conversation_id
-            )
-            await client.wait_for_event('shell_job.report_queued')
-            reported = await client.run('coding', conversation_id=conversation_id, continue_pending=True)
+    async with open_client(tmp_path, model) as client:
+        paused = await client.run('coding', 'Build it.')
+        assert paused.requests is not None
+        assert [(call.tool_name, call.kind) for call in paused.requests.calls] == [('shell_start', 'approval')]
+        conversation_id = paused.conversation_id
+        started = await client.run('coding', answers={'start-1': ToolCallApproved()}, conversation_id=conversation_id)
+        await client.wait_for_event('shell_job.report_queued')
+        reported = await client.run('coding', conversation_id=conversation_id, continue_pending=True)
 
-        assert (started.output, reported.output) == ('It builds.', 'The build ended.')
-
-    asyncio.run(scenario())
+    assert (started.output, reported.output) == ('It builds.', 'The build ended.')
 
     assert (project / 'built').exists()
     assert 'ended: exited, exit code 0' in str(model.requests[-1])
 
 
-def test_known_secret_never_reaches_the_model_or_the_client(
+async def test_known_secret_never_reaches_the_model_or_the_client(
     tmp_path: Path, project: Path, mocker: MockerFixture
 ) -> None:
     mocker.patch.dict(os.environ, {'OPENAI_API_KEY': SECRET})
@@ -255,17 +221,14 @@ def test_known_secret_never_reaches_the_model_or_the_client(
         f'The key is {SECRET}.',
     )
 
-    async def scenario() -> None:
-        async with open_client(tmp_path, model) as client:
-            paused = await client.run('coding', 'Show the key.')
-            answers = {'variable': ToolCallApproved(), 'long': ToolCallApproved()}
-            result = await client.run('coding', answers=answers, conversation_id=paused.conversation_id)
-            shown = f'{result.output}{result.messages}{client.events}'
+    async with open_client(tmp_path, model) as client:
+        paused = await client.run('coding', 'Show the key.')
+        answers = {'variable': ToolCallApproved(), 'long': ToolCallApproved()}
+        result = await client.run('coding', answers=answers, conversation_id=paused.conversation_id)
+        shown = f'{result.output}{result.messages}{client.events}'
 
-        assert 'The key is [secret: OPENAI_API_KEY].' in shown
-        assert SECRET not in shown
-
-    asyncio.run(scenario())
+    assert 'The key is [secret: OPENAI_API_KEY].' in shown
+    assert SECRET not in shown
 
     text = '\n'.join(str(content) for _, _, content in get_tool_results(model.requests[-1]))
     assert '[secret: OPENAI_API_KEY]' in text
@@ -274,7 +237,7 @@ def test_known_secret_never_reaches_the_model_or_the_client(
     assert not [SECRET[start : start + 6] for start in range(len(SECRET) - 5) if SECRET[start : start + 6] in text]
 
 
-def test_background_agent_reads_and_reports(tmp_path: Path, project: Path) -> None:
+async def test_background_agent_reads_and_reports(tmp_path: Path, project: Path) -> None:
     parent_ended = asyncio.Event()
 
     async def read_after_the_parent(_: tuple[AgentMessage, ...]) -> tuple[str, dict[str, JsonValue]]:
@@ -289,49 +252,40 @@ def test_background_agent_reads_and_reports(tmp_path: Path, project: Path) -> No
         models={'explorer': explorer},
     )
 
-    async def scenario() -> None:
-        async with open_client(tmp_path, model) as client:
-            started = await client.run('coding', 'Ask the explorer.')
-            assert started.output == 'The explorer works.'
-            parent_ended.set()
-            await client.wait_for_event('child_run.report_queued')
-            reported = await client.run('coding', conversation_id=started.conversation_id, continue_pending=True)
+    async with open_client(tmp_path, model) as client:
+        started = await client.run('coding', 'Ask the explorer.')
+        assert started.output == 'The explorer works.'
+        parent_ended.set()
+        await client.wait_for_event('child_run.report_queued')
+        reported = await client.run('coding', conversation_id=started.conversation_id, continue_pending=True)
 
-        assert reported.output == 'The explorer found the limit.'
-
-    asyncio.run(scenario())
+    assert reported.output == 'The explorer found the limit.'
 
     assert 'The limit is 1.' in str(model.requests[-1])
     assert explorer.visible_tools == [{'read', 'glob', 'grep'}] * 2
 
 
-def test_unreadable_project_rules_do_not_stop_the_agent(
+async def test_unreadable_project_rules_do_not_stop_the_agent(
     tmp_path: Path, project: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     (project / 'AGENTS.md').write_bytes(b'\xff')
 
-    async def scenario() -> None:
-        async with open_client(tmp_path, ScriptedModel('Ready.')) as client:
-            assert (await client.run('coding', 'Start.')).output == 'Ready.'
-
-    asyncio.run(scenario())
+    async with open_client(tmp_path, ScriptedModel('Ready.')) as client:
+        assert (await client.run('coding', 'Start.')).output == 'Ready.'
 
     assert 'AGENTS.md' in caplog.text
 
 
-def test_conversation_continues_in_a_new_process(tmp_path: Path, project: Path) -> None:
+async def test_conversation_continues_in_a_new_process(tmp_path: Path, project: Path) -> None:
     arguments = (Path(__file__).with_name('example_process.py'), project, tmp_path / 'state')
 
-    async def scenario() -> None:
-        async with open_process(*arguments) as client:
-            first = await client.run('coding', 'The number is 17.')
-        async with open_process(*arguments) as client:
-            second = await client.run('coding', 'Which number?', conversation_id=first.conversation_id)
+    async with open_process(*arguments) as client:
+        first = await client.run('coding', 'The number is 17.')
+    async with open_process(*arguments) as client:
+        second = await client.run('coding', 'Which number?', conversation_id=first.conversation_id)
 
-        assert first.output == 'The number is 17.'
-        assert second.output == 'The number is 17. | Which number?'
-
-    asyncio.run(scenario())
+    assert first.output == 'The number is 17.'
+    assert second.output == 'The number is 17. | Which number?'
 
 
 @pytest.mark.parametrize(
@@ -354,22 +308,19 @@ def test_command_line_names_the_reason_when_the_model_cannot_be_built(
     assert 'Traceback' not in refused.stderr
 
 
-def test_command_line_serves_the_agent_with_the_key_of_the_environment(
+async def test_command_line_serves_the_agent_with_the_key_of_the_environment(
     tmp_path: Path, project: Path, mocker: MockerFixture
 ) -> None:
     mocker.patch.dict(os.environ, {'OPENAI_API_KEY': SECRET})
     arguments = ('-m', 'coding_agent', 'openai', 'gpt-6.1-sol', '--root', project, '--state', tmp_path / 'state')
 
-    async def scenario() -> None:
-        async with open_process(*arguments) as client:
-            initialized = await client.initialize()
+    async with open_process(*arguments) as client:
+        initialized = await client.initialize()
 
-        assert [agent.id for agent in initialized.agents] == ['coding']
-        assert [command.id for command in initialized.commands] == [
-            'undo',
-            'shell-jobs-list',
-            'shell-jobs-cancel',
-            'shell-jobs-wait',
-        ]
-
-    asyncio.run(scenario())
+    assert [agent.id for agent in initialized.agents] == ['coding']
+    assert [command.id for command in initialized.commands] == [
+        'undo',
+        'shell-jobs-list',
+        'shell-jobs-cancel',
+        'shell-jobs-wait',
+    ]

@@ -1,4 +1,3 @@
-import asyncio
 from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
@@ -43,167 +42,148 @@ def create_upstream_context() -> PydanticRunContext[None]:
     )
 
 
-def test_capability_binds_only_to_complete_workspace_and_requires_approval(tmp_path: Path) -> None:
-    workspace = NativeWorkspaceSession(root=tmp_path)
-    capability = WorkspaceFilesCapability[None]()
-    assert capability.contributions.tools == ()
-    assert capability.contributions.toolsets == ()
+async def test_capability_binds_only_to_complete_workspace_and_requires_approval(tmp_path: Path) -> None:
+    async with NativeWorkspaceSession(root=tmp_path) as workspace:
+        capability = WorkspaceFilesCapability[None]()
+        assert capability.contributions.tools == ()
+        assert capability.contributions.toolsets == ()
 
-    bound = capability.bind(AgentServices((create_workspace_binding(workspace),)))
+        bound = capability.bind(AgentServices((create_workspace_binding(workspace),)))
 
-    assert bound.contributions.instructions
-    assert [tool.id for tool in bound.contributions.tools] == ['ovid_native.files.write']
-    assert bound.contributions.tools[0].approval == ToolApproval(
-        required=True, reason='Create or replace a workspace file'
-    )
-    assert bound.build_descriptor(source='caller').resource_schemes == ('file',)
-    assert len(bound.contributions.toolsets) == 1
-    descriptor = bound.contributions.toolsets[0].build_descriptor(source='ovid_native.files')
-    assert (descriptor.id, descriptor.approval) == (
-        'ovid_native.files.edit_mode',
-        ToolApproval(required=True, reason='Modify workspace files'),
-    )
-    asyncio.run(workspace.close())
+        assert bound.contributions.instructions
+        assert [tool.id for tool in bound.contributions.tools] == ['ovid_native.files.write']
+        assert bound.contributions.tools[0].approval == ToolApproval(
+            required=True, reason='Create or replace a workspace file'
+        )
+        assert bound.build_descriptor(source='caller').resource_schemes == ('file',)
+        assert len(bound.contributions.toolsets) == 1
+        descriptor = bound.contributions.toolsets[0].build_descriptor(source='ovid_native.files')
+        assert (descriptor.id, descriptor.approval) == (
+            'ovid_native.files.edit_mode',
+            ToolApproval(required=True, reason='Modify workspace files'),
+        )
 
 
-def test_read_only_capability_serves_files_without_a_tool_or_a_change_operation(tmp_path: Path) -> None:
+async def test_read_only_capability_serves_files_without_a_tool_or_a_change_operation(tmp_path: Path) -> None:
     (tmp_path / 'notes.txt').write_text('one\n')
-    workspace = NativeWorkspaceSession(
+    async with NativeWorkspaceSession(
         root=tmp_path, enabled_operations=frozenset((WorkspaceOperation.FILES, WorkspaceOperation.OBSERVATIONS))
-    )
-    capability = WorkspaceFileReadsCapability[None]().bind(AgentServices((create_workspace_binding(workspace),)))
-    contributions = capability.contributions
+    ) as workspace:
+        capability = WorkspaceFileReadsCapability[None]().bind(AgentServices((create_workspace_binding(workspace),)))
+        contributions = capability.contributions
 
-    [handler] = contributions.resource_schemes
-    read = CoreRead(ReadTool[None](ResourceRouter(schemes=(handler,)), ResourceLimits()))
-    content, _ = asyncio.run(read('notes.txt'))
-    asyncio.run(workspace.close())
+        [handler] = contributions.resource_schemes
+        read = CoreRead(ReadTool[None](ResourceRouter(schemes=(handler,)), ResourceLimits()))
+        content, _ = await read('notes.txt')
 
     assert content == '[notes.txt]\n1:one'
     assert (contributions.tools, contributions.toolsets) == ((), ())
 
 
-def test_reads_of_the_workspace_only_open_nothing_outside_of_it(tmp_path: Path) -> None:
+async def test_reads_of_the_workspace_only_open_nothing_outside_of_it(tmp_path: Path) -> None:
     root, outside = tmp_path / 'root', tmp_path / 'outside'
     for folder in (root, outside):
         folder.mkdir()
         (folder / 'notes.txt').write_text(f'{folder.name}\n')
     (root / 'link').symlink_to(outside, target_is_directory=True)
 
-    async def run() -> None:
-        async with NativeWorkspaceSession(root=root) as workspace:
-            services = AgentServices((create_workspace_binding(workspace),))
-            capability = WorkspaceFileReadsCapability[None](only_workspace=True).bind(services)
-            [handler] = capability.contributions.resource_schemes
-            read = CoreRead(ReadTool[None](ResourceRouter(schemes=(handler,)), ResourceLimits()))
+    async with NativeWorkspaceSession(root=root) as workspace:
+        services = AgentServices((create_workspace_binding(workspace),))
+        capability = WorkspaceFileReadsCapability[None](only_workspace=True).bind(services)
+        [handler] = capability.contributions.resource_schemes
+        read = CoreRead(ReadTool[None](ResourceRouter(schemes=(handler,)), ResourceLimits()))
 
-            for path in ('notes.txt', f'{root.resolve().as_posix()}/notes.txt'):
-                assert (await read(path))[0] == '[notes.txt]\n1:root'
-            for path in (f'{outside}/notes.txt', str(outside), '../outside/notes.txt', 'link/notes.txt'):
-                with pytest.raises(ToolExecutionError, match='Could not read'):
-                    await read(path)
-            mixed, _ = await read(f'notes.txt; {outside}/notes.txt')
-            assert ('1:root' in mixed, '1:outside' in mixed) == (True, False)
+        for path in ('notes.txt', f'{root.resolve().as_posix()}/notes.txt'):
+            assert (await read(path))[0] == '[notes.txt]\n1:root'
+        for path in (f'{outside}/notes.txt', str(outside), '../outside/notes.txt', 'link/notes.txt'):
+            with pytest.raises(ToolExecutionError, match='Could not read'):
+                await read(path)
+        mixed, _ = await read(f'notes.txt; {outside}/notes.txt')
+        assert ('1:root' in mixed, '1:outside' in mixed) == (True, False)
 
-            source = await handler.open_source(f'{outside}/notes.txt', ResourceLimits(), build_context())
-            with pytest.raises(ResourceReadError, match='outside of it'):
-                await source.read()
-            script = build_context(script_call=True)
-            with pytest.raises(ToolExecutionError, match='outside of it'):
-                await read.tool.execute(script, ReadArguments(path=f'{outside}/notes.txt'))
-
-    asyncio.run(run())
+        source = await handler.open_source(f'{outside}/notes.txt', ResourceLimits(), build_context())
+        with pytest.raises(ResourceReadError, match='outside of it'):
+            await source.read()
+        script = build_context(script_call=True)
+        with pytest.raises(ToolExecutionError, match='outside of it'):
+            await read.tool.execute(script, ReadArguments(path=f'{outside}/notes.txt'))
 
 
 def test_a_path_is_outside_of_a_workspace_without_a_root_only_when_it_is_absolute() -> None:
     assert [is_outside_path(path, None) for path in ('notes.txt', '/notes.txt', '\\notes.txt')] == [False, True, True]
 
 
-def test_bound_edit_call_keeps_captured_mode_and_policy_generation(tmp_path: Path) -> None:
+async def test_bound_edit_call_keeps_captured_mode_and_policy_generation(tmp_path: Path) -> None:
     source = tmp_path / 'source.txt'
     source.write_text('one\n')
-    workspace = NativeWorkspaceSession(root=tmp_path, edit_mode=EditMode.APPLY_PATCH)
-    asyncio.run(
-        workspace.files.read_file(WorkspaceFileReadRequest(path='source.txt', ranges=(ReadLineRange(start=1),)))
-    )
-    capability = WorkspaceFilesCapability[None]().bind(AgentServices((create_workspace_binding(workspace),)))
-    adapter = PydanticAIToolsetAdapter(source=capability.contributions.toolsets[0])
-    context = create_upstream_context()
+    async with NativeWorkspaceSession(root=tmp_path, edit_mode=EditMode.APPLY_PATCH) as workspace:
+        await workspace.files.read_file(WorkspaceFileReadRequest(path='source.txt', ranges=(ReadLineRange(start=1),)))
+        capability = WorkspaceFilesCapability[None]().bind(AgentServices((create_workspace_binding(workspace),)))
+        adapter = PydanticAIToolsetAdapter(source=capability.contributions.toolsets[0])
+        context = create_upstream_context()
 
-    first_step = asyncio.run(adapter.for_run_step(context))
-    first_definitions = asyncio.run(first_step.get_tools(context))
-    assert tuple(first_definitions) == ('edit',)
-    assert first_definitions['edit'].tool_def.kind == 'unapproved'
-    assert first_definitions['edit'].tool_def.metadata['ovid_input_format'] == 'text'
-    workspace.edit_mode.set(EditMode.REPLACE)
-    workspace.policy.update(max_read_bytes=1024)
-    patch = '*** Begin Patch\n*** Update File: source.txt\n@@\n-one\n+two\n*** End Patch'
-    first_result = asyncio.run(
-        first_step.call_tool(
-            'edit',
-            {'input': patch},
-            context,
-            first_definitions['edit'],
-        )
-    )
-    assert source.read_text() == 'two\n'
-    assert first_result.metadata['mode'] == 'apply_patch'
-    assert first_result.metadata['mode_generation'] == 1
-    assert first_result.metadata['policy_generation'] == 1
+        first_step = await adapter.for_run_step(context)
+        first_definitions = await first_step.get_tools(context)
+        assert tuple(first_definitions) == ('edit',)
+        assert first_definitions['edit'].tool_def.kind == 'unapproved'
+        assert first_definitions['edit'].tool_def.metadata['ovid_input_format'] == 'text'
+        workspace.edit_mode.set(EditMode.REPLACE)
+        workspace.policy.update(max_read_bytes=1024)
+        patch = '*** Begin Patch\n*** Update File: source.txt\n@@\n-one\n+two\n*** End Patch'
+        first_result = await first_step.call_tool('edit', {'input': patch}, context, first_definitions['edit'])
+        assert source.read_text() == 'two\n'
+        assert first_result.metadata['mode'] == 'apply_patch'
+        assert first_result.metadata['mode_generation'] == 1
+        assert first_result.metadata['policy_generation'] == 1
 
-    second_step = asyncio.run(adapter.for_run_step(context))
-    second_definitions = asyncio.run(second_step.get_tools(context))
-    assert tuple(second_definitions) == ('edit',)
-    second_result = asyncio.run(
-        second_step.call_tool(
+        second_step = await adapter.for_run_step(context)
+        second_definitions = await second_step.get_tools(context)
+        assert tuple(second_definitions) == ('edit',)
+        second_result = await second_step.call_tool(
             'edit',
             {'path': 'source.txt', 'old_string': 'two', 'new_string': 'three'},
             context,
             second_definitions['edit'],
         )
-    )
-    assert source.read_text() == 'three\n'
-    assert second_result.metadata['mode'] == 'replace'
-    assert second_result.metadata['mode_generation'] == 2
-    assert second_result.metadata['policy_generation'] == 2
-    asyncio.run(workspace.close())
+        assert source.read_text() == 'three\n'
+        assert second_result.metadata['mode'] == 'replace'
+        assert second_result.metadata['mode_generation'] == 2
+        assert second_result.metadata['policy_generation'] == 2
 
 
-def test_custom_edit_mode_binds_captured_selection_and_requires_approval(
+async def test_custom_edit_mode_binds_captured_selection_and_requires_approval(
     tmp_path: Path,
     mocker: MockerFixture,
 ) -> None:
-    custom_tool = mocker.Mock()
-    custom_tool.approval = ToolApproval(required=True, reason='Custom workspace mutation')
-    provider = mocker.Mock()
-    provider.id = 'example.semantic_patch'
-    provider.required_operations = frozenset((WorkspaceOperation.FILES, WorkspaceOperation.OBSERVATIONS))
+    custom_tool = mocker.Mock(approval=ToolApproval(required=True, reason='Custom workspace mutation'))
+    provider = mocker.Mock(
+        id='example.semantic_patch',
+        required_operations=frozenset((WorkspaceOperation.FILES, WorkspaceOperation.OBSERVATIONS)),
+    )
     provider.bind.return_value = custom_tool
-    workspace = NativeWorkspaceSession(
+    async with NativeWorkspaceSession(
         root=tmp_path,
         edit_mode=provider.id,
         edit_mode_providers=(provider,),
-    )
-    capability = WorkspaceFilesCapability[None]().bind(AgentServices((create_workspace_binding(workspace),)))
-    toolset = capability.contributions.toolsets[0]
-    bound = asyncio.run(toolset.prepare_for_step(cast('Any', None)))
-    tools = asyncio.run(bound.get_tools(cast('Any', None)))
+    ) as workspace:
+        capability = WorkspaceFilesCapability[None]().bind(AgentServices((create_workspace_binding(workspace),)))
+        toolset = capability.contributions.toolsets[0]
+        bound = await toolset.prepare_for_step(cast('Any', None))
+        tools = await bound.get_tools(cast('Any', None))
 
-    assert tuple(tools) == (custom_tool,)
-    provider.bind.assert_called_once_with(workspace, workspace.edit_mode.current)
+        assert tuple(tools) == (custom_tool,)
+        provider.bind.assert_called_once_with(workspace, workspace.edit_mode.current)
 
-    missing_provider = EditModeToolset[None](
-        provider=workspace.files,
-        state=workspace.edit_mode,
-        workspace=workspace,
-        mode_providers=(),
-        tool_text={},
-    )
-    with pytest.raises(ValueError, match='provider is unavailable'):
-        asyncio.run(missing_provider.prepare_for_step(cast('Any', None)))
+        missing_provider = EditModeToolset[None](
+            provider=workspace.files,
+            state=workspace.edit_mode,
+            workspace=workspace,
+            mode_providers=(),
+            tool_text={},
+        )
+        with pytest.raises(ValueError, match='provider is unavailable'):
+            await missing_provider.prepare_for_step(cast('Any', None))
 
-    custom_tool.approval = ToolApproval()
-    with pytest.raises(ValueError, match='must require approval'):
-        asyncio.run(toolset.prepare_for_step(cast('Any', None)))
-
-    asyncio.run(workspace.close())
+        custom_tool.approval = ToolApproval()
+        with pytest.raises(ValueError, match='must require approval'):
+            await toolset.prepare_for_step(cast('Any', None))

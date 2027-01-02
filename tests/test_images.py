@@ -1,4 +1,3 @@
-import asyncio
 import subprocess
 import sys
 from base64 import b64encode
@@ -9,7 +8,7 @@ from pathlib import Path
 import pytest
 from ovid_core.agents import AgentDefinition, AgentFactory
 from ovid_core.config.models import ModelConfig, OvidConfig
-from ovid_core.messages import AgentMessage, BinaryContent, TextContent, ToolReturnPart, UserPromptPart
+from ovid_core.messages import BinaryContent, TextContent, ToolReturnPart, UserPromptPart
 from ovid_core.routing.models import ModelRef
 from ovid_core.runtime import DeferredRunResult
 from ovid_core.services import AgentServices
@@ -31,16 +30,12 @@ def build_definition(**fields: object) -> AgentDefinition[None, str]:
     return AgentDefinition[None, str](model=ModelRef(name='main'), deps_type=type(None), output_type=str, **fields)
 
 
-def run_agent(folder: Path, model: ScriptedModel, capability: ViewImageCapability[None]) -> list[ToolReturnPart]:
-    async def run() -> tuple[AgentMessage, ...]:
-        workspace = NativeWorkspaceSession(root=folder)
+async def run_agent(folder: Path, model: ScriptedModel, capability: ViewImageCapability[None]) -> list[ToolReturnPart]:
+    async with NativeWorkspaceSession(root=folder) as workspace:
         services = AgentServices((create_workspace_binding(workspace),))
         agent = await build_factory(model).build(build_definition(capabilities=(capability,), services=services))
         result = await agent.run('Read the images.', deps=None)
-        await workspace.close()
-        return result.messages
-
-    return [part for message in asyncio.run(run()) for part in message.parts if isinstance(part, ToolReturnPart)]
+    return [part for message in result.messages for part in message.parts if isinstance(part, ToolReturnPart)]
 
 
 def build_factory(model: ScriptedModel) -> AgentFactory:
@@ -48,7 +43,7 @@ def build_factory(model: ScriptedModel) -> AgentFactory:
     return AgentFactory(config=config, model_factory=model)
 
 
-def test_the_vision_agent_answers_about_an_image_and_other_files_fail(tmp_path: Path) -> None:
+async def test_the_vision_agent_answers_about_an_image_and_other_files_fail(tmp_path: Path) -> None:
     project = tmp_path / 'project'
     project.mkdir()
     (project / 'ui.png').write_bytes(PNG)
@@ -59,14 +54,14 @@ def test_the_vision_agent_answers_about_an_image_and_other_files_fail(tmp_path: 
     main = ScriptedModel([('look', {'path': path, 'question': QUESTION}) for path in paths], 'It says Save.')
     vision = ScriptedModel('Save')
     capability = ViewImageCapability[None](
-        agent=asyncio.run(build_factory(vision).build(build_definition())),
+        agent=await build_factory(vision).build(build_definition()),
         model='vision-model',
         max_bytes=len(PNG) + 50,
         wire_names={'view': 'look'},
         instructions='Look at each image.',
     )
 
-    answered, outside, big, text = run_agent(project, main, capability)
+    answered, outside, big, text = await run_agent(project, main, capability)
 
     [request] = vision.requests
     assert [part.content for part in request[-1].parts if isinstance(part, UserPromptPart)] == [
@@ -82,12 +77,14 @@ def test_the_vision_agent_answers_about_an_image_and_other_files_fail(tmp_path: 
     assert 'notes.txt is not a PNG, JPEG, GIF, or WebP image' in str(text.content)
 
 
-def test_a_vision_agent_that_waits_for_a_tool_answer_fails_the_call(tmp_path: Path, mocker: MockerFixture) -> None:
+async def test_a_vision_agent_that_waits_for_a_tool_answer_fails_the_call(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
     (tmp_path / 'ui.png').write_bytes(PNG)
     main = ScriptedModel(('view_image', {'path': 'ui.png', 'question': QUESTION}), 'No answer.')
     agent = mocker.Mock(run=mocker.AsyncMock(return_value=mocker.Mock(spec=DeferredRunResult)))
 
-    [failed] = run_agent(tmp_path, main, ViewImageCapability[None](agent=agent, model='vision-model'))
+    [failed] = await run_agent(tmp_path, main, ViewImageCapability[None](agent=agent, model='vision-model'))
 
     assert (failed.outcome, main.instructions) == ('failed', [None, None])
     assert 'deferred tool calls and gave no answer' in str(failed.content)

@@ -1,6 +1,5 @@
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -13,6 +12,7 @@ use super::{
     HOST, HostRecord, ScopeEntry, ScopeKind, reap_orphans, terminate, track, write_record,
 };
 use crate::command::runtime::get_runtime;
+use crate::command::tests::scope::build_sleeper_command;
 
 #[test]
 fn host_record_round_trips_through_its_encoding() {
@@ -245,18 +245,4 @@ fn build_record(host: ProcessIdentity, entries: Vec<ScopeEntry>) -> HostRecord {
 
 fn read(path: &Path) -> Option<HostRecord> {
     HostRecord::decode(&fs::read_to_string(path).ok()?)
-}
-
-fn build_sleeper_command() -> Command {
-    let mut command =
-        Command::new(std::env::current_exe().expect("test executable should have a path"));
-    command
-        .args([
-            "--exact",
-            "command::tests::command_child_sleeps",
-            "--ignored",
-        ])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    command
 }

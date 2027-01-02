@@ -10,13 +10,14 @@ from unittest import IsolatedAsyncioTestCase
 import httpx2
 from ovid_core.agents import AgentFactory
 from ovid_core.config import ModelConfig, OvidConfig
-from ovid_core.messages import AgentMessage, ToolReturnPart
+from ovid_core.messages import AgentMessage
 from ovid_core.persistence import ConversationStore
 from ovid_core.runtime import ConversationId
 from ovid_core.server import AgentRunRequest, ASGIApplication
 from ovid_core.testing import ConversationStoreSuite, ScriptedModel
 from pydantic import JsonValue
 from pytest_mock import MockerFixture
+from shell_support import get_tool_returns
 
 from document_assistant.assistant import build_app
 from document_assistant.store import MessageStore
@@ -61,11 +62,10 @@ async def request_answer(app: ASGIApplication, prompt: str, *, token: str) -> li
 
 
 def get_tool_results(messages: tuple[AgentMessage, ...]) -> list[tuple[str, str]]:
-    parts = [part for message in messages for part in message.parts if isinstance(part, ToolReturnPart)]
-    return [(part.outcome, str(part.content)) for part in parts]
+    return [(part.outcome, str(part.content)) for part in get_tool_returns(messages)]
 
 
-def test_assistant_answers_with_sources_and_a_new_server_continues_the_conversation(tmp_path: Path) -> None:
+async def test_assistant_answers_with_sources_and_a_new_server_continues_the_conversation(tmp_path: Path) -> None:
     documents = tmp_path / 'documents'
     documents.mkdir()
     (documents / 'travel.md').write_text('A trip needs the approval of a manager.\n')
@@ -78,8 +78,8 @@ def test_assistant_answers_with_sources_and_a_new_server_continues_the_conversat
     )
     second = ScriptedModel(('final_result', {'text': 'I told you.', 'sources': []}))
 
-    result = asyncio.run(ask(tmp_path, first, 'Who approves a trip?'))[-1]
-    asyncio.run(ask(tmp_path, second, 'Who?'))
+    result = (await ask(tmp_path, first, 'Who approves a trip?'))[-1]
+    await ask(tmp_path, second, 'Who?')
 
     assert isinstance(result, dict)
     assert (result['kind'], result['output']) == ('run_result', answer)
@@ -90,30 +90,30 @@ def test_assistant_answers_with_sources_and_a_new_server_continues_the_conversat
     assert 'Who approves a trip?' in str(second.requests[0])
 
 
-def test_assistant_refuses_a_client_without_the_token(tmp_path: Path) -> None:
+async def test_assistant_refuses_a_client_without_the_token(tmp_path: Path) -> None:
     (tmp_path / 'documents').mkdir()
     model = ScriptedModel()
 
-    [refused] = asyncio.run(ask(tmp_path, model, 'Who approves a trip?', token='wrong'))
+    [refused] = await ask(tmp_path, model, 'Who approves a trip?', token='wrong')
 
     assert isinstance(refused, dict)
     assert (refused['code'], model.requests) == ('forbidden', [])
 
 
-def test_assistant_refuses_the_conversation_of_another_user_and_one_without_an_owner(tmp_path: Path) -> None:
+async def test_assistant_refuses_the_conversation_of_another_user_and_one_without_an_owner(tmp_path: Path) -> None:
     (tmp_path / 'documents').mkdir()
     first = ScriptedModel(('final_result', {'text': 'A manager.', 'sources': []}))
     foreign = ScriptedModel()
     unowned = ConversationId.new()
     store = MessageStore(tmp_path / 'messages.db')
 
-    asyncio.run(ask(tmp_path, first, 'Who approves a trip?'))
-    [refused] = asyncio.run(ask(tmp_path, foreign, 'What did Alice ask?', token='bob-secret'))
-    asyncio.run(store.append(unowned, asyncio.run(store.load(CONVERSATION))))
+    await ask(tmp_path, first, 'Who approves a trip?')
+    [refused] = await ask(tmp_path, foreign, 'What did Alice ask?', token='bob-secret')
+    await store.append(unowned, await store.load(CONVERSATION))
 
     assert isinstance(refused, dict)
     assert (refused['code'], foreign.requests) == ('forbidden', [])
-    assert not asyncio.run(store.claim(unowned, 'bob'))
+    assert not await store.claim(unowned, 'bob')
 
 
 def test_command_line_serves_the_folder_and_checks_the_token(tmp_path: Path, mocker: MockerFixture) -> None:

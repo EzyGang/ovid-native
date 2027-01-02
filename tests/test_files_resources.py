@@ -1,4 +1,3 @@
-import asyncio
 from dataclasses import dataclass, field
 from hashlib import sha256
 from pathlib import Path
@@ -50,12 +49,10 @@ def build_edit_without_receipt(path: str, content: bytes) -> HashlineEditRequest
     return HashlineEditRequest(input=f'*** Begin Patch\n[{path}#{tag}]\nPUT 1:00.=1:00:\n+changed\n*** End Patch\n')
 
 
-def test_read_bytes_stays_in_the_root_and_the_limit_and_records_no_observation(tmp_path: Path) -> None:
-    async def run() -> None:
-        (tmp_path / 'docs').mkdir()
-        (tmp_path / 'docs' / 'a.pdf').write_bytes(_PDF)
-        workspace = NativeWorkspaceSession(root=tmp_path, edit_mode='hashline')
-
+async def test_read_bytes_stays_in_the_root_and_the_limit_and_records_no_observation(tmp_path: Path) -> None:
+    (tmp_path / 'docs').mkdir()
+    (tmp_path / 'docs' / 'a.pdf').write_bytes(_PDF)
+    async with NativeWorkspaceSession(root=tmp_path, edit_mode='hashline') as workspace:
         complete = await workspace.files.read_bytes(WorkspaceBytesReadRequest(path='docs/a.pdf', max_bytes=64))
         head = await workspace.files.read_bytes(WorkspaceBytesReadRequest(path='docs/a.pdf', max_bytes=4, prefix=True))
         with pytest.raises(WorkspaceLimitError, match='over the read limit of 4 bytes'):
@@ -67,16 +64,12 @@ def test_read_bytes_stays_in_the_root_and_the_limit_and_records_no_observation(t
 
         assert (complete.path, complete.data, complete.size) == ('docs/a.pdf', _PDF, len(_PDF))
         assert (head.data, head.size) == (b'%PDF', len(_PDF))
-        await workspace.close()
-
-    asyncio.run(run())
 
 
-def test_format_reads_render_the_handler_output_and_never_authorize_edits(tmp_path: Path) -> None:
-    async def run() -> None:
-        (tmp_path / 'docs').mkdir()
-        (tmp_path / 'docs' / 'a.pdf').write_bytes(_PDF)
-        workspace = NativeWorkspaceSession(root=tmp_path, edit_mode='hashline')
+async def test_format_reads_render_the_handler_output_and_never_authorize_edits(tmp_path: Path) -> None:
+    (tmp_path / 'docs').mkdir()
+    (tmp_path / 'docs' / 'a.pdf').write_bytes(_PDF)
+    async with NativeWorkspaceSession(root=tmp_path, edit_mode='hashline') as workspace:
         pages = FakePages()
         read = create_core_read(workspace, formats=(pages,))
 
@@ -89,18 +82,14 @@ def test_format_reads_render_the_handler_output_and_never_authorize_edits(tmp_pa
         assert (result.metadata['immutable'], result.metadata['resource']) == (True, {})
         assert pages.names == ['docs/a.pdf', 'missing.pdf']
         assert str(missing.content).startswith('Cannot read `missing.pdf` (not_found): cannot inspect missing.pdf')
-        await workspace.close()
-
-    asyncio.run(run())
 
 
-def test_detected_formats_take_binary_files_and_text_keeps_the_native_path(tmp_path: Path) -> None:
-    async def run() -> None:
-        (tmp_path / 'src').mkdir()
-        (tmp_path / 'src' / 'app.py').write_text('value = 1\n')
-        (tmp_path / 'scan.bin').write_bytes(b'%PDF\x00\xff')
-        (tmp_path / 'notes.txt').write_text('one\ntwo\n')
-        workspace = NativeWorkspaceSession(root=tmp_path, edit_mode='hashline')
+async def test_detected_formats_take_binary_files_and_text_keeps_the_native_path(tmp_path: Path) -> None:
+    (tmp_path / 'src').mkdir()
+    (tmp_path / 'src' / 'app.py').write_text('value = 1\n')
+    (tmp_path / 'scan.bin').write_bytes(b'%PDF\x00\xff')
+    (tmp_path / 'notes.txt').write_text('one\ntwo\n')
+    async with NativeWorkspaceSession(root=tmp_path, edit_mode='hashline') as workspace:
         pages = FakePages(sniff_bytes=4)
         read = create_core_read(workspace, formats=(pages,))
 
@@ -117,28 +106,24 @@ def test_detected_formats_take_binary_files_and_text_keeps_the_native_path(tmp_p
         assert selected.splitlines()[1].startswith('2:')
         assert directory.splitlines() == ['[src]', 'app.py']
         assert pages.names == ['scan.bin']
-        await workspace.close()
-
-    asyncio.run(run())
 
 
 @pytest.mark.parametrize(
     ('error', 'kind'),
     [(WorkspaceLimitError('grew over the limit'), 'too_large'), (WorkspacePathError('removed'), 'not_found')],
 )
-def test_format_reads_report_files_that_change_after_the_source_opens(
+async def test_format_reads_report_files_that_change_after_the_source_opens(
     tmp_path: Path, mocker: MockerFixture, error: Exception, kind: str
 ) -> None:
     (tmp_path / 'a.pdf').write_bytes(_PDF)
-    workspace = NativeWorkspaceSession(root=tmp_path)
-    read_bytes = workspace.files.read_bytes
-    mocker.patch.object(
-        workspace.files,
-        'read_bytes',
-        side_effect=[asyncio.run(read_bytes(WorkspaceBytesReadRequest(path='a.pdf', max_bytes=0, prefix=True))), error],
-    )
+    async with NativeWorkspaceSession(root=tmp_path) as workspace:
+        read_bytes = workspace.files.read_bytes
+        mocker.patch.object(
+            workspace.files,
+            'read_bytes',
+            side_effect=[await read_bytes(WorkspaceBytesReadRequest(path='a.pdf', max_bytes=0, prefix=True)), error],
+        )
 
-    result = asyncio.run(create_core_read(workspace, formats=(FakePages(),)).execute_read('a.pdf'))
+        result = await create_core_read(workspace, formats=(FakePages(),)).execute_read('a.pdf')
 
-    assert result.content == f'Cannot read `a.pdf` ({kind}): {error}'
-    asyncio.run(workspace.close())
+        assert result.content == f'Cannot read `a.pdf` ({kind}): {error}'

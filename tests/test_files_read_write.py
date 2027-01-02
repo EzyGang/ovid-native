@@ -1,4 +1,3 @@
-import asyncio
 import hashlib
 from pathlib import Path
 
@@ -22,172 +21,151 @@ from ovid_native.workspace.policy import WorkspacePolicy
 from ovid_native.workspace.service import NativeWorkspaceSession
 
 
-def test_text_reads_normalize_hash_render_and_authorize_exact_lines(tmp_path: Path) -> None:
+async def test_text_reads_normalize_hash_render_and_authorize_exact_lines(tmp_path: Path) -> None:
     source = tmp_path / 'source.txt'
     source.write_bytes(b'\xef\xbb\xbfone\r\ntwo\r\nthree\r\n')
-    workspace = NativeWorkspaceSession(root=tmp_path)
-
-    result = asyncio.run(
-        workspace.files.read_file(
-            WorkspaceFileReadRequest(
-                path='source.txt',
-                ranges=(ReadLineRange(start=1, end=1), ReadLineRange(start=3)),
-            )
+    async with NativeWorkspaceSession(root=tmp_path) as workspace:
+        result = await workspace.files.read_file(
+            WorkspaceFileReadRequest(path='source.txt', ranges=(ReadLineRange(start=1, end=1), ReadLineRange(start=3)))
         )
-    )
 
-    expected_sha = hashlib.sha256(b'one\ntwo\nthree\n').hexdigest()
-    assert result.observation is not None
-    assert result.observation.tag == expected_sha[:4].upper()
-    assert result.observation.content_sha256 == expected_sha
-    assert [(line_range.start, line_range.end) for line_range in result.observation.visible_ranges] == [(1, 1), (3, 3)]
-    assert [line.text for line in result.lines] == ['one', 'three']
-    assert all(
-        len(line.short_hash) == 2
-        and line.short_hash == line.short_hash.upper()
-        and all(character in '0123456789ABCDEF' for character in line.short_hash)
-        for line in result.lines
-    )
-    assert result.total_lines == 3
-    assert result.complete_presentation is False
-    assert result.editable is True
-    assert result.serialization == WorkspaceTextSerialization(bom=True, line_ending='crlf', terminal_newline=True)
-    assert result.render().startswith(f'[source.txt#{expected_sha[:4].upper()}]\n1:')
-    validation = asyncio.run(
-        workspace.observations.validate_observed_lines(
-            WorkspaceLineValidationRequest(
-                path='source.txt',
-                tag=result.observation.tag.lower(),
-                line_numbers=(1, 3),
-            )
+        expected_sha = hashlib.sha256(b'one\ntwo\nthree\n').hexdigest()
+        assert result.observation is not None
+        assert result.observation.tag == expected_sha[:4].upper()
+        assert result.observation.content_sha256 == expected_sha
+        assert [(line_range.start, line_range.end) for line_range in result.observation.visible_ranges] == [
+            (1, 1),
+            (3, 3),
+        ]
+        assert [line.text for line in result.lines] == ['one', 'three']
+        assert all(
+            len(line.short_hash) == 2
+            and line.short_hash == line.short_hash.upper()
+            and all(character in '0123456789ABCDEF' for character in line.short_hash)
+            for line in result.lines
         )
-    )
-    assert validation.observation.tag == result.observation.tag
-    asyncio.run(workspace.close())
+        assert result.total_lines == 3
+        assert result.complete_presentation is False
+        assert result.editable is True
+        assert result.serialization == WorkspaceTextSerialization(bom=True, line_ending='crlf', terminal_newline=True)
+        assert result.render().startswith(f'[source.txt#{expected_sha[:4].upper()}]\n1:')
+        validation = await workspace.observations.validate_observed_lines(
+            WorkspaceLineValidationRequest(path='source.txt', tag=result.observation.tag.lower(), line_numbers=(1, 3))
+        )
+        assert validation.observation.tag == result.observation.tag
 
 
-def test_read_limits_ranges_and_large_file_identity(tmp_path: Path) -> None:
+async def test_read_limits_ranges_and_large_file_identity(tmp_path: Path) -> None:
     source = tmp_path / 'large.txt'
     source.write_bytes(b'one\ntwo\nthree\n')
-    workspace = NativeWorkspaceSession(
+    async with NativeWorkspaceSession(
         root=tmp_path,
         policy=WorkspacePolicy(max_read_bytes=4, max_observation_file_bytes=1024),
-    )
+    ) as workspace:
+        partial = await workspace.files.read_file(WorkspaceFileReadRequest(path='large.txt'))
+        assert [line.text for line in partial.lines] == ['one']
+        assert partial.total_lines == 3
+        assert partial.observation is not None
+        assert [(line_range.start, line_range.end) for line_range in partial.observation.visible_ranges] == [(1, 1)]
+        assert partial.complete_presentation is False
+        assert partial.serialization == WorkspaceTextSerialization(bom=False, line_ending='lf', terminal_newline=True)
 
-    partial = asyncio.run(workspace.files.read_file(WorkspaceFileReadRequest(path='large.txt')))
-    assert [line.text for line in partial.lines] == ['one']
-    assert partial.total_lines == 3
-    assert partial.observation is not None
-    assert [(line_range.start, line_range.end) for line_range in partial.observation.visible_ranges] == [(1, 1)]
-    assert partial.complete_presentation is False
-    assert partial.serialization == WorkspaceTextSerialization(bom=False, line_ending='lf', terminal_newline=True)
+        workspace.policy.update(max_observation_file_bytes=4)
+        oversized = await workspace.files.read_file(WorkspaceFileReadRequest(path='large.txt'))
+        assert oversized.observation is None
+        assert oversized.editable is False
+        assert oversized.total_lines == 3
+        assert oversized.serialization is None
 
-    workspace.policy.update(max_observation_file_bytes=4)
-    oversized = asyncio.run(workspace.files.read_file(WorkspaceFileReadRequest(path='large.txt')))
-    assert oversized.observation is None
-    assert oversized.editable is False
-    assert oversized.total_lines == 3
-    assert oversized.serialization is None
-
-    with pytest.raises(ValidationError, match='cannot overlap'):
-        WorkspaceFileReadRequest(
-            path='large.txt',
-            ranges=(ReadLineRange(start=1), ReadLineRange(start=2, end=3)),
-        )
-    asyncio.run(workspace.close())
+        with pytest.raises(ValidationError, match='cannot overlap'):
+            WorkspaceFileReadRequest(
+                path='large.txt',
+                ranges=(ReadLineRange(start=1), ReadLineRange(start=2, end=3)),
+            )
 
 
-def test_large_file_ranges_stream_beyond_the_observation_prefix(tmp_path: Path) -> None:
+async def test_large_file_ranges_stream_beyond_the_observation_prefix(tmp_path: Path) -> None:
     source = tmp_path / 'large.txt'
     source.write_bytes(b'\xef\xbb\xbfone\r\ntwo\r\nthree\r\n')
-    workspace = NativeWorkspaceSession(
+    async with NativeWorkspaceSession(
         root=tmp_path,
         policy=WorkspacePolicy(max_read_bytes=5, max_observation_file_bytes=4),
-    )
+    ) as workspace:
+        result = await workspace.files.read_file(
+            WorkspaceFileReadRequest(path='large.txt', ranges=(ReadLineRange(start=3, end=3),))
+        )
 
-    result = asyncio.run(
-        workspace.files.read_file(WorkspaceFileReadRequest(path='large.txt', ranges=(ReadLineRange(start=3, end=3),)))
-    )
-
-    assert [line.text for line in result.lines] == ['three']
-    assert result.total_lines == 3
-    assert result.total_bytes == source.stat().st_size
-    assert result.observation is None
-    assert result.editable is False
-    assert result.serialization is None
-    asyncio.run(workspace.close())
+        assert [line.text for line in result.lines] == ['three']
+        assert result.total_lines == 3
+        assert result.total_bytes == source.stat().st_size
+        assert result.observation is None
+        assert result.editable is False
+        assert result.serialization is None
 
 
-def test_directory_listing_is_deterministic_bounded_and_not_source(tmp_path: Path) -> None:
+async def test_directory_listing_is_deterministic_bounded_and_not_source(tmp_path: Path) -> None:
     (tmp_path / 'z.txt').write_text('z')
     (tmp_path / 'a').mkdir()
     (tmp_path / 'a' / 'nested.txt').write_text('nested')
-    workspace = NativeWorkspaceSession(root=tmp_path)
+    async with NativeWorkspaceSession(root=tmp_path) as workspace:
+        shallow = await workspace.files.list_directory(WorkspaceDirectoryReadRequest(path='.', depth=1))
+        deep = await workspace.files.list_directory(WorkspaceDirectoryReadRequest(path='.', depth=2))
 
-    shallow = asyncio.run(workspace.files.list_directory(WorkspaceDirectoryReadRequest(path='.', depth=1)))
-    deep = asyncio.run(workspace.files.list_directory(WorkspaceDirectoryReadRequest(path='.', depth=2)))
-
-    assert [entry.path for entry in shallow.entries] == ['a', 'z.txt']
-    assert [entry.path for entry in deep.entries] == ['a', 'a/nested.txt', 'z.txt']
-    assert deep.render() == '[.]\na/\na/nested.txt\nz.txt'
-    asyncio.run(workspace.close())
+        assert [entry.path for entry in shallow.entries] == ['a', 'z.txt']
+        assert [entry.path for entry in deep.entries] == ['a', 'a/nested.txt', 'z.txt']
+        assert deep.render() == '[.]\na/\na/nested.txt\nz.txt'
 
 
-def test_native_directory_tree_is_hierarchical_and_bounded(tmp_path: Path) -> None:
+async def test_native_directory_tree_is_hierarchical_and_bounded(tmp_path: Path) -> None:
     package = tmp_path / 'src' / 'pkg'
     package.mkdir(parents=True)
     for index in range(4):
         (package / f'child-{index}.py').write_text('value = 1\n')
-    workspace = NativeWorkspaceSession(root=tmp_path)
+    async with NativeWorkspaceSession(root=tmp_path) as workspace:
+        result = await workspace.files.read_directory_tree(
+            WorkspaceDirectoryTreeReadRequest(path='src', depth=2, child_limit=2)
+        )
 
-    result = asyncio.run(
-        workspace.files.read_directory_tree(WorkspaceDirectoryTreeReadRequest(path='src', depth=2, child_limit=2))
-    )
-
-    assert [(line.depth, line.name, line.kind, line.omitted_entries) for line in result.lines] == [
-        (0, 'pkg', 'directory', None),
-        (1, 'child-0.py', 'file', None),
-        (1, '', 'omitted', 2),
-        (1, 'child-3.py', 'file', None),
-    ]
-    assert result.child_limit == 2
-    assert result.scanned_entries == 5
-    assert result.limited_directories == 1
-    assert result.omitted_entries == 2
-    assert result.scan_truncated is False
-    asyncio.run(workspace.close())
+        assert [(line.depth, line.name, line.kind, line.omitted_entries) for line in result.lines] == [
+            (0, 'pkg', 'directory', None),
+            (1, 'child-0.py', 'file', None),
+            (1, '', 'omitted', 2),
+            (1, 'child-3.py', 'file', None),
+        ]
+        assert result.child_limit == 2
+        assert result.scanned_entries == 5
+        assert result.limited_directories == 1
+        assert result.omitted_entries == 2
+        assert result.scan_truncated is False
 
 
-def test_binary_invalid_utf8_and_unsupported_paths_are_rejected(tmp_path: Path) -> None:
+async def test_binary_invalid_utf8_and_unsupported_paths_are_rejected(tmp_path: Path) -> None:
     (tmp_path / 'binary.bin').write_bytes(b'one\0two')
     (tmp_path / 'invalid.txt').write_bytes(b'\xff')
-    workspace = NativeWorkspaceSession(root=tmp_path)
-
-    with pytest.raises(WorkspaceBinaryFileError):
-        asyncio.run(workspace.files.read_file(WorkspaceFileReadRequest(path='binary.bin')))
-    with pytest.raises(WorkspaceEncodingError):
-        asyncio.run(workspace.files.read_file(WorkspaceFileReadRequest(path='invalid.txt')))
-    for path in ('../outside.txt', 'https://example.com/file', 'ssh://host/file', 'archive.zip:file'):
-        with pytest.raises(WorkspacePathError):
-            asyncio.run(workspace.files.read_file(WorkspaceFileReadRequest(path=path)))
-    asyncio.run(workspace.close())
+    async with NativeWorkspaceSession(root=tmp_path) as workspace:
+        with pytest.raises(WorkspaceBinaryFileError):
+            await workspace.files.read_file(WorkspaceFileReadRequest(path='binary.bin'))
+        with pytest.raises(WorkspaceEncodingError):
+            await workspace.files.read_file(WorkspaceFileReadRequest(path='invalid.txt'))
+        for path in ('../outside.txt', 'https://example.com/file', 'ssh://host/file', 'archive.zip:file'):
+            with pytest.raises(WorkspacePathError):
+                await workspace.files.read_file(WorkspaceFileReadRequest(path=path))
 
 
-def test_observation_eviction_and_collision_tombstones(tmp_path: Path) -> None:
+async def test_observation_eviction_and_collision_tombstones(tmp_path: Path) -> None:
     source = tmp_path / 'source.txt'
     source.write_text('initial\n')
-    workspace = NativeWorkspaceSession(
+    async with NativeWorkspaceSession(
         root=tmp_path,
         policy=WorkspacePolicy(max_observation_entries=1),
-    )
-    initial = asyncio.run(workspace.files.read_file(WorkspaceFileReadRequest(path='source.txt')))
-    assert initial.observation is not None
-    other = tmp_path / 'other.txt'
-    other.write_text('other\n')
-    asyncio.run(workspace.files.read_file(WorkspaceFileReadRequest(path='other.txt')))
-    with pytest.raises(WorkspaceObservationNotFoundError):
-        asyncio.run(workspace.observations.resolve_observation('source.txt', initial.observation.tag))
-    asyncio.run(workspace.close())
+    ) as workspace:
+        initial = await workspace.files.read_file(WorkspaceFileReadRequest(path='source.txt'))
+        assert initial.observation is not None
+        other = tmp_path / 'other.txt'
+        other.write_text('other\n')
+        await workspace.files.read_file(WorkspaceFileReadRequest(path='other.txt'))
+        with pytest.raises(WorkspaceObservationNotFoundError):
+            await workspace.observations.resolve_observation('source.txt', initial.observation.tag)
 
     seen: dict[str, str] = {}
     colliding: tuple[str, str] | None = None
@@ -202,30 +180,19 @@ def test_observation_eviction_and_collision_tombstones(tmp_path: Path) -> None:
 
     first_content, second_content = colliding
     source.write_text(first_content)
-    collision_workspace = NativeWorkspaceSession(
+    async with NativeWorkspaceSession(
         root=tmp_path,
         policy=WorkspacePolicy(max_observation_entries=1),
-    )
-    first = asyncio.run(collision_workspace.files.read_file(WorkspaceFileReadRequest(path='source.txt')))
-    source.write_text(second_content)
-    second = asyncio.run(collision_workspace.files.read_file(WorkspaceFileReadRequest(path='source.txt')))
-    assert first.observation is not None
-    assert second.observation is not None
-    assert first.observation.tag == second.observation.tag
-    with pytest.raises(WorkspaceObservationCollisionError):
-        asyncio.run(
-            collision_workspace.observations.resolve_observation(
-                'source.txt',
-                second.observation.tag,
-            )
-        )
-    other.write_text('evict collision\n')
-    asyncio.run(collision_workspace.files.read_file(WorkspaceFileReadRequest(path='other.txt')))
-    with pytest.raises(WorkspaceObservationCollisionError):
-        asyncio.run(
-            collision_workspace.observations.resolve_observation(
-                'source.txt',
-                second.observation.tag,
-            )
-        )
-    asyncio.run(collision_workspace.close())
+    ) as collision_workspace:
+        first = await collision_workspace.files.read_file(WorkspaceFileReadRequest(path='source.txt'))
+        source.write_text(second_content)
+        second = await collision_workspace.files.read_file(WorkspaceFileReadRequest(path='source.txt'))
+        assert first.observation is not None
+        assert second.observation is not None
+        assert first.observation.tag == second.observation.tag
+        with pytest.raises(WorkspaceObservationCollisionError):
+            await collision_workspace.observations.resolve_observation('source.txt', second.observation.tag)
+        other.write_text('evict collision\n')
+        await collision_workspace.files.read_file(WorkspaceFileReadRequest(path='other.txt'))
+        with pytest.raises(WorkspaceObservationCollisionError):
+            await collision_workspace.observations.resolve_observation('source.txt', second.observation.tag)

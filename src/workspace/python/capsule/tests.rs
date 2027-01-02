@@ -4,17 +4,18 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use ovid_native_core::{LineRange, Workspace};
+use ovid_native_core::LineRange;
 use ovid_native_ext::abi::OvidStatus;
 use ovid_native_ext::{BorrowedWorkspace, ExtensionError, FileChange};
 
 use crate::workspace::python::capsule::CapsuleTable;
 use crate::workspace::python::capsule::entries::run_guarded;
 use crate::workspace::read_file;
+use crate::workspace::tests::create_workspace;
 
 #[test]
 fn capsule_shares_root_revision_and_generations_after_the_table_is_gone() {
-    let (_root, workspace) = create_workspace();
+    let (_root, workspace) = create_workspace(&[]);
     let table = CapsuleTable::new(&workspace);
     let borrowed = borrow(&table);
     drop(table);
@@ -53,7 +54,7 @@ fn capsule_shares_root_revision_and_generations_after_the_table_is_gone() {
 
 #[test]
 fn capsule_write_lock_blocks_native_writers_until_release() {
-    let (_root, workspace) = create_workspace();
+    let (_root, workspace) = create_workspace(&[]);
     let table = CapsuleTable::new(&workspace);
     let borrowed = borrow(&table);
     let guard = borrowed.acquire_write_lock().expect("lock");
@@ -76,7 +77,7 @@ fn capsule_write_lock_blocks_native_writers_until_release() {
 
 #[test]
 fn capsule_validates_observed_lines_against_the_ledger() {
-    let (root, workspace) = create_workspace();
+    let (root, workspace) = create_workspace(&[]);
     fs::write(root.path().join("notes.txt"), "one\ntwo\nthree\n").expect("file");
     let read = read_file(
         &workspace,
@@ -118,7 +119,7 @@ fn capsule_validates_observed_lines_against_the_ledger() {
 
 #[test]
 fn capsule_entries_reject_invalid_arguments_and_contain_panics() {
-    let (_root, workspace) = create_workspace();
+    let (_root, workspace) = create_workspace(&[]);
     let table = CapsuleTable::new(&workspace);
     let api = table.0;
     let (mut generation, mut revision, mut digest) = (0, 0, [0_u8; 64]);
@@ -155,12 +156,6 @@ fn capsule_entries_reject_invalid_arguments_and_contain_panics() {
 
     assert_eq!(statuses, [OvidStatus::INVALID_ARGUMENT; 8]);
     assert_eq!(run_guarded(|| panic!("entry panic")), OvidStatus::PANIC);
-}
-
-fn create_workspace() -> (tempfile::TempDir, Workspace) {
-    let root = tempfile::tempdir().expect("root");
-    let workspace = Workspace::new(&root.path().to_string_lossy(), None).expect("workspace");
-    (root, workspace)
 }
 
 fn borrow(table: &CapsuleTable) -> BorrowedWorkspace {

@@ -35,7 +35,7 @@ pub(crate) struct JournalEntry {
 /// recovery at the next open.
 #[derive(Debug)]
 pub(crate) struct MutationJournal {
-    id: String,
+    pub(crate) id: String,
     state_dir: PathBuf,
     record_path: PathBuf,
     record: File,
@@ -112,10 +112,9 @@ where
     }))
 }
 
-impl MutationJournal {
-    pub(crate) fn build_staging_name(&self, index: usize) -> String {
-        build_staging_directory(&self.id, index)
-    }
+/// Returns the name of the staging folder that recovery finds for one file of a mutation.
+pub(crate) fn build_staging_name(id: &str, index: usize) -> String {
+    format!(".ovid-hashline-{id}-{index}")
 }
 
 /// Appends a progress line for a landed file without a sync.
@@ -140,22 +139,12 @@ pub(crate) fn finish_mutation<T>(
     result: Result<T, WorkspaceError>,
 ) -> Result<T, WorkspaceError> {
     let finished = journal.map_or(Ok(()), |journal| {
-        let MutationJournal {
-            state_dir,
-            record_path,
-            record,
-            blobs,
-            ..
-        } = journal;
-        drop(record);
-        discard_record(&state_dir, &record_path, blobs.iter().map(String::as_str))
+        drop(journal.record);
+        let blobs = journal.blobs.iter().map(String::as_str);
+        discard_record(&journal.state_dir, &journal.record_path, blobs)
     });
     let value = result?;
     finished.map(|()| value)
-}
-
-fn build_staging_directory(id: &str, index: usize) -> String {
-    format!(".ovid-hashline-{id}-{index}")
 }
 
 fn store_pre_image(blob_dir: &Path, source: &Path, path: &str) -> Result<String, WorkspaceError> {

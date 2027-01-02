@@ -7,7 +7,7 @@ import threading
 from pathlib import Path
 
 import pytest
-from command_support import create_command_session, has_ended_within, is_alive, wait_for
+from command_support import build_python_command, create_command_session, has_ended_within, is_alive, wait_for
 from pydantic import ValidationError
 
 from ovid_native.command.engine import CommandEngine
@@ -46,7 +46,7 @@ asyncio.run(main())
 """
 
 
-def test_reap_stops_the_processes_of_a_killed_host(tmp_path: Path) -> None:
+async def test_reap_stops_the_processes_of_a_killed_host(tmp_path: Path) -> None:
     host, (job, command) = _start_host(tmp_path)
     leaders, grandchildren = (job[0], command[0]), (job[1], command[1])
     # In a virtual environment on Windows, `host` is only a launcher, and the recorded host ends a moment after it.
@@ -60,7 +60,7 @@ def test_reap_stops_the_processes_of_a_killed_host(tmp_path: Path) -> None:
         assert has_ended_within((*leaders, *grandchildren), seconds=10)
     if sys.platform == 'linux':  # [UNVERIFIED locally]
         assert has_ended_within(leaders, seconds=10)
-    report = _reap(tmp_path)
+    report = await _reap(tmp_path)
 
     stopped = {process.pid for process in report.stopped}
     if sys.platform == 'win32':
@@ -73,20 +73,20 @@ def test_reap_stops_the_processes_of_a_killed_host(tmp_path: Path) -> None:
     assert not list((tmp_path / 'state' / 'processes').glob('*.record'))
 
 
-def test_reap_skips_the_processes_of_a_live_host(tmp_path: Path) -> None:
+async def test_reap_skips_the_processes_of_a_live_host(tmp_path: Path) -> None:
     host, (job, command) = _start_host(tmp_path)
     try:
-        report = _reap(tmp_path)
+        report = await _reap(tmp_path)
 
         assert report == WorkspaceReapReport(skipped_live_owners=1)
         assert all(is_alive(pid) for pid in (*job, *command))
     finally:
         host.kill()
         host.wait()
-        _reap(tmp_path)
+        await _reap(tmp_path)
 
 
-def test_reap_never_signals_a_process_that_reuses_a_recorded_pid(tmp_path: Path) -> None:
+async def test_reap_never_signals_a_process_that_reuses_a_recorded_pid(tmp_path: Path) -> None:
     unrelated = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'])
     try:
         processes = tmp_path / 'state' / 'processes'
@@ -98,7 +98,7 @@ def test_reap_never_signals_a_process_that_reuses_a_recorded_pid(tmp_path: Path)
             f'scope\tcommand\t\t{digest}\t0\t{unrelated.pid}\t{unrelated.pid}:1\n'
         )
 
-        report = _reap(tmp_path)
+        report = await _reap(tmp_path)
 
         assert report == WorkspaceReapReport()
         assert unrelated.poll() is None
@@ -108,47 +108,39 @@ def test_reap_never_signals_a_process_that_reuses_a_recorded_pid(tmp_path: Path)
         unrelated.wait()
 
 
-def test_jobs_outlive_the_threads_that_start_them(tmp_path: Path) -> None:
-    session = create_command_session(tmp_path, state_dir=None)
-    pty_marker, background_marker = tmp_path / 'pty.done', tmp_path / 'background.done'
-    pty_command = (subprocess.list2cmdline if sys.platform == 'win32' else shlex.join)(
-        (sys.executable, '-c', _build_write_later_script(pty_marker))
-    )
-    requests = (
-        WorkspaceCommandJobRequest(command=pty_command, pty=True),
-        WorkspaceCommandJobRequest(
-            command=f'{shlex.join((sys.executable, "-c", _build_write_later_script(background_marker)))} &'
-        ),
-    )
-    try:
+async def test_jobs_outlive_the_threads_that_start_them(tmp_path: Path) -> None:
+    async with create_command_session(tmp_path, state_dir=None) as session:
+        pty_marker, background_marker = tmp_path / 'pty.done', tmp_path / 'background.done'
+        background = build_python_command(_build_write_later_script(background_marker))
+        requests = (
+            WorkspaceCommandJobRequest(
+                command=build_python_command(_build_write_later_script(pty_marker), pty=True), pty=True
+            ),
+            WorkspaceCommandJobRequest(command=f'{background} &'),
+        )
         for request in requests:
             thread = threading.Thread(target=lambda request=request: asyncio.run(session.command_jobs.start(request)))
             thread.start()
             thread.join()
 
         assert wait_for(lambda: pty_marker.exists() and background_marker.exists(), seconds=20)
+
+
+async def test_engine_reaps_nothing_without_a_state_directory_and_rejects_a_closed_workspace(tmp_path: Path) -> None:
+    native = create_native_workspace(tmp_path, error=WorkspaceConfigurationError)
+    engine = CommandEngine(
+        native,
+        root=tmp_path,
+        change_events=NativeWorkspaceChangeEvents(session_id=WorkspaceSessionId('orphans')),
+    )
+    try:
+        assert await engine.reap_orphans() == WorkspaceReapReport()
     finally:
-        asyncio.run(session.close())
-
-
-def test_engine_reaps_nothing_without_a_state_directory_and_rejects_a_closed_workspace(tmp_path: Path) -> None:
-    async def run() -> None:
-        native = create_native_workspace(tmp_path, error=WorkspaceConfigurationError)
-        engine = CommandEngine(
-            native,
-            root=tmp_path,
-            change_events=NativeWorkspaceChangeEvents(session_id=WorkspaceSessionId('orphans')),
-        )
-        try:
-            assert await engine.reap_orphans() == WorkspaceReapReport()
-        finally:
-            await engine.close()
-        session = create_command_session(tmp_path, state_dir=tmp_path / 'state')
-        await session.close()
-        with pytest.raises(CommandClosedError):
-            await session.reap_orphans()
-
-    asyncio.run(run())
+        await engine.close()
+    session = create_command_session(tmp_path, state_dir=tmp_path / 'state')
+    await session.close()
+    with pytest.raises(CommandClosedError):
+        await session.reap_orphans()
 
 
 @pytest.mark.parametrize('owner_tag', ('', 'x' * 129))
@@ -180,15 +172,9 @@ def _is_recorded(state: Path, pids: tuple[int, ...]) -> bool:
     return all(f'{pid}:' in text for pid in pids)
 
 
-def _reap(root: Path) -> WorkspaceReapReport:
-    async def run() -> WorkspaceReapReport:
-        session = create_command_session(root, state_dir=root / 'state')
-        try:
-            return await session.reap_orphans()
-        finally:
-            await session.close()
-
-    return asyncio.run(run())
+async def _reap(root: Path) -> WorkspaceReapReport:
+    async with create_command_session(root, state_dir=root / 'state') as session:
+        return await session.reap_orphans()
 
 
 def _build_write_later_script(marker: Path) -> str:

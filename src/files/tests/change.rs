@@ -49,12 +49,8 @@ fn a_stop_after_the_first_landed_file_names_the_landed_and_pending_files() {
                 Ok(LandedChange {
                     path: path.to_owned(),
                     operation: "create",
-                    destination: None,
-                    before_sha256: None,
                     text: Some(NormalizedText::from_replacement("content\n")),
-                    shown: None,
-                    carried: None,
-                    diff: None,
+                    ..LandedChange::default()
                 })
             },
         )

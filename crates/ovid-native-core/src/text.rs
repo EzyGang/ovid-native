@@ -45,7 +45,7 @@ impl NormalizedText {
         })?;
         let bom = source.starts_with(BYTE_ORDER_MARK);
         if bom {
-            source.drain(..BYTE_ORDER_MARK.len_utf8());
+            source.drain(..BYTE_ORDER_MARK.len());
         }
 
         Ok(Self::build(source, bom))
@@ -71,10 +71,8 @@ impl NormalizedText {
     /// Returns the one-based line `number` without its line ending.
     #[must_use]
     pub fn get_line(&self, number: usize) -> Option<&str> {
-        number
-            .checked_sub(1)
-            .and_then(|index| self.line_bounds.get(index))
-            .map(|bounds| &self.source[bounds.clone()])
+        self.get_line_bounds(number)
+            .map(|bounds| &self.source[bounds])
     }
 
     /// Returns the byte range of the one-based line `number` in [`NormalizedText::source`].
@@ -144,7 +142,17 @@ impl NormalizedText {
     /// Returns the disk bytes of `source` with the serialization of this text.
     #[must_use]
     pub fn serialize_with_current(&self, source: &str) -> Vec<u8> {
-        serialize_source(source, &self.serialization)
+        let encoded = match self.serialization.line_ending {
+            LineEnding::Lf => Cow::Borrowed(source),
+            LineEnding::CrLf => Cow::Owned(source.replace('\n', "\r\n")),
+            LineEnding::Cr => Cow::Owned(source.replace('\n', "\r")),
+        };
+        let mut bytes = Vec::with_capacity(encoded.len() + BYTE_ORDER_MARK.len());
+        if self.serialization.bom {
+            bytes.extend_from_slice(BYTE_ORDER_MARK.as_bytes());
+        }
+        bytes.extend_from_slice(encoded.as_bytes());
+        bytes
     }
 
     /// Returns the disk bytes of `source` with the byte order mark of this text and with one of
@@ -163,7 +171,7 @@ impl NormalizedText {
 
         let mut bytes = Vec::with_capacity(source.len() + line_endings.len());
         if self.serialization.bom {
-            bytes.extend_from_slice(BYTE_ORDER_MARK_BYTES);
+            bytes.extend_from_slice(BYTE_ORDER_MARK.as_bytes());
         }
         let mut remaining = line_endings.iter();
         for line in source.split_inclusive('\n') {
@@ -202,43 +210,22 @@ pub fn normalize_line_endings(source: Cow<'_, str>) -> Cow<'_, str> {
     Cow::Owned(source.replace("\r\n", "\n").replace('\r', "\n"))
 }
 
-const BYTE_ORDER_MARK: char = '\u{feff}';
-const BYTE_ORDER_MARK_BYTES: &[u8] = "\u{feff}".as_bytes();
+const BYTE_ORDER_MARK: &str = "\u{feff}";
 
 fn build_line_bounds(source: &str) -> Vec<Range<usize>> {
     if source.is_empty() {
         return Vec::new();
     }
 
-    let logical_end = source
-        .strip_suffix('\n')
-        .map_or(source.len(), |without_newline| without_newline.len());
-    if logical_end == 0 {
-        return std::iter::once(Range { start: 0, end: 0 }).collect();
-    }
-
-    let mut bounds = Vec::new();
     let mut start = 0;
-    for (index, byte) in source.as_bytes()[..logical_end].iter().enumerate() {
-        if *byte == b'\n' {
-            bounds.push(start..index);
-            start = index + 1;
-        }
-    }
-    bounds.push(start..logical_end);
-    bounds
-}
-
-fn serialize_source(source: &str, serialization: &TextSerialization) -> Vec<u8> {
-    let encoded = match serialization.line_ending {
-        LineEnding::Lf => Cow::Borrowed(source),
-        LineEnding::CrLf => Cow::Owned(source.replace('\n', "\r\n")),
-        LineEnding::Cr => Cow::Owned(source.replace('\n', "\r")),
-    };
-    let mut bytes = Vec::with_capacity(encoded.len() + BYTE_ORDER_MARK.len_utf8());
-    if serialization.bom {
-        bytes.extend_from_slice(BYTE_ORDER_MARK_BYTES);
-    }
-    bytes.extend_from_slice(encoded.as_bytes());
-    bytes
+    source
+        .strip_suffix('\n')
+        .unwrap_or(source)
+        .split('\n')
+        .map(|line| {
+            let bounds = start..start + line.len();
+            start = bounds.end + 1;
+            bounds
+        })
+        .collect()
 }

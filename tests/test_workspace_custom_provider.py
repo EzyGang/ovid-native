@@ -1,4 +1,3 @@
-import asyncio
 from pathlib import Path
 from typing import Any, cast
 
@@ -14,14 +13,13 @@ from ovid_native.workspace.service import NativeWorkspaceSession, create_workspa
 from ovid_native.workspace.stores import NativeObservationStore
 
 
-def test_custom_provider_frontends_share_observations_and_hashline(
+async def test_custom_provider_frontends_share_observations_and_hashline(
     tmp_path: Path,
     mocker: MockerFixture,
 ) -> None:
-    async def run() -> None:
-        source = tmp_path / 'remote.py'
-        source.write_text('alpha\n')
-        backing = NativeWorkspaceSession(root=tmp_path, edit_mode='hashline')
+    source = tmp_path / 'remote.py'
+    source.write_text('alpha\n')
+    async with NativeWorkspaceSession(root=tmp_path, edit_mode='hashline') as backing:
         files = mocker.Mock()
         for method in (
             'read',
@@ -38,9 +36,10 @@ def test_custom_provider_frontends_share_observations_and_hashline(
             'apply_hashline',
         ):
             setattr(files, method, mocker.AsyncMock(side_effect=getattr(backing.files, method)))
-        search = mocker.Mock()
-        search.glob = mocker.AsyncMock(side_effect=backing.search.glob)
-        search.grep = mocker.AsyncMock(side_effect=backing.search.grep)
+        search = mocker.Mock(
+            glob=mocker.AsyncMock(side_effect=backing.search.glob),
+            grep=mocker.AsyncMock(side_effect=backing.search.grep),
+        )
         workspace = (
             WorkspaceSessionBuilder()
             .with_files_provider(files)
@@ -76,6 +75,3 @@ def test_custom_provider_frontends_share_observations_and_hashline(
             )
         )
         await workspace.close()
-        await backing.close()
-
-    asyncio.run(run())

@@ -93,11 +93,14 @@ def plan_read_target(target: ParsedReadTarget, line_budget: int) -> PlannedReadT
 
 
 def format_selector(path: str, ranges: tuple[ReadLineRange, ...]) -> str:
-    rendered = ','.join(
+    return f'{path}:{format_ranges(ranges)}'
+
+
+def format_ranges(ranges: tuple[ReadLineRange, ...]) -> str:
+    return ','.join(
         str(line_range.start) if line_range.end is None else f'{line_range.start}-{line_range.end}'
         for line_range in ranges
     )
-    return f'{path}:{rendered}'
 
 
 def _parse_selector(selector: str) -> tuple[ReadLineRange, ...] | None:

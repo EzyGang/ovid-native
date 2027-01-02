@@ -8,20 +8,20 @@ use crate::workspace::{
 fn tree_is_hierarchical_deterministic_and_limits_nested_children() {
     let mut entries = vec![WorkspaceDirectoryEntry {
         path: "src/pkg".to_owned(),
-        kind: "directory".to_owned(),
+        kind: "directory",
         size: None,
     }];
     for index in (0..14).rev() {
         entries.push(WorkspaceDirectoryEntry {
             path: format!("src/pkg/child-{index:02}.py"),
-            kind: "file".to_owned(),
+            kind: "file",
             size: Some(1),
         });
     }
     for index in 0..14 {
         entries.push(WorkspaceDirectoryEntry {
             path: format!("src/root-{index:02}.py"),
-            kind: "file".to_owned(),
+            kind: "file",
             size: Some(1),
         });
     }
@@ -56,7 +56,7 @@ fn tree_names_children_of_an_absolute_filesystem_root() {
     let entries = [("/etc", "directory"), ("/etc/hosts", "file")]
         .map(|(path, kind)| WorkspaceDirectoryEntry {
             path: path.to_owned(),
-            kind: kind.to_owned(),
+            kind,
             size: None,
         })
         .to_vec();

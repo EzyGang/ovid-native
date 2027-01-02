@@ -5,6 +5,9 @@ from ovid_native.workspace.errors import WorkspaceObservationNotFoundError, Work
 from ovid_native.workspace.observations import WorkspaceObservationReceipt, WorkspaceRenderedLine
 
 
+_LINE_ENDINGS = {'lf': '\n', 'crlf': '\r\n', 'cr': '\r'}
+
+
 def validate_spans(
     path: str,
     spans: tuple[tuple[int, int, int, int], ...],
@@ -31,7 +34,7 @@ def validate_complete_source(
         raise WorkspaceObservationNotFoundError(f'Complete source evidence is unavailable: {path}')
 
     normalized = _normalize_source(result.lines, serialization)
-    if _compute_digest(normalized) != receipt.content_sha256:
+    if compute_text_digest(normalized) != receipt.content_sha256:
         raise WorkspaceStaleError(f'Complete source identity changed before presentation: {path}')
     return serialization
 
@@ -42,14 +45,16 @@ def validate_serialized_spans(
     lines: dict[int, WorkspaceRenderedLine],
     serialization: WorkspaceTextSerialization,
 ) -> None:
-
     ordered_lines = tuple(lines[number] for number in sorted(lines))
     source = _serialize_source(_normalize_source(ordered_lines, serialization), serialization)
-    bounds = _find_serialized_line_bounds(lines, serialization)
+    ending_bytes = len(_LINE_ENDINGS[serialization.line_ending])
+    bounds = _find_serialized_line_bounds(lines, ending_bytes, bom=serialization.bom)
     for start_line, start_byte, end_line, end_byte in spans:
         start = bounds[start_line]
         end = bounds[end_line]
-        end_byte = _find_terminal_span_end(end_byte, end, serialization)
+        # A span can include the line ending of its last line, which is not a part of the line text.
+        if end[1] < end_byte <= end[1] + ending_bytes:
+            end_byte = end[1]
         valid_boundaries = (
             start[0] <= start_byte <= start[1]
             and end[0] <= end_byte <= end[1]
@@ -62,18 +67,7 @@ def validate_serialized_spans(
             )
 
 
-def _find_terminal_span_end(
-    end_byte: int,
-    bounds: tuple[int, int],
-    serialization: WorkspaceTextSerialization,
-) -> int:
-    ending_bytes = len({'lf': b'\n', 'crlf': b'\r\n', 'cr': b'\r'}[serialization.line_ending])
-    if bounds[1] < end_byte <= bounds[1] + ending_bytes:
-        return bounds[1]
-    return end_byte
-
-
-def _compute_digest(text: str) -> str:
+def compute_text_digest(text: str) -> str:
     return sha256(text.encode()).hexdigest()
 
 
@@ -86,17 +80,14 @@ def _normalize_source(
 
 
 def _serialize_source(source: str, serialization: WorkspaceTextSerialization) -> bytes:
-    ending = {'lf': '\n', 'crlf': '\r\n', 'cr': '\r'}[serialization.line_ending]
-    encoded = source.replace('\n', ending).encode()
+    encoded = source.replace('\n', _LINE_ENDINGS[serialization.line_ending]).encode()
     return b'\xef\xbb\xbf' + encoded if serialization.bom else encoded
 
 
 def _find_serialized_line_bounds(
-    lines: dict[int, WorkspaceRenderedLine],
-    serialization: WorkspaceTextSerialization,
+    lines: dict[int, WorkspaceRenderedLine], ending_bytes: int, *, bom: bool
 ) -> dict[int, tuple[int, int]]:
-    offset = 3 if serialization.bom else 0
-    ending_bytes = len({'lf': b'\n', 'crlf': b'\r\n', 'cr': b'\r'}[serialization.line_ending])
+    offset = 3 if bom else 0
     bounds: dict[int, tuple[int, int]] = {}
     for line_number in sorted(lines):
         end = offset + len(lines[line_number].text.encode())

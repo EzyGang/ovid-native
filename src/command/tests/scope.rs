@@ -194,7 +194,7 @@ const SLEEPER_ARGUMENTS: [&str; 3] = [
     "--ignored",
 ];
 
-fn build_sleeper_command() -> Command {
+pub(in crate::command) fn build_sleeper_command() -> Command {
     let mut command =
         Command::new(std::env::current_exe().expect("test executable should have a path"));
     command

@@ -1,4 +1,3 @@
-import asyncio
 from importlib.metadata import metadata
 from pathlib import Path
 
@@ -64,44 +63,43 @@ def test_distribution_exposes_a_profile_for_each_domain() -> None:
     assert {'ast', 'search', 'files', 'all'} <= set(profiles)
 
 
-def test_edit_mode_state_notifies_once_and_translates_failures(tmp_path: Path, mocker: MockerFixture) -> None:
-    workspace = NativeWorkspaceSession(root=tmp_path)
-    selections = []
-    subscription = workspace.edit_mode.subscribe(selections.append)
+async def test_edit_mode_state_notifies_once_and_translates_failures(tmp_path: Path, mocker: MockerFixture) -> None:
+    async with NativeWorkspaceSession(root=tmp_path) as workspace:
+        selections = []
+        subscription = workspace.edit_mode.subscribe(selections.append)
 
-    assert workspace.edit_mode.set(EditMode.APPLY_PATCH).generation == 1
-    selected = workspace.edit_mode.set(EditMode.PATCH)
-    assert selected.mode == 'patch'
-    assert selected.generation == 2
-    assert selections == [selected]
-    assert workspace.edit_mode.capture().mode == 'patch'
-    subscription.close()
-    subscription.close()
-    workspace.edit_mode.set(EditMode.REPLACE)
-    assert selections == [selected]
+        assert workspace.edit_mode.set(EditMode.APPLY_PATCH).generation == 1
+        selected = workspace.edit_mode.set(EditMode.PATCH)
+        assert selected.mode == 'patch'
+        assert selected.generation == 2
+        assert selections == [selected]
+        assert workspace.edit_mode.capture().mode == 'patch'
+        subscription.close()
+        subscription.close()
+        workspace.edit_mode.set(EditMode.REPLACE)
+        assert selections == [selected]
 
-    with pytest.raises(WorkspaceEditModeError, match='not registered'):
-        workspace.edit_mode.set('unsupported')
+        with pytest.raises(WorkspaceEditModeError, match='not registered'):
+            workspace.edit_mode.set('unsupported')
 
-    assert workspace.edit_mode.register('example.semantic_patch').root == 'example.semantic_patch'
-    with pytest.raises(WorkspaceEditModeError, match='globally namespaced'):
-        workspace.edit_mode.register('invalid')
-    with pytest.raises(WorkspaceEditModeError, match='already registered'):
-        workspace.edit_mode.register('example.semantic_patch')
+        assert workspace.edit_mode.register('example.semantic_patch').root == 'example.semantic_patch'
+        with pytest.raises(WorkspaceEditModeError, match='globally namespaced'):
+            workspace.edit_mode.register('invalid')
+        with pytest.raises(WorkspaceEditModeError, match='already registered'):
+            workspace.edit_mode.register('example.semantic_patch')
 
-    register_error = _native.NativeWorkspaceEditModeError('native registration failure')
-    mocker.patch.object(_native, 'register_files_edit_mode', side_effect=register_error)
-    with pytest.raises(WorkspaceEditModeError, match='native registration failure'):
-        workspace.edit_mode.register('example.native_failure')
+        register_error = _native.NativeWorkspaceEditModeError('native registration failure')
+        mocker.patch.object(_native, 'register_files_edit_mode', side_effect=register_error)
+        with pytest.raises(WorkspaceEditModeError, match='native registration failure'):
+            workspace.edit_mode.register('example.native_failure')
 
-    native_error = _native.NativeWorkspaceEditModeError('native mode failure')
-    mocker.patch.object(_native, 'set_files_edit_mode', side_effect=native_error)
-    with pytest.raises(WorkspaceEditModeError, match='native mode failure'):
-        workspace.edit_mode.set(EditMode.PATCH)
-    asyncio.run(workspace.close())
+        native_error = _native.NativeWorkspaceEditModeError('native mode failure')
+        mocker.patch.object(_native, 'set_files_edit_mode', side_effect=native_error)
+        with pytest.raises(WorkspaceEditModeError, match='native mode failure'):
+            workspace.edit_mode.set(EditMode.PATCH)
 
 
-def test_edit_policy_state_versions_changes_and_mutations_capture_both_generations(tmp_path: Path) -> None:
+async def test_edit_policy_state_versions_changes_and_mutations_capture_both_generations(tmp_path: Path) -> None:
     workspace = WorkspaceSessionBuilder.create_native(
         root=tmp_path, edit_policy=EditPolicy(allow_fuzzy_replace=True)
     ).build()
@@ -117,52 +115,41 @@ def test_edit_policy_state_versions_changes_and_mutations_capture_both_generatio
     assert (updated.generation, unchanged.generation) == (3, 3)
     assert (captured.policy_generation, captured.edit_policy_generation) == (1, 2)
     assert (current.policy_generation, current.edit_policy_generation) == (2, 3)
-    asyncio.run(workspace.close())
+    await workspace.close()
 
 
-def test_session_allocates_files_state_only_when_files_are_enabled(tmp_path: Path, mocker: MockerFixture) -> None:
+async def test_session_allocates_files_state_only_when_files_are_enabled(tmp_path: Path, mocker: MockerFixture) -> None:
     files_create = mocker.spy(_native, 'create_files_state')
     without_files = NativeWorkspaceSession(root=tmp_path, enabled_operations=frozenset({WorkspaceOperation.SEARCH}))
     files_create.assert_not_called()
     with pytest.raises(WorkspaceOperationUnavailableError, match='files'):
         _ = without_files.edit_policy
-    with_files = NativeWorkspaceSession(root=tmp_path)
-    files_create.assert_called_once()
+    async with NativeWorkspaceSession(root=tmp_path):
+        files_create.assert_called_once()
 
-    asyncio.run(without_files.close())
-    asyncio.run(with_files.close())
+    await without_files.close()
 
 
-def test_observation_service_revision_resolution_and_closed_state(tmp_path: Path) -> None:
+async def test_observation_service_revision_resolution_and_closed_state(tmp_path: Path) -> None:
     (tmp_path / 'source.txt').write_text('one\ntwo\n')
-    workspace = NativeWorkspaceSession(root=tmp_path)
-    assert workspace.observations.session_id == workspace.id
-    observed = asyncio.run(
-        workspace.observations.observe_file(
+    async with NativeWorkspaceSession(root=tmp_path) as workspace:
+        assert workspace.observations.session_id == workspace.id
+        observed = await workspace.observations.observe_file(
             WorkspaceObservationRequest(
-                path='source.txt',
-                expected_revision='1',
-                visible_ranges=(WorkspaceLineRange(start=1, end=1),),
+                path='source.txt', expected_revision='1', visible_ranges=(WorkspaceLineRange(start=1, end=1),)
             )
         )
-    )
-    assert observed.observation is not None
-    resolved = asyncio.run(workspace.observations.resolve_observation('source.txt', observed.observation.tag))
-    assert resolved == observed.observation
-    without_revision = asyncio.run(
-        workspace.observations.observe_file(
-            WorkspaceObservationRequest(
-                path='source.txt',
-                visible_ranges=(WorkspaceLineRange(start=2, end=2),),
-            )
+        assert observed.observation is not None
+        resolved = await workspace.observations.resolve_observation('source.txt', observed.observation.tag)
+        assert resolved == observed.observation
+        without_revision = await workspace.observations.observe_file(
+            WorkspaceObservationRequest(path='source.txt', visible_ranges=(WorkspaceLineRange(start=2, end=2),))
         )
-    )
-    assert without_revision.observation is not None
-    edit_mode = workspace.edit_mode
-    policy = workspace.policy
-    edit_policy = workspace.edit_policy
-    files = workspace.files
-    asyncio.run(workspace.close())
+        assert without_revision.observation is not None
+        edit_mode = workspace.edit_mode
+        policy = workspace.policy
+        edit_policy = workspace.edit_policy
+        files = workspace.files
     with pytest.raises(WorkspaceClosedError):
         _ = edit_mode.current
     with pytest.raises(WorkspaceClosedError):
@@ -172,52 +159,45 @@ def test_observation_service_revision_resolution_and_closed_state(tmp_path: Path
     with pytest.raises(WorkspaceClosedError):
         _ = edit_policy.current
     with pytest.raises(WorkspaceClosedError):
-        asyncio.run(files.read(WorkspaceReadRequest(path='source.txt')))
+        await files.read(WorkspaceReadRequest(path='source.txt'))
 
 
-def test_observation_expected_revision_and_generic_read_dispatch(tmp_path: Path) -> None:
+async def test_observation_expected_revision_and_generic_read_dispatch(tmp_path: Path) -> None:
     (tmp_path / 'source.txt').write_text('source\n')
-    workspace = NativeWorkspaceSession(root=tmp_path)
-
-    directory = asyncio.run(workspace.files.read(WorkspaceReadRequest(path='.')))
-    assert directory.kind == 'directory'
-    with pytest.raises(WorkspaceReadError, match='do not accept line ranges'):
-        asyncio.run(workspace.files.read(WorkspaceReadRequest(path='.', ranges=(ReadLineRange(start=1),))))
-    with pytest.raises(WorkspacePathError, match='cannot inspect'):
-        asyncio.run(workspace.files.read(WorkspaceReadRequest(path='missing.txt')))
-    with pytest.raises(WorkspaceStaleError, match='Workspace revision changed'):
-        asyncio.run(
-            workspace.observations.observe_file(
+    async with NativeWorkspaceSession(root=tmp_path) as workspace:
+        directory = await workspace.files.read(WorkspaceReadRequest(path='.'))
+        assert directory.kind == 'directory'
+        with pytest.raises(WorkspaceReadError, match='do not accept line ranges'):
+            await workspace.files.read(WorkspaceReadRequest(path='.', ranges=(ReadLineRange(start=1),)))
+        with pytest.raises(WorkspacePathError, match='cannot inspect'):
+            await workspace.files.read(WorkspaceReadRequest(path='missing.txt'))
+        with pytest.raises(WorkspaceStaleError, match='Workspace revision changed'):
+            await workspace.observations.observe_file(
                 WorkspaceObservationRequest(
-                    path='source.txt',
-                    expected_revision='999',
-                    visible_ranges=(WorkspaceLineRange(start=1, end=1),),
+                    path='source.txt', expected_revision='999', visible_ranges=(WorkspaceLineRange(start=1, end=1),)
                 )
             )
+
+
+async def test_partial_commit_publishes_landed_changes(tmp_path: Path, mocker: MockerFixture) -> None:
+    async with NativeWorkspaceSession(root=tmp_path) as workspace:
+        events: list[WorkspaceChangeEvent] = []
+        subscription = workspace.change_events.subscribe(events.append)
+        native_change = ('landed.txt', 'create', None, None, None, None, 2, 2, None)
+        native_error = _native.NativeWorkspacePartialCommitError(
+            'partial',
+            ['landed.txt'],
+            ['pending.txt'],
+            [native_change],
         )
-    asyncio.run(workspace.close())
+        mocker.patch.object(_native, 'apply_workspace_patch', side_effect=native_error)
 
+        with pytest.raises(WorkspacePartialCommitError) as raised:
+            await workspace.files.apply_patch(ApplyPatchEditRequest(input='invalid'))
 
-def test_partial_commit_publishes_landed_changes(tmp_path: Path, mocker: MockerFixture) -> None:
-    workspace = NativeWorkspaceSession(root=tmp_path)
-    events: list[WorkspaceChangeEvent] = []
-    subscription = workspace.change_events.subscribe(events.append)
-    native_change = ('landed.txt', 'create', None, None, None, None, 2, 2, None)
-    native_error = _native.NativeWorkspacePartialCommitError(
-        'partial',
-        ['landed.txt'],
-        ['pending.txt'],
-        [native_change],
-    )
-    mocker.patch.object(_native, 'apply_workspace_patch', side_effect=native_error)
-
-    with pytest.raises(WorkspacePartialCommitError) as raised:
-        asyncio.run(workspace.files.apply_patch(ApplyPatchEditRequest(input='invalid')))
-
-    assert raised.value.landed == ('landed.txt',)
-    assert raised.value.pending == ('pending.txt',)
-    assert [(event.path, event.operation, event.generation, event.revision) for event in events] == [
-        ('landed.txt', 'create', 2, 2)
-    ]
-    subscription.close()
-    asyncio.run(workspace.close())
+        assert raised.value.landed == ('landed.txt',)
+        assert raised.value.pending == ('pending.txt',)
+        assert [(event.path, event.operation, event.generation, event.revision) for event in events] == [
+            ('landed.txt', 'create', 2, 2)
+        ]
+        subscription.close()

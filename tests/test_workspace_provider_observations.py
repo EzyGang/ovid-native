@@ -1,4 +1,3 @@
-import asyncio
 from hashlib import sha256
 from pathlib import Path
 
@@ -31,74 +30,66 @@ _LF_SERIALIZATION = WorkspaceTextSerialization(bom=False, line_ending='lf', term
 _ALPHA_DIGEST = sha256(b'alpha\n').hexdigest()
 
 
-def test_provider_observations_retain_full_line_digests(mocker: MockerFixture) -> None:
-    async def run() -> None:
-        files = mocker.Mock()
-        files.read_file = mocker.AsyncMock(return_value=_build_read_result())
-        service = ProviderWorkspaceObservationService(files, session_id=WorkspaceSessionId('outer'))
-        assert service.session_id == WorkspaceSessionId('outer')
-        observed = await service.observe_claims(
-            path='./source.py',
-            claims=((1, 'alpha'),),
-            spans=((1, 0, 1, 5),),
-            complete_presentation=False,
+async def test_provider_observations_retain_full_line_digests(mocker: MockerFixture) -> None:
+    files = mocker.Mock(read_file=mocker.AsyncMock(return_value=_build_read_result()))
+    service = ProviderWorkspaceObservationService(files, session_id=WorkspaceSessionId('outer'))
+    assert service.session_id == WorkspaceSessionId('outer')
+    observed = await service.observe_claims(
+        path='./source.py',
+        claims=((1, 'alpha'),),
+        spans=((1, 0, 1, 5),),
+        complete_presentation=False,
+    )
+
+    assert observed.observation is not None
+    assert observed.observation.session_id == WorkspaceSessionId('outer')
+    assert (await service.resolve_observation(r'.\source.py', 'abcd')) == observed.observation
+
+    files.read_file.return_value = _build_read_result(receipt=_build_receipt(digest='b' * 64))
+    validated = await service.validate_observed_lines(
+        WorkspaceLineValidationRequest(path='./source.py', tag='abcd', line_numbers=(1,))
+    )
+    assert validated.observation == observed.observation
+    assert files.read_file.await_args_list[0].args[0].path == 'source.py'
+    assert files.read_file.await_args_list[1].args[0].path == 'source.py'
+
+    files.read_file.return_value = _build_read_result(
+        receipt=_build_receipt(digest='c' * 64),
+        lines=(WorkspaceRenderedLine(line_number=1, short_hash='11', text='changed'),),
+    )
+    with pytest.raises(WorkspaceObservedLineChangedError, match='source.py:1'):
+        await service.validate_observed_lines(
+            WorkspaceLineValidationRequest(path='source.py', tag='abcd', line_numbers=(1,))
         )
 
-        assert observed.observation is not None
-        assert observed.observation.session_id == WorkspaceSessionId('outer')
-        assert (await service.resolve_observation(r'.\source.py', 'abcd')) == observed.observation
-
-        files.read_file.return_value = _build_read_result(receipt=_build_receipt(digest='b' * 64))
-        validated = await service.validate_observed_lines(
-            WorkspaceLineValidationRequest(path='./source.py', tag='abcd', line_numbers=(1,))
+    files.read_file.return_value = _build_read_result()
+    with pytest.raises(WorkspaceUnseenLineError, match='source.py:2'):
+        await service.validate_observed_lines(
+            WorkspaceLineValidationRequest(path='source.py', tag='abcd', line_numbers=(1, 2))
         )
-        assert validated.observation == observed.observation
-        assert files.read_file.await_args_list[0].args[0].path == 'source.py'
-        assert files.read_file.await_args_list[1].args[0].path == 'source.py'
-
-        files.read_file.return_value = _build_read_result(
-            receipt=_build_receipt(digest='c' * 64),
-            lines=(WorkspaceRenderedLine(line_number=1, short_hash='11', text='changed'),),
-        )
-        with pytest.raises(WorkspaceObservedLineChangedError, match='source.py:1'):
-            await service.validate_observed_lines(
-                WorkspaceLineValidationRequest(path='source.py', tag='abcd', line_numbers=(1,))
-            )
-
-        files.read_file.return_value = _build_read_result()
-        with pytest.raises(WorkspaceUnseenLineError, match='source.py:2'):
-            await service.validate_observed_lines(
-                WorkspaceLineValidationRequest(path='source.py', tag='abcd', line_numbers=(1, 2))
-            )
-
-    asyncio.run(run())
 
 
-def test_provider_observations_map_absolute_paths_inside_and_outside_the_root(
+async def test_provider_observations_map_absolute_paths_inside_and_outside_the_root(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
-    async def run() -> None:
-        files = mocker.Mock()
-        files.read_file = mocker.AsyncMock(return_value=_build_read_result())
-        service = ProviderWorkspaceObservationService(files, session_id=WorkspaceSessionId('outer'), root=tmp_path)
-        inside = str(tmp_path / 'source.py')
-        outside = (tmp_path.parent / 'source.py').as_posix()
-        observed = await service.observe_claims(
-            path=inside, claims=((1, 'alpha'),), spans=((1, 0, 1, 5),), complete_presentation=False
-        )
-        files.read_file.return_value = _build_read_result(path=outside, receipt=_build_receipt(path=outside))
-        external = await service.observe_claims(
-            path=f'{tmp_path}/../source.py', claims=((1, 'alpha'),), spans=((1, 0, 1, 5),), complete_presentation=False
-        )
+    files = mocker.Mock(read_file=mocker.AsyncMock(return_value=_build_read_result()))
+    service = ProviderWorkspaceObservationService(files, session_id=WorkspaceSessionId('outer'), root=tmp_path)
+    inside = str(tmp_path / 'source.py')
+    outside = (tmp_path.parent / 'source.py').as_posix()
+    observed = await service.observe_claims(
+        path=inside, claims=((1, 'alpha'),), spans=((1, 0, 1, 5),), complete_presentation=False
+    )
+    files.read_file.return_value = _build_read_result(path=outside, receipt=_build_receipt(path=outside))
+    external = await service.observe_claims(
+        path=f'{tmp_path}/../source.py', claims=((1, 'alpha'),), spans=((1, 0, 1, 5),), complete_presentation=False
+    )
 
-        assert [call.args[0].path for call in files.read_file.await_args_list] == ['source.py', outside]
-        assert (await service.resolve_observation(inside, 'abcd')) == observed.observation
-        assert (await service.resolve_observation(outside, 'abcd')) == external.observation
-
-    asyncio.run(run())
+    assert [call.args[0].path for call in files.read_file.await_args_list] == ['source.py', outside]
+    assert (await service.resolve_observation(inside, 'abcd')) == observed.observation
+    assert (await service.resolve_observation(outside, 'abcd')) == external.observation
 
 
-def test_provider_observations_reject_invalid_or_stale_evidence(mocker: MockerFixture) -> None:
+async def test_provider_observations_reject_invalid_or_stale_evidence(mocker: MockerFixture) -> None:
     current = _build_read_result()
     changed = _build_read_result(lines=(WorkspaceRenderedLine(line_number=1, short_hash='11', text='changed'),))
     utf = _build_read_result(
@@ -137,71 +128,59 @@ def test_provider_observations_reject_invalid_or_stale_evidence(mocker: MockerFi
         (_build_read_result(receipt=None, editable=False), {}, missing, 'returned no observation'),
     )
 
-    async def run() -> None:
-        files = mocker.Mock()
-        files.read_file = mocker.AsyncMock()
-        service = ProviderWorkspaceObservationService(files, session_id=WorkspaceSessionId('outer'))
-        claim = {'path': 'source.py', 'claims': ((1, 'alpha'),), 'spans': (), 'complete_presentation': False}
-        for result, fields, error, message in cases:
-            files.read_file.return_value = result
-            with pytest.raises(error, match=message):
-                await service.observe_claims(**{**claim, **fields})
+    files = mocker.Mock(read_file=mocker.AsyncMock())
+    service = ProviderWorkspaceObservationService(files, session_id=WorkspaceSessionId('outer'))
+    claim = {'path': 'source.py', 'claims': ((1, 'alpha'),), 'spans': (), 'complete_presentation': False}
+    for result, fields, error, message in cases:
+        files.read_file.return_value = result
+        with pytest.raises(error, match=message):
+            await service.observe_claims(**{**claim, **fields})
 
-        uneditable = await service.observe_file(WorkspaceObservationRequest(path='source.py', visible_ranges=()))
-        assert (uneditable.observation, uneditable.editable) == (None, False)
-        with pytest.raises(WorkspaceStaleError, match='cannot validate revision'):
-            await service.observe_file(
-                WorkspaceObservationRequest(path='source.py', expected_revision='old', visible_ranges=())
-            )
-        with pytest.raises(WorkspaceObservationNotFoundError, match='was not retained'):
-            await service.resolve_observation('source.py', 'ffff')
-
-    asyncio.run(run())
+    uneditable = await service.observe_file(WorkspaceObservationRequest(path='source.py', visible_ranges=()))
+    assert (uneditable.observation, uneditable.editable) == (None, False)
+    with pytest.raises(WorkspaceStaleError, match='cannot validate revision'):
+        await service.observe_file(
+            WorkspaceObservationRequest(path='source.py', expected_revision='old', visible_ranges=())
+        )
+    with pytest.raises(WorkspaceObservationNotFoundError, match='was not retained'):
+        await service.resolve_observation('source.py', 'ffff')
 
 
-def test_provider_observation_collisions_become_tombstones(mocker: MockerFixture) -> None:
-    async def run() -> None:
-        files = mocker.Mock()
-        files.read_file = mocker.AsyncMock(return_value=_build_read_result())
-        service = ProviderWorkspaceObservationService(files, session_id=WorkspaceSessionId('outer'))
-        request = WorkspaceObservationRequest(path='source.py', visible_ranges=())
+async def test_provider_observation_collisions_become_tombstones(mocker: MockerFixture) -> None:
+    files = mocker.Mock(read_file=mocker.AsyncMock(return_value=_build_read_result()))
+    service = ProviderWorkspaceObservationService(files, session_id=WorkspaceSessionId('outer'))
+    request = WorkspaceObservationRequest(path='source.py', visible_ranges=())
 
+    await service.observe_file(request)
+    files.read_file.return_value = _build_read_result(receipt=_build_receipt(digest='b' * 64))
+    with pytest.raises(WorkspaceObservationCollisionError, match='ambiguous'):
         await service.observe_file(request)
-        files.read_file.return_value = _build_read_result(receipt=_build_receipt(digest='b' * 64))
-        with pytest.raises(WorkspaceObservationCollisionError, match='ambiguous'):
-            await service.observe_file(request)
-        with pytest.raises(WorkspaceObservationCollisionError, match='ambiguous'):
-            await service.resolve_observation('source.py', 'abcd')
-        with pytest.raises(WorkspaceObservationCollisionError, match='ambiguous'):
-            await service.observe_file(request)
-
-    asyncio.run(run())
+    with pytest.raises(WorkspaceObservationCollisionError, match='ambiguous'):
+        await service.resolve_observation('source.py', 'abcd')
+    with pytest.raises(WorkspaceObservationCollisionError, match='ambiguous'):
+        await service.observe_file(request)
 
 
-def test_provider_observation_retention_is_bounded(mocker: MockerFixture) -> None:
+async def test_provider_observation_retention_is_bounded(mocker: MockerFixture) -> None:
     async def read_file(request: WorkspaceFileReadRequest) -> WorkspaceReadFileResult:
         path = request.path
         tag = f'{int(path.removesuffix(".py")):04X}'
         return _build_read_result(path=path, receipt=_build_receipt(path=path, tag=tag))
 
-    async def run() -> None:
-        files = mocker.Mock()
-        files.read_file = mocker.AsyncMock(side_effect=read_file)
-        service = ProviderWorkspaceObservationService(files, session_id=WorkspaceSessionId('outer'))
+    files = mocker.Mock(read_file=mocker.AsyncMock(side_effect=read_file))
+    service = ProviderWorkspaceObservationService(files, session_id=WorkspaceSessionId('outer'))
 
-        for index in range(257):
-            await service.observe_file(
-                WorkspaceObservationRequest(
-                    path=f'{index}.py',
-                    visible_ranges=(WorkspaceLineRange(start=1, end=1), WorkspaceLineRange(start=3, end=3)),
-                )
+    for index in range(257):
+        await service.observe_file(
+            WorkspaceObservationRequest(
+                path=f'{index}.py',
+                visible_ranges=(WorkspaceLineRange(start=1, end=1), WorkspaceLineRange(start=3, end=3)),
             )
+        )
 
-        with pytest.raises(WorkspaceObservationNotFoundError, match='was not retained'):
-            await service.resolve_observation('0.py', '0000')
-        assert (await service.resolve_observation('256.py', '0100')).path == '256.py'
-
-    asyncio.run(run())
+    with pytest.raises(WorkspaceObservationNotFoundError, match='was not retained'):
+        await service.resolve_observation('0.py', '0000')
+    assert (await service.resolve_observation('256.py', '0100')).path == '256.py'
 
 
 def _build_receipt(

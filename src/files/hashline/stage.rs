@@ -16,14 +16,11 @@ pub(crate) struct StagedHashlineFile {
 
 impl StagedHashlineFile {
     pub(crate) fn remove(self) -> Result<(), WorkspaceError> {
-        match fs::remove_file(&self.source) {
-            Ok(()) => Ok(()),
-            Err(error) => {
-                let message =
-                    WorkspaceError::Write(format!("cannot delete {}: {error}", self.relative));
-                Err(self.restore_or(message))
-            }
-        }
+        fs::remove_file(&self.source).map_err(|error| {
+            let message =
+                WorkspaceError::Write(format!("cannot delete {}: {error}", self.relative));
+            self.restore_or(message)
+        })
     }
 
     pub(crate) fn move_to(

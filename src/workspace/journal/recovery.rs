@@ -5,7 +5,7 @@ use std::path::Path;
 use ovid_native_core::{NormalizedText, Workspace, compute_sha256};
 
 use crate::workspace::journal::record::{StoredRecord, read_records};
-use crate::workspace::journal::{JournalEntry, build_staging_directory, discard_record};
+use crate::workspace::journal::{JournalEntry, build_staging_name, discard_record};
 use crate::workspace::{WorkspaceError, create_file, replace_path_atomically};
 
 /// The outcome of one leftover mutation record. It holds paths only, never file contents.
@@ -60,7 +60,7 @@ fn recover_record(
         let staging = target
             .parent()
             .filter(|_| entry.staged)
-            .map(|parent| parent.join(build_staging_directory(&record.id, index)));
+            .map(|parent| parent.join(build_staging_name(&record.id, index)));
         match recover_entry(root, &blob_dir, entry, &target, staging.as_deref())? {
             Outcome::Restored => report.restored.push(entry.path.clone()),
             Outcome::Conflict => report.conflicts.push(entry.path.clone()),

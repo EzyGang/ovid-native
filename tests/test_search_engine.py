@@ -1,4 +1,3 @@
-import asyncio
 import os
 from pathlib import Path
 
@@ -18,7 +17,7 @@ from ovid_native.search import (
 )
 
 
-def test_glob_is_typed_ranked_bounded_and_workspace_safe(tmp_path: Path) -> None:
+async def test_glob_is_typed_ranked_bounded_and_workspace_safe(tmp_path: Path) -> None:
     source = tmp_path / 'src'
     source.mkdir()
     older = source / 'older.py'
@@ -32,8 +31,8 @@ def test_glob_is_typed_ranked_bounded_and_workspace_safe(tmp_path: Path) -> None
     (tmp_path / 'ignored.py').write_text('ignored\n')
     engine = SearchEngine(root=tmp_path)
 
-    ranked = asyncio.run(engine.glob(GlobRequest(patterns=('src',), file_type='file')))
-    bounded = asyncio.run(engine.glob(GlobRequest(patterns=('.',), order='path', limit=1)))
+    ranked = await engine.glob(GlobRequest(patterns=('src',), file_type='file'))
+    bounded = await engine.glob(GlobRequest(patterns=('.',), order='path', limit=1))
 
     assert [match.path for match in ranked.matches] == ['src/newer.py', 'src/older.py']
     assert ranked.matches[0].modified_at is not None
@@ -44,21 +43,21 @@ def test_glob_is_typed_ranked_bounded_and_workspace_safe(tmp_path: Path) -> None
     assert len(bounded.matches) == 1
 
 
-def test_glob_directories_end_with_slash_and_path_errors_are_narrow(tmp_path: Path) -> None:
+async def test_glob_directories_end_with_slash_and_path_errors_are_narrow(tmp_path: Path) -> None:
     (tmp_path / 'src').mkdir()
     engine = SearchEngine(root=tmp_path)
 
-    result = asyncio.run(engine.glob(GlobRequest(patterns=('src',), file_type='directory', order='path')))
+    result = await engine.glob(GlobRequest(patterns=('src',), file_type='directory', order='path'))
 
     assert result.matches[0].path == 'src/'
     assert result.matches[0].file_type == 'directory'
     assert result.matches[0].modified_at is None
     assert result.matches[0].size is None
     with pytest.raises(SearchPathError):
-        asyncio.run(engine.glob(GlobRequest(patterns=('../outside',))))
+        await engine.glob(GlobRequest(patterns=('../outside',)))
 
 
-def test_grep_reports_pagination_context_utf8_and_partial_coverage(tmp_path: Path) -> None:
+async def test_grep_reports_pagination_context_utf8_and_partial_coverage(tmp_path: Path) -> None:
     (tmp_path / 'a.txt').write_text('before\nnéedle one\nafter\nneedle two\n', encoding='utf-8')
     (tmp_path / 'b.txt').write_text('needle three\n', encoding='utf-8')
     (tmp_path / 'large.txt').write_text('needle trailing data', encoding='utf-8')
@@ -72,16 +71,10 @@ def test_grep_reports_pagination_context_utf8_and_partial_coverage(tmp_path: Pat
         context_after=1,
     )
 
-    first_result = asyncio.run(engine.grep(first))
-    second_result = asyncio.run(engine.grep(GrepRequest(pattern='n.edle', case_sensitive=False, file_offset=1)))
-    prefix = asyncio.run(
-        engine.grep(
-            GrepRequest(
-                pattern='needle',
-                scan=SearchScanOptions(paths=('large.txt',)),
-                max_file_bytes=6,
-            )
-        )
+    first_result = await engine.grep(first)
+    second_result = await engine.grep(GrepRequest(pattern='n.edle', case_sensitive=False, file_offset=1))
+    prefix = await engine.grep(
+        GrepRequest(pattern='needle', scan=SearchScanOptions(paths=('large.txt',)), max_file_bytes=6)
     )
 
     matched = first_result.files[0].matches[0]
@@ -102,28 +95,24 @@ def test_grep_reports_pagination_context_utf8_and_partial_coverage(tmp_path: Pat
     assert prefix.truncated is True
 
 
-def test_grep_pattern_modes_binary_encoding_large_skip_and_line_truncation(tmp_path: Path) -> None:
+async def test_grep_pattern_modes_binary_encoding_large_skip_and_line_truncation(tmp_path: Path) -> None:
     (tmp_path / 'patterns.txt').write_text('Foobar\n(\n')
     (tmp_path / 'binary.bin').write_bytes(b'nee\0dle')
     (tmp_path / 'encoding.txt').write_bytes(b'nee\xffdle')
     (tmp_path / 'large.txt').write_text('needle trailing data')
     engine = SearchEngine(root=tmp_path, limits=SearchLimits(max_line_characters=3))
 
-    pcre = asyncio.run(engine.grep(GrepRequest(pattern='foo(?=bar)', case_sensitive=False)))
-    auto = asyncio.run(engine.grep(GrepRequest(pattern='(', mode='auto')))
-    skipped = asyncio.run(
-        engine.grep(
-            GrepRequest(
-                pattern='needle',
-                scan=SearchScanOptions(paths=('binary.bin', 'encoding.txt', 'large.txt')),
-                max_file_bytes=6,
-                large_file_mode='skip',
-            )
+    pcre = await engine.grep(GrepRequest(pattern='foo(?=bar)', case_sensitive=False))
+    auto = await engine.grep(GrepRequest(pattern='(', mode='auto'))
+    skipped = await engine.grep(
+        GrepRequest(
+            pattern='needle',
+            scan=SearchScanOptions(paths=('binary.bin', 'encoding.txt', 'large.txt')),
+            max_file_bytes=6,
+            large_file_mode='skip',
         )
     )
-    truncated_line = asyncio.run(
-        engine.grep(GrepRequest(pattern='Foo', scan=SearchScanOptions(paths=('patterns.txt',))))
-    )
+    truncated_line = await engine.grep(GrepRequest(pattern='Foo', scan=SearchScanOptions(paths=('patterns.txt',))))
 
     assert pcre.pattern_engine == 'pcre2'
     assert pcre.interpreted_as_literal is False
@@ -135,7 +124,7 @@ def test_grep_pattern_modes_binary_encoding_large_skip_and_line_truncation(tmp_p
     assert truncated_line.files[0].matches[0].line_truncated is True
 
 
-def test_ast_grep_and_glob_share_workspace_selection_policy(tmp_path: Path) -> None:
+async def test_ast_grep_and_glob_share_workspace_selection_policy(tmp_path: Path) -> None:
     (tmp_path / 'kept.py').write_text('print(1)\n')
     (tmp_path / '.hidden.py').write_text('print(2)\n')
     (tmp_path / '.gitignore').write_text('ignored.py\n')
@@ -146,26 +135,26 @@ def test_ast_grep_and_glob_share_workspace_selection_policy(tmp_path: Path) -> N
     ast = AstEngine(root=tmp_path)
     search = SearchEngine(root=tmp_path)
 
-    ast_result = asyncio.run(ast.search(AstSearchRequest(pattern='print($A)')))
-    grep_result = asyncio.run(search.grep(GrepRequest(pattern='print')))
-    glob_result = asyncio.run(search.glob(GlobRequest(patterns=('*.py',), file_type='file', order='path')))
+    ast_result = await ast.search(AstSearchRequest(pattern='print($A)'))
+    grep_result = await search.grep(GrepRequest(pattern='print'))
+    glob_result = await search.glob(GlobRequest(patterns=('*.py',), file_type='file', order='path'))
 
     ast_paths = {match.path for match in ast_result.matches}
     grep_paths = {file.path for file in grep_result.files}
     glob_paths = {match.path for match in glob_result.matches}
     assert ast_paths == grep_paths == glob_paths == {'kept.py'}
 
-    unexcluded = asyncio.run(search.grep(GrepRequest(pattern='print', scan=SearchScanOptions(exclude_directories=()))))
-    selected = asyncio.run(
-        search.grep(GrepRequest(pattern='print', scan=SearchScanOptions(paths=('node_modules/dependency.py',))))
+    unexcluded = await search.grep(GrepRequest(pattern='print', scan=SearchScanOptions(exclude_directories=())))
+    selected = await search.grep(
+        GrepRequest(pattern='print', scan=SearchScanOptions(paths=('node_modules/dependency.py',)))
     )
     assert {file.path for file in unexcluded.files} == {'kept.py', 'node_modules/dependency.py'}
     assert [file.path for file in selected.files] == ['node_modules/dependency.py']
     with pytest.raises(SearchConfigurationError):
-        asyncio.run(search.grep(GrepRequest(pattern='print', scan=SearchScanOptions(exclude_directories=('a/b',)))))
+        await search.grep(GrepRequest(pattern='print', scan=SearchScanOptions(exclude_directories=('a/b',))))
 
 
-def test_search_engine_enforces_every_safety_ceiling(tmp_path: Path) -> None:
+async def test_search_engine_enforces_every_safety_ceiling(tmp_path: Path) -> None:
     engine = SearchEngine(
         root=tmp_path,
         limits=SearchLimits(
@@ -190,12 +179,12 @@ def test_search_engine_enforces_every_safety_ceiling(tmp_path: Path) -> None:
     for request in invalid_requests:
         with pytest.raises(SearchLimitError):
             if isinstance(request, GlobRequest):
-                asyncio.run(engine.glob(request))
+                await engine.glob(request)
             else:
-                asyncio.run(engine.grep(request))
+                await engine.grep(request)
 
 
-def test_search_configuration_and_pattern_errors_are_narrow(tmp_path: Path) -> None:
+async def test_search_configuration_and_pattern_errors_are_narrow(tmp_path: Path) -> None:
     with pytest.raises(SearchConfigurationError):
         SearchEngine(root=tmp_path / 'missing')
     file_root = tmp_path / 'file'
@@ -205,4 +194,4 @@ def test_search_configuration_and_pattern_errors_are_narrow(tmp_path: Path) -> N
 
     engine = SearchEngine(root=tmp_path)
     with pytest.raises(SearchPatternError):
-        asyncio.run(engine.grep(GrepRequest(pattern='(')))
+        await engine.grep(GrepRequest(pattern='('))

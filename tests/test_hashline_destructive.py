@@ -1,4 +1,3 @@
-import asyncio
 from pathlib import Path
 
 import pytest
@@ -8,14 +7,12 @@ from ovid_native.workspace.errors import WorkspaceUnseenLineError
 from ovid_native.workspace.service import NativeWorkspaceSession
 
 
-def test_hashline_remove_and_edit_then_move_require_complete_current_source(tmp_path: Path) -> None:
-    async def run() -> None:
-        remove_path = tmp_path / 'remove.txt'
-        move_path = tmp_path / 'move.txt'
-        remove_path.write_text('one\ntwo\n')
-        move_path.write_text('before\n')
-        workspace = NativeWorkspaceSession(root=tmp_path, edit_mode='hashline')
-
+async def test_hashline_remove_and_edit_then_move_require_complete_current_source(tmp_path: Path) -> None:
+    remove_path = tmp_path / 'remove.txt'
+    move_path = tmp_path / 'move.txt'
+    remove_path.write_text('one\ntwo\n')
+    move_path.write_text('before\n')
+    async with NativeWorkspaceSession(root=tmp_path, edit_mode='hashline') as workspace:
         partial = await workspace.files.read_file(
             WorkspaceFileReadRequest(path='remove.txt', ranges=(ReadLineRange(start=1, end=1),))
         )
@@ -45,7 +42,3 @@ def test_hashline_remove_and_edit_then_move_require_complete_current_source(tmp_
         assert moved.changes[0].path == 'move.txt'
         assert moved.changes[0].destination == 'moved.txt'
         assert moved.post_edit_sources[0].path == 'moved.txt'
-
-        await workspace.close()
-
-    asyncio.run(run())

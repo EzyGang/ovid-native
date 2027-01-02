@@ -10,7 +10,7 @@ use ovid_native_core::{
 
 use crate::search::{
     SearchError,
-    grep_file::{FileSearch, Outcome},
+    grep_file::Outcome,
     grep_matcher::{CompiledPattern, compile_pattern},
     grep_stream::search_stream,
     types::{GrepFileMatches, GrepRequest, GrepResult},
@@ -119,33 +119,22 @@ impl SearchPage {
         request: &GrepRequest,
     ) -> Result<Option<WorkCompletion>, SearchError> {
         match outcome {
-            Outcome::Searched(searched) => {
-                Ok((!self.collect(searched, request)).then_some(WorkCompletion::Complete))
+            Outcome::Searched(file) => {
+                return Ok((!self.collect(file, request)).then_some(WorkCompletion::Complete));
             }
-            Outcome::LargeSkipped => {
-                self.skipped_large_files += 1;
-                Ok(None)
-            }
+            Outcome::Binary => self.skipped_binary_files += 1,
+            Outcome::Encoding => self.skipped_encoding_files += 1,
+            Outcome::LargeSkipped => self.skipped_large_files += 1,
             Outcome::Deadline => {
                 self.stopped_early = true;
-                Ok(Some(WorkCompletion::DeadlineReached))
+                return Ok(Some(WorkCompletion::DeadlineReached));
             }
-            Outcome::Failed(error) => Err(error),
+            Outcome::Failed(error) => return Err(error),
         }
+        Ok(None)
     }
 
-    fn collect(&mut self, searched: FileSearch, request: &GrepRequest) -> bool {
-        let mut file = match searched {
-            FileSearch::Binary => {
-                self.skipped_binary_files += 1;
-                return true;
-            }
-            FileSearch::Encoding => {
-                self.skipped_encoding_files += 1;
-                return true;
-            }
-            FileSearch::Searched(file) => file,
-        };
+    fn collect(&mut self, mut file: GrepFileMatches, request: &GrepRequest) -> bool {
         self.files_searched += 1;
         if file.total_matches == 0 {
             return true;

@@ -45,50 +45,23 @@ def build_search_benchmark_cases(fixture_root: Path, measure: AsyncMeasure) -> t
             GlobRequest(patterns=('**/*.py',), order='modified_desc', limit=20_000),
         ),
     )
+    source_cases = (
+        ('grep.literal_miss.10k', 'Literal absence and complete read cost', 'not-present-anywhere', 'literal'),
+        ('grep.literal_sparse.10k', 'Literal matching and file pagination', 'needle value', 'literal'),
+        ('grep.literal_dense.10k', 'Dense match collection', 'common token', 'literal'),
+        ('grep.pcre2_sparse.10k', 'Embedded PCRE2 path', 'needle(?= value)', 'regex'),
+    )
     grep_cases = (
-        (
-            'grep.literal_miss.10k',
-            'Literal absence and complete read cost',
-            10_000,
-            GrepRequest(
-                pattern='not-present-anywhere',
-                mode='literal',
-                scan=SearchScanOptions(paths=('src/**/*.py',)),
-                file_limit=20_000,
-            ),
-        ),
-        (
-            'grep.literal_sparse.10k',
-            'Literal matching and file pagination',
-            10_000,
-            GrepRequest(
-                pattern='needle value',
-                mode='literal',
-                scan=SearchScanOptions(paths=('src/**/*.py',)),
-                file_limit=20_000,
-            ),
-        ),
-        (
-            'grep.literal_dense.10k',
-            'Dense match collection',
-            10_000,
-            GrepRequest(
-                pattern='common token',
-                mode='literal',
-                scan=SearchScanOptions(paths=('src/**/*.py',)),
-                file_limit=20_000,
-            ),
-        ),
-        (
-            'grep.pcre2_sparse.10k',
-            'Embedded PCRE2 path',
-            10_000,
-            GrepRequest(
-                pattern='needle(?= value)',
-                mode='regex',
-                scan=SearchScanOptions(paths=('src/**/*.py',)),
-                file_limit=20_000,
-            ),
+        *(
+            (
+                name,
+                purpose,
+                10_000,
+                GrepRequest(
+                    pattern=pattern, mode=mode, scan=SearchScanOptions(paths=('src/**/*.py',)), file_limit=20_000
+                ),
+            )
+            for name, purpose, pattern, mode in source_cases
         ),
         (
             'grep.hot_file.1mib',

@@ -1,6 +1,5 @@
 import asyncio
 import os
-import shlex
 import signal
 import subprocess
 import sys
@@ -36,22 +35,14 @@ _STUB_SERVER = (
 )
 
 
-def test_commands_from_two_sessions_run_at_the_same_time(tmp_path: Path) -> None:
-    async def run() -> None:
-        first = create_command_session(tmp_path)
-        second = create_command_session(tmp_path)
-        request = WorkspaceCommandRequest(command=build_python_command('import time; time.sleep(2)'))
-        started = time.monotonic()
-        try:
-            results = await asyncio.gather(first.command.execute(request), second.command.execute(request))
-        finally:
-            await first.close()
-            await second.close()
+async def test_commands_from_two_sessions_run_at_the_same_time(tmp_path: Path) -> None:
+    request = WorkspaceCommandRequest(command=build_python_command('import time; time.sleep(2)'))
+    started = time.monotonic()
+    async with create_command_session(tmp_path) as first, create_command_session(tmp_path) as second:
+        results = await asyncio.gather(first.command.execute(request), second.command.execute(request))
 
-        assert time.monotonic() - started < 3
-        assert [result.exit_code for result in results] == [0, 0]
-
-    asyncio.run(run())
+    assert time.monotonic() - started < 3
+    assert [result.exit_code for result in results] == [0, 0]
 
 
 @pytest.mark.parametrize(
@@ -59,11 +50,10 @@ def test_commands_from_two_sessions_run_at_the_same_time(tmp_path: Path) -> None
     [(1, 30, False), (5, 1, False), (5, 30, True)],
     ids=('completes', 'times-out', 'is-cancelled'),
 )
-def test_host_process_survives_the_command(
+async def test_host_process_survives_the_command(
     tmp_path: Path, command_seconds: int, timeout_seconds: int, cancel: bool
 ) -> None:
-    async def run() -> None:
-        session = create_command_session(tmp_path)
+    async with create_command_session(tmp_path) as session:
         task = asyncio.create_task(
             session.command.execute(
                 WorkspaceCommandRequest(
@@ -85,33 +75,29 @@ def test_host_process_survives_the_command(
         finally:
             host_child.kill()
             host_child.wait()
-            await session.close()
-
-    asyncio.run(run())
 
 
 @pytest.mark.parametrize(
     'command',
     (
-        f'{shlex.quote(sys.executable)} -c {shlex.quote(_PARENT)}',
-        f'{shlex.quote(sys.executable)} -c {shlex.quote(_GRANDCHILD)} first & '
-        f'{shlex.quote(sys.executable)} -c {shlex.quote(_GRANDCHILD)} second & wait',
+        build_python_command(_PARENT),
+        f'{build_python_command(_GRANDCHILD)} first & {build_python_command(_GRANDCHILD)} second & wait',
     ),
     ids=('descendants', 'background-jobs'),
 )
-def test_timed_out_command_leaves_no_process_from_its_tree(tmp_path: Path, command: str) -> None:
-    result = _execute(tmp_path, command, timeout_seconds=1)
+async def test_timed_out_command_leaves_no_process_from_its_tree(tmp_path: Path, command: str) -> None:
+    result = await _execute(tmp_path, command, timeout_seconds=1)
     time.sleep(2)
 
     assert result.timed_out
     assert sorted(path.name for path in tmp_path.iterdir()) == ['first.started', 'second.started']
 
 
-def test_pipeline_of_external_commands_passes_output(tmp_path: Path) -> None:
+async def test_pipeline_of_external_commands_passes_output(tmp_path: Path) -> None:
     producer = build_python_command("print('alpha')")
     consumer = build_python_command('import sys; print(sys.stdin.read().strip().upper())')
 
-    result = _execute(tmp_path, f'{producer} | {consumer}')
+    result = await _execute(tmp_path, f'{producer} | {consumer}')
 
     assert result.tail.strip() == 'ALPHA'
     assert result.exit_code == 0
@@ -121,12 +107,12 @@ def test_pipeline_of_external_commands_passes_output(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ('redirect', 'output_open'), (('> stub.out 2>&1', False), ('', True)), ids=('redirected', 'inherited')
 )
-def test_command_returns_while_a_detached_server_runs(tmp_path: Path, redirect: str, output_open: bool) -> None:
+async def test_command_returns_while_a_detached_server_runs(tmp_path: Path, redirect: str, output_open: bool) -> None:
     command = f'(nohup {build_python_command(_STUB_SERVER)} {redirect} & wait)\n'
     pid_file = tmp_path / 'stub.pid'
     started = time.monotonic()
     try:
-        result = _execute(tmp_path, f'{command}echo status')
+        result = await _execute(tmp_path, f'{command}echo status')
         elapsed = time.monotonic() - started
     finally:
         if pid_file.exists():
@@ -136,14 +122,6 @@ def test_command_returns_while_a_detached_server_runs(tmp_path: Path, redirect: 
     assert (result.exit_code, result.tail, result.output_open) == (0, 'status\n', output_open)
 
 
-def _execute(root: Path, command: str, *, timeout_seconds: float = 30) -> WorkspaceCommandResult:
-    async def run() -> WorkspaceCommandResult:
-        session = create_command_session(root)
-        try:
-            return await session.command.execute(
-                WorkspaceCommandRequest(command=command, timeout_seconds=timeout_seconds)
-            )
-        finally:
-            await session.close()
-
-    return asyncio.run(run())
+async def _execute(root: Path, command: str, *, timeout_seconds: float = 30) -> WorkspaceCommandResult:
+    async with create_command_session(root) as session:
+        return await session.command.execute(WorkspaceCommandRequest(command=command, timeout_seconds=timeout_seconds))

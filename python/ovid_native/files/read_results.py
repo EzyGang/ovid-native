@@ -6,7 +6,7 @@ from ovid_native.files.models import (
     WorkspaceReadDirectoryTreeResult,
     WorkspaceReadFileResult,
 )
-from ovid_native.files.read_targets import PlannedReadTarget, format_selector
+from ovid_native.files.read_targets import PlannedReadTarget, format_ranges, format_selector
 from ovid_native.files.tool_metadata import (
     WorkspaceDirectoryReadToolMetadata,
     WorkspaceFileReadToolMetadata,
@@ -88,8 +88,7 @@ def _build_file_read_notices(
     if result.total_lines == 0:
         rows.append('[empty file]')
     elif unmatched:
-        rendered = ','.join(_format_range(line_range) for line_range in unmatched)
-        rows.append(f'[No lines found for {rendered}; file has {result.total_lines} lines]')
+        rows.append(f'[No lines found for {format_ranges(unmatched)}; file has {result.total_lines} lines]')
     if continuations:
         rows.append(f'[Read limit reached. Continue with {continuations[0]}]')
     return rows, {'reasons': reasons, 'continuations': continuations}, unmatched
@@ -102,7 +101,7 @@ def render_directory_read(
 ) -> RenderedReadTarget:
     tree_lines = tuple(_format_directory_line(line) for line in result.lines)
     target = replace(target, ranges=_fit_ranges(tree_lines, target.ranges, max_chars))
-    selected = _select_lines(tree_lines, target.ranges)
+    selected = tuple(tree_lines[number - 1] for number in _compute_expected_lines(target.ranges, len(tree_lines)))
     rows = [f'[{result.path}]', *selected]
     available = len(tree_lines)
     remaining = _compute_remaining_ranges(target, available)
@@ -116,8 +115,7 @@ def render_directory_read(
         reasons.append('line_limit')
         rows.append(f'[Read limit reached. Continue with {continuations[0]}]')
     if unmatched and not result.scan_truncated:
-        rendered = ','.join(_format_range(line_range) for line_range in unmatched)
-        rows.append(f'[No entries found for {rendered}; directory tree has {available} lines]')
+        rows.append(f'[No entries found for {format_ranges(unmatched)}; directory tree has {available} lines]')
     if result.limited_directories:
         reasons.append('per_directory_limit')
         rows.append(
@@ -184,14 +182,6 @@ def _format_directory_line(line: WorkspaceDirectoryTreeLine) -> str:
     return f'{prefix}{line.name}{suffix}'
 
 
-def _select_lines(lines: tuple[str, ...], ranges: tuple[ReadLineRange, ...]) -> tuple[str, ...]:
-    return tuple(
-        lines[number - 1]
-        for line_range in ranges
-        for number in range(line_range.start, min(line_range.end or len(lines), len(lines)) + 1)
-    )
-
-
 def _fit_ranges(lines: tuple[str, ...], ranges: tuple[ReadLineRange, ...], budget: int) -> tuple[ReadLineRange, ...]:
     """Keep the leading lines of `ranges` whose text and line break fit in `budget` characters."""
     fitted: list[ReadLineRange] = []
@@ -229,7 +219,3 @@ def _compute_remaining_ranges(target: PlannedReadTarget, total: int) -> tuple[Re
         if planned_end < requested_end:
             remaining.append(ReadLineRange(start=planned_end + 1, end=requested_end))
     return tuple(remaining)
-
-
-def _format_range(line_range: ReadLineRange) -> str:
-    return str(line_range.start) if line_range.end is None else f'{line_range.start}-{line_range.end}'

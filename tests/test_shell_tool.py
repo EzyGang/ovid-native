@@ -13,7 +13,7 @@ from ovid_core.redaction import SecretRedactor
 from ovid_core.tools import ToolApproval, ToolExecutionContext, ToolResult
 from pydantic import JsonValue
 from pytest_mock import MockerFixture
-from shell_support import SECRET, build_context, run_in_workspace
+from shell_support import REDACTED_TEXT, build_context
 
 from ovid_native.command.errors import CommandExecutionError
 from ovid_native.command.models import WorkspaceCommandRequest, WorkspaceCommandResult
@@ -59,36 +59,29 @@ class FakeCommands:
         if isinstance(result, Exception):
             raise result
         if request.artifact_path is not None:
-            Path(request.artifact_path).write_text(f'Use {SECRET}.\n')
+            Path(request.artifact_path).write_text(f'Use {REDACTED_TEXT}.\n')
         return result
 
 
-def run_fake(
+async def run_fake(
     folder: Path,
     commands: FakeCommands,
     context: ToolExecutionContext[None],
     arguments: dict[str, JsonValue],
     **fields: object,
 ) -> ToolResult:
-    async def run() -> ToolResult:
-        workspace = NativeWorkspaceSession(root=folder, command_provider=commands)
-        try:
-            tool = build_tool(workspace, **fields)
-            return await tool.execute(context, tool.args_type(**arguments))
-        finally:
-            await workspace.close()
-
-    return asyncio.run(run())
+    async with NativeWorkspaceSession(root=folder, command_provider=commands) as workspace:
+        tool = build_tool(workspace, **fields)
+        return await tool.execute(context, tool.args_type(**arguments))
 
 
-def test_the_tool_asks_by_default_and_describes_its_limits(tmp_path: Path) -> None:
-    async def scenario(workspace: NativeWorkspaceSession) -> tuple[ShellTool[None], ShellTool[None]]:
+async def test_the_tool_asks_by_default_and_describes_its_limits(tmp_path: Path) -> None:
+    async with NativeWorkspaceSession(root=tmp_path) as workspace:
         store = FileArtifactStore(tmp_path / 'artifacts', keep_for=timedelta(days=1))
         limits = ShellLimits(output=OutputLimit(head_bytes=0, tail_bytes=1_000), max_timeout_seconds=60)
         environment = ShellEnvironment(removed=frozenset())
-        return build_tool(workspace, artifacts=store), build_tool(workspace, limits=limits, environment=environment)
-
-    default, own = run_in_workspace(tmp_path, scenario)
+        default = build_tool(workspace, artifacts=store)
+        own = build_tool(workspace, limits=limits, environment=environment)
 
     assert default.approval == ToolApproval(required=True, reason='Run a shell command')
     assert (default.build_descriptor(source='test').name, default.timeout_seconds) == ('shell', 3_605)
@@ -101,11 +94,11 @@ def test_the_tool_asks_by_default_and_describes_its_limits(tmp_path: Path) -> No
     assert (own.timeout_seconds, schema['default'], schema['maximum']) == (65, 60, 60)
 
 
-def test_a_command_gets_its_folder_its_environment_and_an_owner_tag_that_fits(tmp_path: Path) -> None:
+async def test_a_command_gets_its_folder_its_environment_and_an_owner_tag_that_fits(tmp_path: Path) -> None:
     commands = FakeCommands(build_result(head='val', tail='ue\r\n', exit_code=7))
     arguments = {'command': 'printf value', 'cwd': 'nested', 'env': {'CI': 'false', 'CUSTOM': 'value'}}
 
-    result = run_fake(tmp_path, commands, build_context(tool_call_id='c' * 200), arguments)
+    result = await run_fake(tmp_path, commands, build_context(tool_call_id='c' * 200), arguments)
 
     [request] = commands.requests
     assert (request.command, request.cwd, request.timeout_seconds) == ('printf value', 'nested', 300)
@@ -117,11 +110,11 @@ def test_a_command_gets_its_folder_its_environment_and_an_owner_tag_that_fits(tm
     assert result.metadata == {'exit_code': 7, 'timed_out': False, 'omitted_bytes': 0, 'wall_time_ms': 3}
 
 
-def test_a_failure_of_the_engine_becomes_a_failure_of_the_tool(tmp_path: Path) -> None:
+async def test_a_failure_of_the_engine_becomes_a_failure_of_the_tool(tmp_path: Path) -> None:
     commands = FakeCommands(CommandExecutionError('safe failure'))
 
     with pytest.raises(ToolExecutionError, match='safe failure'):
-        run_fake(tmp_path, commands, build_context(), {'command': 'false'})
+        await run_fake(tmp_path, commands, build_context(), {'command': 'false'})
 
 
 @pytest.mark.parametrize(
@@ -147,12 +140,12 @@ def test_a_failure_of_the_engine_becomes_a_failure_of_the_tool(tmp_path: Path) -
         ),
     ),
 )
-def test_a_result_tells_how_the_command_ended_and_what_is_missing(
+async def test_a_result_tells_how_the_command_ended_and_what_is_missing(
     tmp_path: Path, fields: dict[str, JsonValue], content: str, omitted: int
 ) -> None:
     commands = FakeCommands(build_result(**fields))
 
-    result = run_fake(tmp_path, commands, build_context(), {'command': 'make', 'timeout_seconds': 9})
+    result = await run_fake(tmp_path, commands, build_context(), {'command': 'make', 'timeout_seconds': 9})
 
     assert (result.content, result.metadata['omitted_bytes']) == (content, omitted)
 
@@ -166,7 +159,7 @@ def test_a_result_tells_how_the_command_ended_and_what_is_missing(
         (64, 0, 'disk full', 'The full output could not be saved: disk full'),
     ),
 )
-def test_a_long_output_is_saved_without_secrets_and_the_result_names_it(
+async def test_a_long_output_is_saved_without_secrets_and_the_result_names_it(
     tmp_path: Path, saved: int, dropped: int, error: str | None, notice: str | None
 ) -> None:
     fields = {'head': 'first\n', 'tail': 'last\n', 'omitted_bytes': 10}
@@ -175,7 +168,7 @@ def test_a_long_output_is_saved_without_secrets_and_the_result_names_it(
     )
     store = FileArtifactStore(tmp_path / 'artifacts', keep_for=timedelta(days=1))
 
-    result = run_fake(
+    result = await run_fake(
         tmp_path, commands, build_context(), {'command': 'make'}, artifacts=store, saved_notice='See {address}.'
     )
 
@@ -193,19 +186,19 @@ def test_a_long_output_is_saved_without_secrets_and_the_result_names_it(
         assert not file.exists()
 
 
-def test_an_output_that_cannot_be_redacted_is_not_kept(tmp_path: Path, mocker: MockerFixture) -> None:
+async def test_an_output_that_cannot_be_redacted_is_not_kept(tmp_path: Path, mocker: MockerFixture) -> None:
     mocker.patch.object(SecretRedactor, 'redact_file', side_effect=OSError('disk full'))
     commands = FakeCommands(build_result(omitted_bytes=10, artifact_bytes=18))
     store = FileArtifactStore(tmp_path / 'artifacts', keep_for=timedelta(days=1))
 
-    result = run_fake(tmp_path, commands, build_context(), {'command': 'make'}, artifacts=store)
+    result = await run_fake(tmp_path, commands, build_context(), {'command': 'make'}, artifacts=store)
 
     assert str(result.content).endswith('The full output could not be saved: disk full')
     assert list((tmp_path / 'artifacts').glob('*/*')) == []
 
 
 @pytest.mark.parametrize('phase', ('run', 'redaction'))
-def test_a_cancelled_call_leaves_no_output_file(tmp_path: Path, mocker: MockerFixture, phase: str) -> None:
+async def test_a_cancelled_call_leaves_no_output_file(tmp_path: Path, mocker: MockerFixture, phase: str) -> None:
     folder = tmp_path / 'artifacts'
     store = FileArtifactStore(folder, keep_for=timedelta(days=1))
     redacting = threading.Event()
@@ -217,9 +210,9 @@ def test_a_cancelled_call_leaves_no_output_file(tmp_path: Path, mocker: MockerFi
         redact_file(redactor, path)
 
     mocker.patch.object(SecretRedactor, 'redact_file', autospec=True, side_effect=redact_slowly)
-    script = f'import time; print("{SECRET}\\n" * 2_000, flush=True); time.sleep({30 if phase == "run" else 0})'
+    script = f'import time; print("{REDACTED_TEXT}\\n" * 2_000, flush=True); time.sleep({30 if phase == "run" else 0})'
 
-    async def scenario(workspace: NativeWorkspaceSession) -> None:
+    async with NativeWorkspaceSession(root=tmp_path) as workspace:
         tool = build_tool(workspace, artifacts=store)
         arguments = tool.args_type(command=build_python_command(script))
         call = asyncio.create_task(tool.execute(build_context(), arguments))
@@ -230,34 +223,30 @@ def test_a_cancelled_call_leaves_no_output_file(tmp_path: Path, mocker: MockerFi
         with pytest.raises(asyncio.CancelledError):
             await call
 
-    run_in_workspace(tmp_path, scenario)
-
     assert list(folder.glob('*/*')) == []
 
 
-def test_a_command_that_reaches_its_time_limit_saves_its_output_without_secrets(tmp_path: Path) -> None:
+async def test_a_command_that_reaches_its_time_limit_saves_its_output_without_secrets(tmp_path: Path) -> None:
     folder = tmp_path / 'artifacts'
     store = FileArtifactStore(folder, keep_for=timedelta(days=1))
-    script = f'import time; print("{SECRET}\\n" * 2_000, flush=True); time.sleep(30)'
+    script = f'import time; print("{REDACTED_TEXT}\\n" * 2_000, flush=True); time.sleep(30)'
 
-    async def scenario(workspace: NativeWorkspaceSession) -> ToolResult:
+    async with NativeWorkspaceSession(root=tmp_path) as workspace:
         tool = build_tool(workspace, artifacts=store)
         arguments = tool.args_type(command=build_python_command(script), timeout_seconds=2)
-        return await tool.execute(build_context(), arguments)
-
-    result = run_in_workspace(tmp_path, scenario)
+        result = await tool.execute(build_context(), arguments)
 
     [file] = folder.glob('*/*')
     assert (result.metadata['timed_out'], result.metadata['artifact']) == (True, f'artifact://{file.stem}')
     assert file.read_text().split() == ['[secret:', 'key]'] * 2_000
 
 
-def test_a_script_call_gets_the_large_limits_and_the_facts_as_fields(tmp_path: Path) -> None:
+async def test_a_script_call_gets_the_large_limits_and_the_facts_as_fields(tmp_path: Path) -> None:
     fields = {'head': 'first\n', 'tail': 'last\n', 'omitted_bytes': 10, 'exit_code': None, 'timed_out': True}
     commands = FakeCommands(build_result(**fields, artifact_bytes=2_000_000, output_open=True))
     store = FileArtifactStore(tmp_path / 'artifacts', keep_for=timedelta(days=1))
 
-    result = run_fake(tmp_path, commands, build_context(script_call=True), {'command': 'make'}, artifacts=store)
+    result = await run_fake(tmp_path, commands, build_context(script_call=True), {'command': 'make'}, artifacts=store)
 
     [request] = commands.requests
     script_result = ShellScriptResult.model_validate(result.content)
@@ -271,21 +260,23 @@ def test_a_script_call_gets_the_large_limits_and_the_facts_as_fields(tmp_path: P
     ]
 
 
-def test_a_real_command_shows_no_model_key_and_no_part_of_a_known_secret(tmp_path: Path, mocker: MockerFixture) -> None:
-    mocker.patch.dict(os.environ, {'OPENAI_API_KEY': SECRET})
-    (tmp_path / 'keys.txt').write_text(f'{SECRET}\n' * 200)
+async def test_a_real_command_shows_no_model_key_and_no_part_of_a_known_secret(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    mocker.patch.dict(os.environ, {'OPENAI_API_KEY': REDACTED_TEXT})
+    (tmp_path / 'keys.txt').write_text(f'{REDACTED_TEXT}\n' * 200)
     limits = ShellLimits(output=OutputLimit(head_bytes=500, tail_bytes=500))
 
-    async def scenario(workspace: NativeWorkspaceSession) -> list[str]:
+    async with NativeWorkspaceSession(root=tmp_path) as workspace:
         tool = build_tool(workspace, limits=limits)
         commands = ('echo "<$OPENAI_API_KEY>"', 'cat keys.txt')
-        return [str((await tool.execute(build_context(), tool.args_type(command=c))).content) for c in commands]
-
-    variable, long = run_in_workspace(tmp_path, scenario)
+        variable, long = [
+            str((await tool.execute(build_context(), tool.args_type(command=c))).content) for c in commands
+        ]
 
     assert variable == '<>\nCommand exited with code 0.'
     assert '[secret: key]' in long
-    assert not [start for start in range(len(SECRET) - 5) if SECRET[start : start + 6] in long]
+    assert not [start for start in range(len(REDACTED_TEXT) - 5) if REDACTED_TEXT[start : start + 6] in long]
 
 
 @pytest.mark.parametrize(
@@ -301,7 +292,7 @@ def test_a_real_command_shows_no_model_key_and_no_part_of_a_known_secret(tmp_pat
         ('touch other.txt', []),
     ),
 )
-def test_a_command_reports_the_files_that_its_redirects_changed(
+async def test_a_command_reports_the_files_that_its_redirects_changed(
     tmp_path: Path, command: str, changed: list[str]
 ) -> None:
     project = tmp_path.resolve() / 'project'
@@ -309,25 +300,22 @@ def test_a_command_reports_the_files_that_its_redirects_changed(
     (project / 'old.txt').write_text('old\n')
     outside = (tmp_path.resolve() / 'outside.txt').as_posix()
 
-    async def scenario(workspace: NativeWorkspaceSession) -> tuple[ToolResult, ToolResult]:
+    async with NativeWorkspaceSession(root=project) as workspace:
         tool = build_tool(workspace)
-        first = await tool.execute(build_context(), tool.args_type(command=command, env={'NAME': 'named.txt'}))
+        result = await tool.execute(build_context(), tool.args_type(command=command, env={'NAME': 'named.txt'}))
         nested = await tool.execute(
             build_context(script_call=True), tool.args_type(command='echo x > a.txt', cwd='sub')
         )
-        return first, nested
-
-    result, nested = run_in_workspace(project, scenario)
 
     expected = [path.format(outside=outside) for path in changed]
     assert result.metadata.get('changed_paths', []) == expected
     assert nested.metadata == {'changed_paths': ['sub/a.txt']}
 
 
-def test_a_workspace_without_a_root_reports_no_changed_file(tmp_path: Path, mocker: MockerFixture) -> None:
+async def test_a_workspace_without_a_root_reports_no_changed_file(tmp_path: Path, mocker: MockerFixture) -> None:
     session = mocker.Mock(root=None, command=FakeCommands(build_result()))
     tool = build_tool(session)
 
-    result = asyncio.run(tool.execute(build_context(), tool.args_type(command='echo x > a.txt')))
+    result = await tool.execute(build_context(), tool.args_type(command='echo x > a.txt'))
 
     assert 'changed_paths' not in result.metadata

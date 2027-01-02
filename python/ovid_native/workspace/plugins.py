@@ -1,4 +1,5 @@
 from collections.abc import Mapping
+from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from types import TracebackType
 from typing import Any, Self
@@ -69,7 +70,8 @@ async def activate_workspace_services(
             sessions.append(session)
             bindings.append(binding)
     except BaseException:
-        await _close_sessions(sessions)
+        with suppress(BaseException):
+            await ActivatedWorkspaceServices(services=context.services, _sessions=tuple(sessions)).close()
         raise
 
     return ActivatedWorkspaceServices(services=AgentServices(bindings), _sessions=tuple(sessions))
@@ -160,11 +162,3 @@ def _validate_configs(
 def _validate_factory_id(identifier: str) -> None:
     if '.' not in identifier:
         raise PluginError(f'Workspace plugin factory ID must be globally namespaced: {identifier!r}')
-
-
-async def _close_sessions(sessions: list[WorkspaceSession]) -> None:
-    for session in reversed(sessions):
-        try:
-            await session.close()
-        except BaseException:
-            pass

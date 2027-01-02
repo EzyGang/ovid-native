@@ -164,14 +164,9 @@ fn split_normalized_components(value: &str) -> Result<Vec<String>, WorkspaceErro
     for component in Path::new(&separators).components() {
         match component {
             Component::CurDir => (),
-            Component::Normal(component) => normalized.push(
-                component
-                    .to_str()
-                    .ok_or_else(|| {
-                        WorkspaceError::Path(format!("workspace path is not valid UTF-8: {value}"))
-                    })?
-                    .to_owned(),
-            ),
+            Component::Normal(component) => {
+                normalized.push(component.to_string_lossy().into_owned());
+            }
             Component::Prefix(_) | Component::RootDir | Component::ParentDir => {
                 return Err(WorkspaceError::Path(format!(
                     "workspace path must remain relative: {value}"

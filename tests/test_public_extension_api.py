@@ -1,4 +1,3 @@
-import asyncio
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -15,7 +14,7 @@ from ovid_core.services import (
 from ovid_core.testing import ScriptedModel
 from ovid_core.tools.models import ToolResult
 from pytest_mock import MockerFixture
-from shell_support import build_shell_agent, get_tool_returns, run_in_workspace
+from shell_support import build_shell_agent, get_tool_returns
 
 from ovid_native.files.models import WorkspaceFileReadRequest
 from ovid_native.workspace.builder import WorkspaceSessionBuilder
@@ -58,37 +57,36 @@ class RootCapability(WorkspaceCapability[None]):
         return CapabilityContributions(tools=(RootTool(provider=session),))
 
 
-def test_public_capability_mounts_and_reads_root_and_files(tmp_path: Path) -> None:
+async def test_public_capability_mounts_and_reads_root_and_files(tmp_path: Path) -> None:
     (tmp_path / 'a.txt').write_text('hello\n')
     model = ScriptedModel(('root_line', {'path': 'a.txt'}), 'done')
 
-    async def scenario(workspace: NativeWorkspaceSession) -> str:
+    async with NativeWorkspaceSession(root=tmp_path) as workspace:
         assert workspace.root == tmp_path.resolve()
         agent = await build_shell_agent(model, workspace, capabilities=(RootCapability(),))
-        return (await agent.run('Read the root.', deps=None)).output
+        result = (await agent.run('Read the root.', deps=None)).output
 
-    assert run_in_workspace(tmp_path, scenario) == 'done'
+    assert result == 'done'
     assert model.visible_tools[0] == {'root_line'}
     [returned] = get_tool_returns(model.requests[-1])
     assert returned.content == {'root': str(tmp_path.resolve()), 'first_line': 'hello'}
 
 
-def test_rootless_builder_session_has_no_root(mocker: MockerFixture) -> None:
+async def test_rootless_builder_session_has_no_root(mocker: MockerFixture) -> None:
     session = WorkspaceSessionBuilder().with_search_provider(mocker.Mock()).build()
     assert session.root is None
-    asyncio.run(session.close())
+    await session.close()
 
 
-def test_capability_rejects_binding_with_older_service_version(tmp_path: Path) -> None:
-    workspace = NativeWorkspaceSession(root=tmp_path)
-    assert WORKSPACE_SERVICE_KEY.api_version == 10
-    old_binding = AgentServiceBinding[WorkspaceSession](
-        ref=AgentServiceRef(key=AgentServiceKey(id=WORKSPACE_SERVICE_KEY.id, api_version=9)),
-        value=workspace,
-        provider='OldSession',
-        features=workspace.features,
-        identity=workspace.id.root,
-    )
-    with pytest.raises(AgentServiceMissingError, match='is not bound'):
-        RootCapability().bind(AgentServices((old_binding,)))
-    asyncio.run(workspace.close())
+async def test_capability_rejects_binding_with_older_service_version(tmp_path: Path) -> None:
+    async with NativeWorkspaceSession(root=tmp_path) as workspace:
+        assert WORKSPACE_SERVICE_KEY.api_version == 10
+        old_binding = AgentServiceBinding[WorkspaceSession](
+            ref=AgentServiceRef(key=AgentServiceKey(id=WORKSPACE_SERVICE_KEY.id, api_version=9)),
+            value=workspace,
+            provider='OldSession',
+            features=workspace.features,
+            identity=workspace.id.root,
+        )
+        with pytest.raises(AgentServiceMissingError, match='is not bound'):
+            RootCapability().bind(AgentServices((old_binding,)))

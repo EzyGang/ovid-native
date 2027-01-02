@@ -43,11 +43,10 @@ class FffEngine:
         workspace: _native.NativeWorkspace,
         *,
         config: FffConfig = FffConfig(),
-        limits: FffLimits = FffLimits(),
         change_events: WorkspaceChangeEvents | None = None,
     ) -> Self:
         engine = cls.__new__(cls)
-        engine._initialize(workspace, config=config, limits=limits, change_events=change_events)
+        engine._initialize(workspace, config=config, limits=FffLimits(), change_events=change_events)
         return engine
 
     def _initialize(

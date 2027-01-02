@@ -6,7 +6,7 @@ use crate::workspace::WorkspaceDirectoryRead;
 pub(crate) struct WorkspaceDirectoryTreeLine {
     pub depth: usize,
     pub name: String,
-    pub kind: String,
+    pub kind: &'static str,
     pub omitted_entries: Option<usize>,
 }
 
@@ -25,70 +25,53 @@ pub(crate) fn build_directory_tree(
     listing: WorkspaceDirectoryRead,
     child_limit: usize,
 ) -> WorkspaceDirectoryTreeRead {
-    let mut root = DirectoryNode::create_root();
+    let mut root = DirectoryNode::new();
     for entry in &listing.entries {
         let relative = get_relative_entry_path(&listing.path, &entry.path);
         if !relative.is_empty() {
-            root.insert(relative, &entry.kind);
+            root.insert(relative, entry.kind);
         }
     }
 
     let mut lines = Vec::new();
-    let mut limits = TreeLimits::default();
-    render_children(&root, 0, true, child_limit, &mut lines, &mut limits);
+    render_children(&root, 0, child_limit, &mut lines);
+    let omitted = lines.iter().filter_map(|line| line.omitted_entries);
 
     WorkspaceDirectoryTreeRead {
+        limited_directories: omitted.clone().count(),
+        omitted_entries: omitted.sum(),
         child_limit,
         path: listing.path,
         lines,
         scanned_entries: listing.entries.len(),
-        limited_directories: limits.directories,
-        omitted_entries: limits.entries,
         scan_truncated: listing.truncated,
     }
 }
 
 #[derive(Debug)]
 struct DirectoryNode {
-    name: String,
-    kind: String,
+    kind: &'static str,
     children: BTreeMap<String, Self>,
 }
 
 impl DirectoryNode {
-    fn create_root() -> Self {
+    fn new() -> Self {
         Self {
-            name: String::new(),
-            kind: "directory".to_owned(),
+            kind: "directory",
             children: BTreeMap::new(),
         }
     }
 
-    fn insert(&mut self, path: &str, kind: &str) {
-        let mut parts = path.split('/').peekable();
+    fn insert(&mut self, path: &str, kind: &'static str) {
         let mut node = self;
-        while let Some(part) = parts.next() {
-            let last = parts.peek().is_none();
-            let child = node
+        for part in path.split('/') {
+            node = node
                 .children
                 .entry(part.to_owned())
-                .or_insert_with(|| Self {
-                    name: part.to_owned(),
-                    kind: if last { kind } else { "directory" }.to_owned(),
-                    children: BTreeMap::new(),
-                });
-            if last {
-                child.kind = kind.to_owned();
-            }
-            node = child;
+                .or_insert_with(Self::new);
         }
+        node.kind = kind;
     }
-}
-
-#[derive(Default)]
-struct TreeLimits {
-    directories: usize,
-    entries: usize,
 }
 
 fn get_relative_entry_path<'a>(root: &str, entry: &'a str) -> &'a str {
@@ -104,49 +87,45 @@ fn get_relative_entry_path<'a>(root: &str, entry: &'a str) -> &'a str {
 fn render_children(
     node: &DirectoryNode,
     depth: usize,
-    root: bool,
     child_limit: usize,
     lines: &mut Vec<WorkspaceDirectoryTreeLine>,
-    limits: &mut TreeLimits,
 ) {
-    if !root && node.children.len() > child_limit {
+    if depth > 0 && node.children.len() > child_limit {
         let omitted = node.children.len() - child_limit;
-        for child in node.children.values().take(child_limit - 1) {
-            render_node(child, depth, child_limit, lines, limits);
+        for (name, child) in node.children.iter().take(child_limit - 1) {
+            render_node(name, child, depth, child_limit, lines);
         }
         lines.push(WorkspaceDirectoryTreeLine {
             depth,
             name: String::new(),
-            kind: "omitted".to_owned(),
+            kind: "omitted",
             omitted_entries: Some(omitted),
         });
-        if let Some(child) = node.children.values().next_back() {
-            render_node(child, depth, child_limit, lines, limits);
+        if let Some((name, child)) = node.children.last_key_value() {
+            render_node(name, child, depth, child_limit, lines);
         }
-        limits.directories += 1;
-        limits.entries += omitted;
         return;
     }
 
-    for child in node.children.values() {
-        render_node(child, depth, child_limit, lines, limits);
+    for (name, child) in &node.children {
+        render_node(name, child, depth, child_limit, lines);
     }
 }
 
 fn render_node(
+    name: &str,
     node: &DirectoryNode,
     depth: usize,
     child_limit: usize,
     lines: &mut Vec<WorkspaceDirectoryTreeLine>,
-    limits: &mut TreeLimits,
 ) {
     lines.push(WorkspaceDirectoryTreeLine {
         depth,
-        name: node.name.clone(),
-        kind: node.kind.clone(),
+        name: name.to_owned(),
+        kind: node.kind,
         omitted_entries: None,
     });
     if node.kind == "directory" {
-        render_children(node, depth + 1, false, child_limit, lines, limits);
+        render_children(node, depth + 1, child_limit, lines);
     }
 }

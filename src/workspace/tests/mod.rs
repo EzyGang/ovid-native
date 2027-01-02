@@ -43,7 +43,7 @@ fn workspace_classifies_bounded_content() {
     let prefix = read_content(&path, 4, &control).expect("prefix");
     let complete = read_content(&path, 10, &control).expect("complete");
 
-    assert_eq!(prefix.searched_bytes, 4);
+    assert_eq!(prefix.bytes, b"abc\0");
     assert_eq!(prefix.total_bytes, 7);
     assert!(!prefix.complete);
     assert!(prefix.binary);

@@ -1,4 +1,3 @@
-import asyncio
 from pathlib import Path
 
 from ovid_core.agents import AgentDefinition, AgentFactory
@@ -49,7 +48,7 @@ def build_change(path: str, destination: str | None = None) -> dict[str, JsonVal
     return {'path': path, 'operation': 'move' if destination else 'update', 'destination': destination}
 
 
-def test_an_agent_run_gives_the_files_of_its_calls_and_of_its_scripts(tmp_path: Path) -> None:
+async def test_an_agent_run_gives_the_files_of_its_calls_and_of_its_scripts(tmp_path: Path) -> None:
     for name in ('read.txt', 'both.txt'):
         (tmp_path / name).write_text('one\n')
     model = ScriptedModel(
@@ -59,28 +58,24 @@ def test_an_agent_run_gives_the_files_of_its_calls_and_of_its_scripts(tmp_path: 
         ('run_code', {'code': "write(path='failed.txt', content='x')\n1 / 0"}),
         'Done.',
     )
-    workspace = NativeWorkspaceSession(root=tmp_path)
-    definition = AgentDefinition[None, str](
-        model=ModelRef(name='main'),
-        deps_type=type(None),
-        output_type=str,
-        capabilities=(
-            ReadCapability(),
-            WorkspaceFilesCapability(),
-            ProviderCapability(id='code', config=CodeModeCapabilityConfig(tools='no_approval')),
-        ),
-        services=AgentServices((create_workspace_binding(workspace),)),
-        tool_approval=ToolApproval(required=False),
-    )
+    async with NativeWorkspaceSession(root=tmp_path) as workspace:
+        definition = AgentDefinition[None, str](
+            model=ModelRef(name='main'),
+            deps_type=type(None),
+            output_type=str,
+            capabilities=(
+                ReadCapability(),
+                WorkspaceFilesCapability(),
+                ProviderCapability(id='code', config=CodeModeCapabilityConfig(tools='no_approval')),
+            ),
+            services=AgentServices((create_workspace_binding(workspace),)),
+            tool_approval=ToolApproval(required=False),
+        )
 
-    async def run() -> FileUse:
         config = OvidConfig(models={'main': ModelConfig(provider='test', model='scripted')})
         agent = await AgentFactory(config=config, model_factory=model).build(definition)
         result = await agent.run('Go.', deps=None)
-        await workspace.close()
-        return collect_file_use(result.messages)
-
-    use = asyncio.run(run())
+    use = collect_file_use(result.messages)
 
     assert (tmp_path / 'failed.txt').read_text() == 'x'
     assert use == FileUse(read_paths=('both.txt', 'read.txt'), changed_paths=('both.txt', 'failed.txt', 'script.txt'))

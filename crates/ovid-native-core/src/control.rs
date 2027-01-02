@@ -31,9 +31,7 @@ impl Cancellation {
     /// Returns a flag that is not cancelled.
     #[must_use]
     pub fn new() -> Self {
-        Self {
-            cancelled: Arc::new(AtomicBool::new(false)),
-        }
+        Self::default()
     }
 
     /// Cancels the flag for every clone.

@@ -3,6 +3,7 @@ import ctypes
 import os
 import re
 import shlex
+import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterable
@@ -13,9 +14,13 @@ from ovid_native.workspace.operations import WorkspaceOperation
 from ovid_native.workspace.service import NativeWorkspaceSession
 
 
-def build_python_command(script: str, *options: str) -> str:
-    """Build a command that also runs on Windows, where `cat` and `sleep` can be missing."""
-    return shlex.join((sys.executable, *options, '-c', script))
+def build_python_command(script: str, *options: str, pty: bool = False) -> str:
+    """Build a command that also runs on Windows, where `cat` and `sleep` can be missing.
+
+    A job on a pseudoterminal runs through `cmd.exe` there, which has other quotes than the embedded shell.
+    """
+    join = subprocess.list2cmdline if pty and sys.platform == 'win32' else shlex.join
+    return join((sys.executable, *options, '-c', script))
 
 
 def create_command_session(root: Path, *, state_dir: Path | None = None) -> NativeWorkspaceSession:

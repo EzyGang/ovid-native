@@ -30,9 +30,7 @@ pub(crate) struct ReapReport {
 /// every other file. A record from another boot, a malformed record, and a process whose
 /// identity does not match are never signalled.
 pub(crate) fn reap_orphans(workspace: &Workspace) -> Result<ReapReport, CommandError> {
-    workspace
-        .ensure_open()
-        .map_err(CommandError::from_workspace)?;
+    workspace.ensure_open()?;
     let mut report = ReapReport::default();
     let Some(state_dir) = workspace.state_dir() else {
         return Ok(report);

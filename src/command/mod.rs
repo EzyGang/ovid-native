@@ -39,9 +39,7 @@ pub(crate) fn execute(
     request: CommandRequest,
 ) -> Result<CommandResult, CommandError> {
     request.validate()?;
-    workspace
-        .ensure_open()
-        .map_err(CommandError::from_workspace)?;
+    workspace.ensure_open()?;
     let cwd = resolve_cwd(workspace.root(), request.cwd.as_deref())?;
     let started = Instant::now();
     let finished = run(request, cwd, workspace.state_dir());

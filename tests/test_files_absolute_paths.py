@@ -1,4 +1,3 @@
-import asyncio
 from pathlib import Path
 
 import pytest
@@ -23,15 +22,14 @@ from ovid_native.workspace.service import NativeWorkspaceSession
 
 
 @pytest.mark.parametrize('form', ['configured', 'canonical'])
-def test_file_tools_accept_absolute_paths_inside_either_root_form(tmp_path: Path, form: str) -> None:
+async def test_file_tools_accept_absolute_paths_inside_either_root_form(tmp_path: Path, form: str) -> None:
     real = tmp_path / 'real'
     real.mkdir()
     link = tmp_path / 'link'
     link.symlink_to(real, target_is_directory=True)
     base = link if form == 'configured' else real.resolve()
 
-    async def run() -> None:
-        workspace = NativeWorkspaceSession(root=link, edit_mode='hashline')
+    async with NativeWorkspaceSession(root=link, edit_mode='hashline') as workspace:
         created = await workspace.files.write_file(WorkspaceWriteRequest(path=f'{base}/new.txt', content='one\ntwo\n'))
         observed = await workspace.files.read_file(WorkspaceFileReadRequest(path=f'{base}/new.txt'))
         assert observed.observation is not None
@@ -47,13 +45,10 @@ def test_file_tools_accept_absolute_paths_inside_either_root_form(tmp_path: Path
         assert created.changes[0].path == observed.path == 'new.txt'
         assert (real / 'new.txt').read_text() == 'one\nTWO\n'
         assert [match.path for match in found.matches] == ['new.txt']
-        await workspace.close()
-
-    asyncio.run(run())
 
 
 @pytest.mark.parametrize('form', ['direct', 'symlinked'])
-def test_file_tools_edit_files_outside_the_root_only_after_a_read(tmp_path: Path, form: str) -> None:
+async def test_file_tools_edit_files_outside_the_root_only_after_a_read(tmp_path: Path, form: str) -> None:
     root, outside = _create_root_and_outside(tmp_path)
     base = outside
     if form == 'symlinked':
@@ -62,8 +57,7 @@ def test_file_tools_edit_files_outside_the_root_only_after_a_read(tmp_path: Path
     notes = f'{base.as_posix()}/notes.txt'
     (outside / 'notes.txt').write_text('one\ntwo\n')
 
-    async def run() -> None:
-        workspace = NativeWorkspaceSession(root=root, edit_mode='hashline')
+    async with NativeWorkspaceSession(root=root, edit_mode='hashline') as workspace:
         events: list[WorkspaceChangeEvent] = []
         workspace.change_events.subscribe(events.append)
         created = await workspace.files.write_file(
@@ -89,12 +83,9 @@ def test_file_tools_edit_files_outside_the_root_only_after_a_read(tmp_path: Path
         assert (outside / 'created.txt').read_text() == 'new\n'
         assert (outside / 'notes.txt').read_text() == 'one\nTWO\n4\n'
         assert events == []
-        await workspace.close()
-
-    asyncio.run(run())
 
 
-def test_reads_reach_text_bytes_and_directories_outside_the_root(tmp_path: Path, mocker: MockerFixture) -> None:
+async def test_reads_reach_text_bytes_and_directories_outside_the_root(tmp_path: Path, mocker: MockerFixture) -> None:
     root, outside = _create_root_and_outside(tmp_path)
     (outside / 'sub').mkdir()
     (outside / 'sub' / 'b.txt').write_text('b\n')
@@ -102,8 +93,7 @@ def test_reads_reach_text_bytes_and_directories_outside_the_root(tmp_path: Path,
     (outside / 'a.pdf').write_bytes(b'%PDF-1.7\n')
     base = outside.as_posix()
 
-    async def run() -> None:
-        workspace = NativeWorkspaceSession(root=root, edit_mode='hashline')
+    async with NativeWorkspaceSession(root=root, edit_mode='hashline') as workspace:
         read = create_core_read(workspace)
         handler = WorkspaceFileSchemeHandler(provider=workspace.files, state=workspace.edit_mode)
         text, _ = await read(f'{base}/guide.txt')
@@ -122,18 +112,14 @@ def test_reads_reach_text_bytes_and_directories_outside_the_root(tmp_path: Path,
             f'{base}/sub/b.txt',
         ]
         assert (source.name, await source.read()) == (f'{base}/a.pdf', b'%PDF-1.7\n')
-        await workspace.close()
-
-    asyncio.run(run())
 
 
-def test_moves_across_the_root_publish_only_the_workspace_side(tmp_path: Path) -> None:
+async def test_moves_across_the_root_publish_only_the_workspace_side(tmp_path: Path) -> None:
     root, outside = _create_root_and_outside(tmp_path)
     (root / 'inside.txt').write_text('inside\n')
     moved = f'{outside.as_posix()}/moved.txt'
 
-    async def run() -> None:
-        workspace = NativeWorkspaceSession(root=root, edit_mode='hashline')
+    async with NativeWorkspaceSession(root=root, edit_mode='hashline') as workspace:
         events: list[WorkspaceChangeEvent] = []
         workspace.change_events.subscribe(events.append)
         observed = await workspace.files.read_file(WorkspaceFileReadRequest(path='inside.txt'))
@@ -151,9 +137,6 @@ def test_moves_across_the_root_publish_only_the_workspace_side(tmp_path: Path) -
             ('back.txt', 'create', None),
         ]
         assert (root / 'back.txt').read_text() == 'inside\n'
-        await workspace.close()
-
-    asyncio.run(run())
 
 
 def _create_root_and_outside(tmp_path: Path) -> tuple[Path, Path]:
@@ -164,17 +147,13 @@ def _create_root_and_outside(tmp_path: Path) -> tuple[Path, Path]:
     return root, outside
 
 
-def test_create_makes_nested_folders_outside_the_root(tmp_path: Path) -> None:
+async def test_create_makes_nested_folders_outside_the_root(tmp_path: Path) -> None:
     root = tmp_path / 'root'
     root.mkdir()
     target = tmp_path / 'mock' / 'server' / 'server.mjs'
 
-    async def run() -> None:
-        workspace = NativeWorkspaceSession(root=root)
+    async with NativeWorkspaceSession(root=root) as workspace:
         await workspace.files.write_file(WorkspaceWriteRequest(path=str(target), content='export {}\n'))
-        await workspace.close()
-
-    asyncio.run(run())
     assert target.read_text() == 'export {}\n'
 
 

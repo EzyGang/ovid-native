@@ -1,11 +1,9 @@
-import asyncio
-import shlex
-import sys
 from datetime import timedelta
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from command_support import build_python_command
 from ovid_core.artifacts import Artifact, FileArtifactStore
 from ovid_core.identifiers import ConversationId
 from ovid_core.services import AgentServices
@@ -25,14 +23,13 @@ from ovid_native.workspace.service import NativeWorkspaceSession, create_workspa
 _SCRIPT = "import sys; sys.stdout.buffer.write(b''.join(b'line %07d\\n' % index for index in range(403_300)))"
 
 
-def test_grep_tools_find_the_middle_line_of_a_command_artifact(tmp_path: Path) -> None:
-    async def run() -> None:
-        store, context = _create_store(tmp_path)
-        session = NativeWorkspaceSession(root=_create_workspace(tmp_path))
+async def test_grep_tools_find_the_middle_line_of_a_command_artifact(tmp_path: Path) -> None:
+    store, context = _create_store(tmp_path)
+    async with NativeWorkspaceSession(root=_create_workspace(tmp_path)) as session:
         artifact = await store.create_artifact(context.run.conversation_id)
         output = await session.command.execute(
             WorkspaceCommandRequest(
-                command=f'{shlex.quote(sys.executable)} -c {shlex.quote(_SCRIPT)}',
+                command=build_python_command(_SCRIPT),
                 max_output_bytes=24_576,
                 max_head_bytes=8_192,
                 artifact_path=str(artifact.path),
@@ -54,23 +51,19 @@ def test_grep_tools_find_the_middle_line_of_a_command_artifact(tmp_path: Path) -
         session.edit_mode.set(EditMode.HASHLINE)
         (hashline_grep,) = await _get_source_tools(SearchCapability[None](artifacts=store), session)
         hashline = await hashline_grep.execute(context, _build_grep_arguments('line 0201650', artifact.address))
-        await session.close()
 
-        assert output.artifact_bytes > 5 * 1024 * 1024
-        for result, line in ((searched, 201_651), (fff_searched, 201_651), (fff_multi_searched, 201_652)):
-            (file,) = result.content['result']['files']
-            assert file['path'] == artifact.address
-            assert file['matches'][0]['range']['start']['line'] == line
-            assert file['coverage']['complete']
-        assert cast(str, hashline.content).startswith(f'[{artifact.address}]\n201651:line 0201650')
-
-    asyncio.run(run())
+    assert output.artifact_bytes > 5 * 1024 * 1024
+    for result, line in ((searched, 201_651), (fff_searched, 201_651), (fff_multi_searched, 201_652)):
+        (file,) = result.content['result']['files']
+        assert file['path'] == artifact.address
+        assert file['matches'][0]['range']['start']['line'] == line
+        assert file['coverage']['complete']
+    assert cast(str, hashline.content).startswith(f'[{artifact.address}]\n201651:line 0201650')
 
 
-def test_grep_tools_reject_unknown_foreign_and_mixed_artifact_entries(tmp_path: Path) -> None:
-    async def run() -> None:
-        store, context = _create_store(tmp_path)
-        session = NativeWorkspaceSession(root=_create_workspace(tmp_path))
+async def test_grep_tools_reject_unknown_foreign_and_mixed_artifact_entries(tmp_path: Path) -> None:
+    store, context = _create_store(tmp_path)
+    async with NativeWorkspaceSession(root=_create_workspace(tmp_path)) as session:
         foreign = await _write_artifact(store, ConversationId.new())
         own = await _write_artifact(store, context.run.conversation_id)
         (grep,) = await _get_source_tools(SearchCapability[None](artifacts=store), session)
@@ -87,15 +80,11 @@ def test_grep_tools_reject_unknown_foreign_and_mixed_artifact_entries(tmp_path: 
                 context,
                 FffMultiGrepToolRequest(patterns=('needle',), constraints=FffConstraints(include=('src', own.address))),
             )
-        await session.close()
-
-    asyncio.run(run())
 
 
-def test_grep_tools_without_artifacts_keep_their_workspace_behavior(tmp_path: Path) -> None:
-    async def run() -> None:
-        store, context = _create_store(tmp_path)
-        session = NativeWorkspaceSession(root=_create_workspace(tmp_path))
+async def test_grep_tools_without_artifacts_keep_their_workspace_behavior(tmp_path: Path) -> None:
+    store, context = _create_store(tmp_path)
+    async with NativeWorkspaceSession(root=_create_workspace(tmp_path)) as session:
         artifact = await _write_artifact(store, context.run.conversation_id)
         (grep,) = await _get_source_tools(SearchCapability[None](), session)
         (fff_grep,) = await _get_source_tools(
@@ -108,32 +97,25 @@ def test_grep_tools_without_artifacts_keep_their_workspace_behavior(tmp_path: Pa
         searched = await grep.execute(context, _build_grep_arguments('needle', 'src'))
         fff_searched = await fff_grep.execute(context, _build_fff_arguments('needle', 'src'))
         unread = await fff_grep.execute(context, _build_fff_arguments('needle', artifact.address))
-        await session.close()
 
-        assert searched.content['result']['files'][0]['path'] == 'src/sample.txt'
-        assert [match['path'] for match in fff_searched.content['result']['matches']] == ['src/sample.txt']
-        assert unread.content['result']['matches'] == []
-        assert 'artifact://' not in f'{grep.description} {fff_grep.description}'
-        assert custom.description == 'Search text.'
-
-    asyncio.run(run())
+    assert searched.content['result']['files'][0]['path'] == 'src/sample.txt'
+    assert [match['path'] for match in fff_searched.content['result']['matches']] == ['src/sample.txt']
+    assert unread.content['result']['matches'] == []
+    assert 'artifact://' not in f'{grep.description} {fff_grep.description}'
+    assert custom.description == 'Search text.'
 
 
-def test_grep_tools_describe_artifact_addresses_when_artifacts_are_set(tmp_path: Path) -> None:
-    async def run() -> None:
-        store, _ = _create_store(tmp_path)
-        session = NativeWorkspaceSession(root=_create_workspace(tmp_path))
+async def test_grep_tools_describe_artifact_addresses_when_artifacts_are_set(tmp_path: Path) -> None:
+    store, _ = _create_store(tmp_path)
+    async with NativeWorkspaceSession(root=_create_workspace(tmp_path)) as session:
         tools = (
             *await _get_source_tools(SearchCapability[None](artifacts=store), session),
             *await _get_source_tools(FffCapability[None](include_find_files=False, artifacts=store), session),
         )
-        await session.close()
 
-        assert [tool.description.count('`artifact://<id>`') for tool in tools] == [1, 1, 1]
-        assert 'scan.paths' in tools[0].description
-        assert all('constraints.include' in tool.description for tool in tools[1:])
-
-    asyncio.run(run())
+    assert [tool.description.count('`artifact://<id>`') for tool in tools] == [1, 1, 1]
+    assert 'scan.paths' in tools[0].description
+    assert all('constraints.include' in tool.description for tool in tools[1:])
 
 
 def _create_store(tmp_path: Path) -> tuple[FileArtifactStore, ToolExecutionContext[None]]:

@@ -1,19 +1,11 @@
-import asyncio
 from pathlib import Path
 
 import pytest
 from ovid_core.services import AgentServiceCompatibilityError, AgentServices
 from pytest_mock import MockerFixture
+from tool_support import build_rewrite
 
-from ovid_native.ast import (
-    AstProposalNotFoundError,
-    AstProposalStaleError,
-    AstRewriteApplyRequest,
-    AstRewriteOperation,
-    AstRewritePreviewRequest,
-    AstScanOptions,
-    AstSearchRequest,
-)
+from ovid_native.ast import AstProposalNotFoundError, AstProposalStaleError, AstRewriteApplyRequest, AstSearchRequest
 from ovid_native.fff import FffCapability, FffConfigurationError, FffEngine, FffFindRequest
 from ovid_native.search import GlobRequest
 from ovid_native.workspace.builder import WorkspaceSessionBuilder
@@ -28,44 +20,45 @@ from ovid_native.workspace.service import NativeWorkspaceSession, create_workspa
 from ovid_native.workspace.stores import NativeObservationStore
 
 
-def test_session_identity_binding_and_shared_native_handle(tmp_path: Path) -> None:
+async def test_session_identity_binding_and_shared_native_handle(tmp_path: Path) -> None:
     first = NativeWorkspaceSession(root=tmp_path)
-    second = NativeWorkspaceSession(root=tmp_path)
-    binding = create_workspace_binding(first, name='project')
+    async with NativeWorkspaceSession(root=tmp_path) as second:
+        binding = create_workspace_binding(first, name='project')
 
-    assert first.id != second.id
-    assert len(first.id.root) >= 22
-    assert str(tmp_path) not in first.id.root
-    assert binding.ref == create_workspace_ref('project')
-    assert binding.identity == first.id.root
-    assert binding.features == frozenset(
-        ('files', 'command', 'command_jobs', 'observations', 'change_events', 'search', 'ast', 'fff')
-    )
-    assert first.operations == frozenset(
-        (
-            WorkspaceOperation.FILES,
-            WorkspaceOperation.COMMAND,
-            WorkspaceOperation.COMMAND_JOBS,
-            WorkspaceOperation.OBSERVATIONS,
-            WorkspaceOperation.CHANGE_EVENTS,
-            WorkspaceOperation.SEARCH,
-            WorkspaceOperation.AST,
-            WorkspaceOperation.FFF,
+        assert first.id != second.id
+        assert len(first.id.root) >= 22
+        assert str(tmp_path) not in first.id.root
+        assert binding.ref == create_workspace_ref('project')
+        assert binding.identity == first.id.root
+        assert binding.features == frozenset(
+            ('files', 'command', 'command_jobs', 'observations', 'change_events', 'search', 'ast', 'fff')
         )
-    )
-    retained_ast = first.ast
-    retained_fff = first.fff
-    assert asyncio.run(retained_fff.get_status()).state == 'new'
+        assert first.operations == frozenset(
+            (
+                WorkspaceOperation.FILES,
+                WorkspaceOperation.COMMAND,
+                WorkspaceOperation.COMMAND_JOBS,
+                WorkspaceOperation.OBSERVATIONS,
+                WorkspaceOperation.CHANGE_EVENTS,
+                WorkspaceOperation.SEARCH,
+                WorkspaceOperation.AST,
+                WorkspaceOperation.FFF,
+            )
+        )
+        retained_ast = first.ast
+        retained_fff = first.fff
+        assert (await retained_fff.get_status()).state == 'new'
 
-    asyncio.run(first.close())
-    with pytest.raises(WorkspaceClosedError):
-        asyncio.run(retained_ast.search(AstSearchRequest(pattern='print($A)')))
-    with pytest.raises(WorkspaceClosedError):
-        asyncio.run(retained_fff.get_status())
-    asyncio.run(second.close())
+        await first.close()
+        with pytest.raises(WorkspaceClosedError):
+            await retained_ast.search(AstSearchRequest(pattern='print($A)'))
+        with pytest.raises(WorkspaceClosedError):
+            await retained_fff.get_status()
 
 
-def test_builder_overrides_one_provider_and_rejects_invalid_choices(tmp_path: Path, mocker: MockerFixture) -> None:
+async def test_builder_overrides_one_provider_and_rejects_invalid_choices(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
     search = mocker.Mock()
     command = mocker.Mock()
     builder = (
@@ -80,7 +73,7 @@ def test_builder_overrides_one_provider_and_rejects_invalid_choices(tmp_path: Pa
     assert session.command_jobs is not command
     assert jobs_session.command_jobs is jobs
     assert jobs_session.command is not jobs
-    asyncio.run(jobs_session.close())
+    await jobs_session.close()
     assert session.ast is not None
     assert session.fff is not None
 
@@ -115,7 +108,7 @@ def test_builder_overrides_one_provider_and_rejects_invalid_choices(tmp_path: Pa
         configured.with_ast_provider(ast)
     with pytest.raises(WorkspaceConfigurationError, match='FFF provider'):
         configured.with_fff_provider(fff)
-    asyncio.run(configured_session.close())
+    await configured_session.close()
     with pytest.raises(WorkspaceConfigurationError, match='already built'):
         builder.build()
     with pytest.raises(WorkspaceConfigurationError):
@@ -123,7 +116,7 @@ def test_builder_overrides_one_provider_and_rejects_invalid_choices(tmp_path: Pa
     with pytest.raises(FffConfigurationError):
         FffEngine(root=tmp_path / 'missing')
 
-    asyncio.run(session.close())
+    await session.close()
 
     with pytest.raises(WorkspaceConfigurationError, match='Rootless workspace requires explicit providers'):
         WorkspaceSessionBuilder().build()
@@ -133,10 +126,9 @@ def test_builder_overrides_one_provider_and_rejects_invalid_choices(tmp_path: Pa
         WorkspaceSessionBuilder().with_search_provider(search).with_observation_store(NativeObservationStore()).build()
     rootless_search = WorkspaceSessionBuilder().with_search_provider(search).build()
     assert rootless_search.operations == frozenset((WorkspaceOperation.SEARCH,))
-    asyncio.run(rootless_search.close())
-    default_store = NativeWorkspaceSession(root=tmp_path, files_provider=mocker.Mock())
-    assert default_store.observations.session_id == default_store.id
-    asyncio.run(default_store.close())
+    await rootless_search.close()
+    async with NativeWorkspaceSession(root=tmp_path, files_provider=mocker.Mock()) as default_store:
+        assert default_store.observations.session_id == default_store.id
     rootless = (
         WorkspaceSessionBuilder()
         .with_files_provider(files_provider)
@@ -154,46 +146,37 @@ def test_builder_overrides_one_provider_and_rejects_invalid_choices(tmp_path: Pa
     )
     with pytest.raises(WorkspaceOperationUnavailableError, match='ast'):
         _ = rootless.ast
-    asyncio.run(rootless.close())
-    view = mocker.Mock()
-    view.acquire_view = mocker.Mock()
+    await rootless.close()
+    view = mocker.Mock(acquire_view=mocker.Mock())
     view_session = (
         WorkspaceSessionBuilder.create_native(root=tmp_path).with_view_provider(view).with_edit_mode('hashline').build()
     )
     assert view_session.view is view
-    asyncio.run(view_session.close())
+    await view_session.close()
     with pytest.raises(WorkspaceConfigurationError, match='requires an explicit files provider'):
         WorkspaceSessionBuilder.create_native(root=tmp_path).with_view_provider(view).with_native_ast().build()
     search_view_session = (
         WorkspaceSessionBuilder.create_native(root=tmp_path).with_view_provider(view).with_native_search().build()
     )
-    asyncio.run(search_view_session.close())
+    await search_view_session.close()
 
 
 def test_builder_validates_custom_edit_mode_names_duplicates_and_operations(
     tmp_path: Path,
     mocker: MockerFixture,
 ) -> None:
-    provider = mocker.Mock()
-    provider.id = 'example.semantic_patch'
-    provider.required_operations = frozenset((WorkspaceOperation.FILES,))
-    duplicate = mocker.Mock()
-    duplicate.id = provider.id
-    duplicate.required_operations = provider.required_operations
+    provider = mocker.Mock(id='example.semantic_patch', required_operations=frozenset((WorkspaceOperation.FILES,)))
+    duplicate = mocker.Mock(id=provider.id, required_operations=provider.required_operations)
     builder = WorkspaceSessionBuilder.create_native(root=tmp_path).with_edit_mode_provider(provider)
 
     with pytest.raises(WorkspaceConfigurationError, match='Duplicate workspace edit mode provider'):
         builder.with_edit_mode_provider(duplicate)
 
-    unnamespaced = mocker.Mock()
-    unnamespaced.id = 'semantic_patch'
-    unnamespaced.required_operations = frozenset((WorkspaceOperation.FILES,))
+    unnamespaced = mocker.Mock(id='semantic_patch', required_operations=frozenset((WorkspaceOperation.FILES,)))
     with pytest.raises(WorkspaceConfigurationError, match='globally namespaced'):
         WorkspaceSessionBuilder.create_native(root=tmp_path).with_edit_mode_provider(unnamespaced)
 
-    unavailable = mocker.Mock()
-    unavailable.id = 'example.view_patch'
-    unavailable.required_operations = frozenset((WorkspaceOperation.VIEW,))
+    unavailable = mocker.Mock(id='example.view_patch', required_operations=frozenset((WorkspaceOperation.VIEW,)))
     with pytest.raises(WorkspaceConfigurationError, match='requires unavailable operations'):
         WorkspaceSessionBuilder.create_native(root=tmp_path).with_edit_mode_provider(unavailable).build()
 
@@ -202,42 +185,41 @@ def test_builder_validates_custom_edit_mode_names_duplicates_and_operations(
     with pytest.raises(WorkspaceConfigurationError, match='globally namespaced'):
         NativeWorkspaceSession(root=tmp_path, edit_mode_providers=(unnamespaced,))
 
-    invalid = mocker.Mock()
-    invalid.id = 'example.invalid_patch'
-    invalid.required_operations = {'files'}
+    invalid = mocker.Mock(id='example.invalid_patch', required_operations={'files'})
     with pytest.raises(WorkspaceConfigurationError, match='invalid required operations'):
         NativeWorkspaceSession(root=tmp_path, edit_mode_providers=(invalid,))
 
 
-def test_close_is_idempotent_closes_native_handle_on_provider_failure(
+async def test_close_is_idempotent_closes_native_handle_on_provider_failure(
     tmp_path: Path,
     mocker: MockerFixture,
 ) -> None:
-    fff = mocker.Mock()
-    fff.start = mocker.AsyncMock()
-    fff.wait_ready = mocker.AsyncMock()
-    fff.find = mocker.AsyncMock()
-    fff.grep = mocker.AsyncMock()
-    fff.grep_multiple = mocker.AsyncMock()
-    fff.close = mocker.AsyncMock(side_effect=RuntimeError('close failed'))
+    fff = mocker.Mock(
+        start=mocker.AsyncMock(),
+        wait_ready=mocker.AsyncMock(),
+        find=mocker.AsyncMock(),
+        grep=mocker.AsyncMock(),
+        grep_multiple=mocker.AsyncMock(),
+        close=mocker.AsyncMock(side_effect=RuntimeError('close failed')),
+    )
     session = NativeWorkspaceSession(root=tmp_path, fff_provider=fff)
     search = session.search
 
     with pytest.raises(RuntimeError, match='close failed'):
-        asyncio.run(session.close())
+        await session.close()
 
-    asyncio.run(session.close())
+    await session.close()
     fff.close.assert_awaited_once()
     with pytest.raises(WorkspaceClosedError):
         _ = session.search
     with pytest.raises(WorkspaceClosedError):
-        asyncio.run(search.glob(GlobRequest(patterns=('.',))))
+        await search.glob(GlobRequest(patterns=('.',)))
 
 
 def test_capability_rejects_workspace_without_required_operation(mocker: MockerFixture) -> None:
-    session = mocker.Mock()
-    session.id = WorkspaceSessionId('opaque-session-id-123456789')
-    session.features = frozenset((WorkspaceOperation.SEARCH.value,))
+    session = mocker.Mock(
+        id=WorkspaceSessionId('opaque-session-id-123456789'), features=frozenset((WorkspaceOperation.SEARCH.value,))
+    )
     services = AgentServices((create_workspace_binding(session),))
 
     with pytest.raises(AgentServiceCompatibilityError, match='unavailable operations'):
@@ -245,9 +227,9 @@ def test_capability_rejects_workspace_without_required_operation(mocker: MockerF
 
 
 def test_glob_only_fff_capability_requires_search_only(mocker: MockerFixture) -> None:
-    session = mocker.Mock()
-    session.id = WorkspaceSessionId('opaque-session-id-123456789')
-    session.features = frozenset((WorkspaceOperation.SEARCH.value,))
+    session = mocker.Mock(
+        id=WorkspaceSessionId('opaque-session-id-123456789'), features=frozenset((WorkspaceOperation.SEARCH.value,))
+    )
     services = AgentServices((create_workspace_binding(session),))
 
     capability = FffCapability[None](
@@ -260,25 +242,16 @@ def test_glob_only_fff_capability_requires_search_only(mocker: MockerFixture) ->
     assert [tool.id for tool in capability.contributions.tools] == ['ovid_native.fff.glob']
 
 
-def test_ast_proposals_are_scoped_to_one_session(tmp_path: Path) -> None:
-    async def run() -> None:
-        source = tmp_path / 'sample.py'
-        source.write_text('print(1)\n')
-        first = NativeWorkspaceSession(root=tmp_path)
-        second = NativeWorkspaceSession(root=tmp_path)
+async def test_ast_proposals_are_scoped_to_one_session(tmp_path: Path) -> None:
+    source = tmp_path / 'sample.py'
+    source.write_text('print(1)\n')
+    first = NativeWorkspaceSession(root=tmp_path)
+    async with NativeWorkspaceSession(root=tmp_path) as second:
         preview = await first.ast.preview_rewrite(
-            AstRewritePreviewRequest(
-                operations=(AstRewriteOperation(pattern='print($A)', replacement='logger.info($A)'),),
-                scan=AstScanOptions(paths=('sample.py',)),
-                language='python',
-            )
+            build_rewrite('print($A)', 'logger.info($A)', 'sample.py', language='python')
         )
         stale = await first.ast.preview_rewrite(
-            AstRewritePreviewRequest(
-                operations=(AstRewriteOperation(pattern='print($A)', replacement='logger.debug($A)'),),
-                scan=AstScanOptions(paths=('sample.py',)),
-                language='python',
-            )
+            build_rewrite('print($A)', 'logger.debug($A)', 'sample.py', language='python')
         )
         await first.fff.wait_ready(timeout_seconds=10.0)
         await first.fff.find(FffFindRequest(query='sample'))
@@ -292,6 +265,3 @@ def test_ast_proposals_are_scoped_to_one_session(tmp_path: Path) -> None:
         await first.fff.find(FffFindRequest(query='sample'))
         assert source.read_text() == 'logger.info(1)\n'
         await first.close()
-        await second.close()
-
-    asyncio.run(run())

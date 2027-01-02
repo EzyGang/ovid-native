@@ -1,11 +1,10 @@
 use std::collections::HashMap;
-
-use ast_grep_core::Pattern;
+use std::collections::hash_map::Entry;
 
 use crate::ast::{
     AstError,
     matches::build_match,
-    source::{Selection, select},
+    source::{Selection, compile_pattern, select},
     types::{Issue, SearchRequest, SearchResult},
 };
 use crate::line_index::LineIndex;
@@ -32,26 +31,17 @@ pub(crate) fn search(
     } = select(root, &request.scope)?;
     let mut patterns = HashMap::new();
     for (_, language) in &files {
-        patterns.entry(*language).or_insert_with(|| {
-            Pattern::try_new(&request.pattern, *language)
-                .map(|pattern| pattern.with_strictness(strictness.clone()))
-        });
+        if let Entry::Vacant(entry) = patterns.entry(*language) {
+            entry.insert(compile_pattern(&request.pattern, *language, &strictness)?);
+        }
     }
-    let patterns = patterns
-        .into_iter()
-        .map(|(language, result)| {
-            result
-                .map(|pattern| (language, pattern))
-                .map_err(|error| AstError::Pattern(error.to_string()))
-        })
-        .collect::<Result<HashMap<_, _>, _>>()?;
 
     let mut matches = Vec::new();
     let mut total_matches = 0;
     let mut files_with_matches = 0;
     let mut limit_reached = false;
 
-    'files: for (candidate, language) in files {
+    for (candidate, language) in files {
         let Some(tree) = reader.read(&candidate, language)? else {
             continue;
         };
@@ -65,13 +55,13 @@ pub(crate) fn search(
             }
             if total_matches == request.scope.limits.max_matches {
                 limit_reached = true;
-                reader
-                    .issues
-                    .push(build_limit_issue(request.scope.limits.max_matches));
-                if total_matches > before_file {
-                    files_with_matches += 1;
-                }
-                break 'files;
+                reader.issues.push(Issue {
+                    path: None,
+                    language: None,
+                    kind: "limit_reached",
+                    message: format!("search stopped at the {total_matches} match limit"),
+                });
+                break;
             }
             if total_matches >= request.offset && matches.len() < request.limit {
                 matches.push(build_match(
@@ -88,6 +78,9 @@ pub(crate) fn search(
         if total_matches > before_file {
             files_with_matches += 1;
         }
+        if limit_reached {
+            break;
+        }
     }
     let truncated = limit_reached || total_matches.saturating_sub(request.offset) > matches.len();
     Ok(SearchResult {
@@ -99,13 +92,4 @@ pub(crate) fn search(
         truncated,
         issues: reader.issues,
     })
-}
-
-fn build_limit_issue(max_matches: usize) -> Issue {
-    Issue {
-        path: None,
-        language: None,
-        kind: "limit_reached",
-        message: format!("search stopped at the {max_matches} match limit"),
-    }
 }

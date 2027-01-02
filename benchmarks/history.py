@@ -26,12 +26,8 @@ class Environment:
     git_commit: str
     git_dirty: bool
     build_profile: str
-    system: str
     os_version: str
-    architecture: str
     cpu_model: str
-    python_implementation: str
-    python_version: str
     python_compiler: str
     rustc_version: str
     machine_key: str
@@ -55,15 +51,12 @@ class Environment:
 
 
 def detect_environment(build_profile: str) -> Environment:
-    package_version = importlib.metadata.version('ovid-native')
-    git_commit = _run_command(['git', 'rev-parse', 'HEAD'], fallback='unknown')
-    git_dirty = bool(_run_command(['git', 'status', '--porcelain'], fallback='dirty'))
+    version = sys.version_info
     system = platform.system().casefold()
     os_version = platform.release()
     architecture = platform.machine().casefold()
     cpu_model = _get_cpu_model()
     python_implementation = platform.python_implementation().casefold()
-    python_version = f'{sys.version_info.major}.{sys.version_info.minor}'
     python_compiler = platform.python_compiler()
     rustc_version = _run_command(['rustc', '--version'], fallback='unknown-rustc')
     fingerprint = '|'.join(
@@ -73,7 +66,7 @@ def detect_environment(build_profile: str) -> Environment:
             architecture,
             cpu_model,
             python_implementation,
-            python_version,
+            f'{version.major}.{version.minor}',
             python_compiler,
             rustc_version,
         )
@@ -84,29 +77,21 @@ def detect_environment(build_profile: str) -> Environment:
             _slugify(system),
             _slugify(architecture),
             _slugify(cpu_model)[:32],
-            f'{_slugify(python_implementation)}{sys.version_info.major}{sys.version_info.minor}',
+            f'{_slugify(python_implementation)}{version.major}{version.minor}',
         )
     )
 
     return Environment(
-        package_version=package_version,
-        git_commit=git_commit,
-        git_dirty=git_dirty,
+        package_version=importlib.metadata.version('ovid-native'),
+        git_commit=_run_command(['git', 'rev-parse', 'HEAD'], fallback='unknown'),
+        git_dirty=bool(_run_command(['git', 'status', '--porcelain'], fallback='dirty')),
         build_profile=build_profile,
-        system=system,
         os_version=os_version,
-        architecture=architecture,
         cpu_model=cpu_model,
-        python_implementation=python_implementation,
-        python_version=python_version,
         python_compiler=python_compiler,
         rustc_version=rustc_version,
         machine_key=f'{prefix}-{digest}',
     )
-
-
-def get_result_path(version: str, current: Environment) -> Path:
-    return DATA_ROOT / f'v{SUITE_VERSION}' / version / f'{current.machine_key}.json'
 
 
 def validate_recording(version: str, current: Environment, *, allow_dirty: bool) -> Path:
@@ -119,7 +104,7 @@ def validate_recording(version: str, current: Environment, *, allow_dirty: bool)
     if current.git_dirty and not allow_dirty:
         raise RuntimeError('Recorded benchmarks require a clean worktree; pass --allow-dirty for investigation')
 
-    destination = get_result_path(version, current)
+    destination = DATA_ROOT / f'v{SUITE_VERSION}' / version / f'{current.machine_key}.json'
     if destination.exists():
         raise RuntimeError(f'Benchmark result already exists: {destination}')
     destination.parent.mkdir(parents=True, exist_ok=True)

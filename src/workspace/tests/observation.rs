@@ -1,11 +1,11 @@
 use crate::workspace::tests::create_workspace;
-use crate::workspace::{WorkspaceError, line_hash::compute_short_line_hash, observe_source_lines};
+use crate::workspace::{WorkspaceError, line_hash::format_line_hash, observe_source_lines};
 
 #[test]
 fn short_line_hash_matches_xxh32_reference_low_bytes() {
-    assert_eq!(compute_short_line_hash(b""), 0x05);
-    assert_eq!(compute_short_line_hash(b"a"), 0x56);
-    assert_eq!(compute_short_line_hash(b"hello"), 0xf9);
+    assert_eq!(format_line_hash(""), "05");
+    assert_eq!(format_line_hash("a"), "56");
+    assert_eq!(format_line_hash("hello"), "F9");
 }
 
 #[test]

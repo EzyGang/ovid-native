@@ -1,4 +1,3 @@
-import asyncio
 from hashlib import sha256
 from pathlib import Path
 from typing import cast
@@ -40,10 +39,9 @@ def get_metadata(result: ToolResult) -> JsonValue:
 
 
 @pytest.mark.parametrize('mode', ['hashline', 'replace'])
-def test_read_and_source_tools_persist_full_receipts(tmp_path: Path, mode: str) -> None:
-    async def run() -> list[JsonValue]:
-        (tmp_path / 'source.py').write_text(_SOURCE)
-        workspace = NativeWorkspaceSession(root=tmp_path, edit_mode=mode)
+async def test_read_and_source_tools_persist_full_receipts(tmp_path: Path, mode: str) -> None:
+    (tmp_path / 'source.py').write_text(_SOURCE)
+    async with NativeWorkspaceSession(root=tmp_path, edit_mode=mode) as workspace:
         presenter = create_presenter(workspace)
         await workspace.fff.start()
         await workspace.fff.wait_ready(timeout_seconds=10.0)
@@ -62,10 +60,7 @@ def test_read_and_source_tools_persist_full_receipts(tmp_path: Path, mode: str) 
                 build_context(), AstSearchRequest(pattern='print($A)')
             ),
         ]
-        await workspace.close()
-        return [get_metadata(result) for result in results]
-
-    for value in asyncio.run(run()):
+    for value in [get_metadata(result) for result in results]:
         assert collect_receipts_from_tool_results([value]) == (
             WorkspaceRehydrationRequest(
                 path='source.py',
@@ -76,20 +71,18 @@ def test_read_and_source_tools_persist_full_receipts(tmp_path: Path, mode: str) 
         )
 
 
-def test_edit_results_persist_post_edit_receipts(tmp_path: Path) -> None:
-    async def run() -> JsonValue:
-        (tmp_path / 'source.txt').write_text('one\ntwo\n')
-        workspace = NativeWorkspaceSession(root=tmp_path, edit_mode='hashline')
+async def test_edit_results_persist_post_edit_receipts(tmp_path: Path) -> None:
+    (tmp_path / 'source.txt').write_text('one\ntwo\n')
+    async with NativeWorkspaceSession(root=tmp_path, edit_mode='hashline') as workspace:
         content, read = await create_core_read(workspace)('source.txt; source.txt:1')
         header, first = content.splitlines()[:2]
         locator = first.split('|', maxsplit=1)[0]
         patch = f'*** Begin Patch\n{header}\nPUT {locator}.={locator}:\n+changed\n*** End Patch\n'
         edit = await workspace.files.apply_hashline(HashlineEditRequest(input=patch))
-        await workspace.close()
-        assert len(collect_receipts_from_tool_results([read])) == 2
-        return get_metadata(build_tool_edit_result(edit, capture_source_presentation('hashline', 1)))
-
-    (request,) = collect_receipts_from_tool_results([asyncio.run(run())])
+    assert len(collect_receipts_from_tool_results([read])) == 2
+    (request,) = collect_receipts_from_tool_results(
+        [get_metadata(build_tool_edit_result(edit, capture_source_presentation('hashline', 1)))]
+    )
 
     assert request.path == 'source.txt'
     assert request.content_sha256 == sha256(b'changed\ntwo\n').hexdigest()
@@ -113,7 +106,7 @@ def test_extraction_ignores_old_and_malformed_metadata() -> None:
     assert request.complete_presentation is True
 
 
-def test_capability_restores_the_receipts_of_each_conversation_once_per_session(mocker: MockerFixture) -> None:
+async def test_capability_restores_the_receipts_of_each_conversation_once_per_session(mocker: MockerFixture) -> None:
     requests = {path: _build_request(path, path) for path in ('read.py', 'envelope.py', 'edit.py')}
     stored = {path: {'observations': [request.model_dump(mode='json')]} for path, request in requests.items()}
     first, second, empty = ConversationId.new(), ConversationId.new(), ConversationId.new()
@@ -136,18 +129,15 @@ def test_capability_restores_the_receipts_of_each_conversation_once_per_session(
     workspace = mocker.Mock()
     workspace.observations.rehydrate = mocker.AsyncMock()
 
-    async def run() -> None:
-        capability = build_observation_rehydration(cast(WorkspaceSession, workspace))
-        for conversation_id, history in (
-            (first, first_history),
-            (first, first_history),
-            (second, second_history),
-            (empty, (_build_history(UserPromptPart(content='Continue.')),)),
-        ):
-            context = build_context(conversation_id).run
-            assert await capability.processor(context, history) is history
-
-    asyncio.run(run())
+    capability = build_observation_rehydration(cast(WorkspaceSession, workspace))
+    for conversation_id, history in (
+        (first, first_history),
+        (first, first_history),
+        (second, second_history),
+        (empty, (_build_history(UserPromptPart(content='Continue.')),)),
+    ):
+        context = build_context(conversation_id).run
+        assert await capability.processor(context, history) is history
 
     assert [awaited.args for awaited in workspace.observations.rehydrate.await_args_list] == [
         ((requests['read.py'], requests['envelope.py']),),
@@ -155,12 +145,13 @@ def test_capability_restores_the_receipts_of_each_conversation_once_per_session(
     ]
 
 
-def test_provider_rehydration_verifies_digests_and_retention(tmp_path: Path, mocker: MockerFixture) -> None:
-    async def run() -> tuple[WorkspaceRehydrationReport, WorkspaceRehydrationReport]:
-        for index in range(257):
-            (tmp_path / f'{index}.txt').write_text(f'{index}\n')
-        (tmp_path / 'large.txt').write_text('x' * 128)
-        workspace = NativeWorkspaceSession(root=tmp_path, policy=WorkspacePolicy(max_observation_file_bytes=64))
+async def test_provider_rehydration_verifies_digests_and_retention(tmp_path: Path, mocker: MockerFixture) -> None:
+    for index in range(257):
+        (tmp_path / f'{index}.txt').write_text(f'{index}\n')
+    (tmp_path / 'large.txt').write_text('x' * 128)
+    async with NativeWorkspaceSession(
+        root=tmp_path, policy=WorkspacePolicy(max_observation_file_bytes=64)
+    ) as workspace:
         service = ProviderWorkspaceObservationService(workspace.files, session_id=WorkspaceSessionId('outer'))
         requests = [_build_request(f'{index}.txt', f'{index}\n') for index in range(257)]
         stale = [
@@ -173,10 +164,6 @@ def test_provider_rehydration_verifies_digests_and_retention(tmp_path: Path, moc
         retained = await service.rehydrate([requests[256], *stale, requests[0], *requests[:256]])
         mocker.patch.object(service, '_record', side_effect=WorkspaceObservationCollisionError('ambiguous'))
         collided = await service.rehydrate([requests[0]])
-        await workspace.close()
-        return retained, collided
-
-    retained, collided = asyncio.run(run())
 
     assert retained == WorkspaceRehydrationReport(restored=257, stale=4, skipped=1)
     assert collided == WorkspaceRehydrationReport(restored=0, stale=1, skipped=0)
