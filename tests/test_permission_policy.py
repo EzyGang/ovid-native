@@ -1,6 +1,5 @@
 """The decisions of a permission policy on the commands that this package reads."""
 
-import asyncio
 from pathlib import Path
 
 import pytest
@@ -20,7 +19,7 @@ RULES = (
 )
 
 
-def decide(
+async def decide(
     root: Path,
     command: str,
     *,
@@ -35,7 +34,7 @@ def decide(
         call=ToolCall(
             tool_name='shell', tool_call_id='1', arguments=arguments.model_dump(), source='ovid', capability_id=None
         ),
-        access=asyncio.run(describe_shell_call(arguments)),
+        access=await describe_shell_call(arguments),
         conversation_id=ConversationId.new(),
     )
     decision = policy.decide(request, grants)
@@ -71,12 +70,12 @@ def decide(
         ('cat "$F"', {'env': {'F': 'secret/key'}}, 'ask'),
     ),
 )
-def test_a_deny_rule_and_a_restricted_folder_decide_in_yolo_mode(
+async def test_a_deny_rule_and_a_restricted_folder_decide_in_yolo_mode(
     tmp_path: Path, command: str, fields: dict[str, JsonValue], answer: str
 ) -> None:
     (tmp_path / 'secret').mkdir()
 
-    assert decide(tmp_path, command, **fields) == answer
+    assert await decide(tmp_path, command, **fields) == answer
 
 
 @pytest.mark.parametrize(
@@ -93,7 +92,7 @@ def test_a_deny_rule_and_a_restricted_folder_decide_in_yolo_mode(
         ('cd "$DIR" && html', {}, 'ask'),
     ),
 )
-def test_a_grant_and_an_allow_rule_use_the_folder_of_each_command(
+async def test_a_grant_and_an_allow_rule_use_the_folder_of_each_command(
     tmp_path: Path, command: str, fields: dict[str, JsonValue], answer: str
 ) -> None:
     root, outside = tmp_path / 'workspace', tmp_path / 'outside'
@@ -106,4 +105,6 @@ def test_a_grant_and_an_allow_rule_use_the_folder_of_each_command(
     )
     grants = frozenset({('shell', 'make'), ('shell', f'cd {outside}')})
 
-    assert decide(root, command.format(outside=outside), mode='ask', rules=rules, grants=grants, **fields) == answer
+    assert (
+        await decide(root, command.format(outside=outside), mode='ask', rules=rules, grants=grants, **fields) == answer
+    )

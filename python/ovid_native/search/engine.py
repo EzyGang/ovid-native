@@ -31,21 +31,14 @@ _ERROR_TRANSLATOR = NativeErrorTranslator(
 
 class SearchEngine:
     def __init__(self, *, root: Path, limits: SearchLimits | None = None) -> None:
-        workspace = create_native_workspace(root, error=SearchConfigurationError)
-
-        self._workspace = workspace
+        self._workspace = create_native_workspace(root, error=SearchConfigurationError)
         self._limits = limits if limits is not None else SearchLimits()
 
     @classmethod
-    def _create_from_workspace(
-        cls,
-        workspace: _native.NativeWorkspace,
-        *,
-        limits: SearchLimits | None = None,
-    ) -> Self:
+    def _create_from_workspace(cls, workspace: _native.NativeWorkspace) -> Self:
         engine = cls.__new__(cls)
         engine._workspace = workspace
-        engine._limits = limits if limits is not None else SearchLimits()
+        engine._limits = SearchLimits()
         return engine
 
     async def glob(self, request: GlobRequest) -> GlobResult:

@@ -6,7 +6,7 @@ use ovid_native_core::{LineRange, NormalizedText, Workspace, compute_sha256};
 use crate::files::line_endings::LineEndings;
 use crate::files::text_similarity::find_similar_window;
 use crate::files::{EditPolicy, MutationContext};
-use crate::workspace::change::{LandedChange, build_edit_result, record_change};
+use crate::workspace::change::{LandedChange, build_single_change_result};
 use crate::workspace::workflows::{carry_observation, load_current};
 use crate::workspace::{EditResult, WorkspaceError, compute_file_diff, replace_path_atomically};
 
@@ -80,11 +80,10 @@ pub(crate) fn replace_text(
         diff: Some(compute_file_diff(&current.source, &text.source)),
         text: Some(text),
     };
-    let (change, post) = record_change(workspace, &context.policy, landed)?;
     Ok(EditResult {
         matching_strategy: Some(strategy),
         confidence: Some(confidence),
-        ..build_edit_result(context, vec![change], post.into_iter().collect())
+        ..build_single_change_result(workspace, context, landed)?
     })
 }
 
@@ -131,9 +130,7 @@ fn find_fuzzy_match(
     if !policy.allow_fuzzy_replace {
         return Ok(None);
     }
-    let lines = (1..=current.count_lines())
-        .filter_map(|number| current.get_line(number))
-        .collect::<Vec<_>>();
+    let lines = current.source.lines().collect::<Vec<_>>();
     // A last line break ends the last line of the old text. It does not start one more line.
     let old_lines = old.strip_suffix('\n').unwrap_or(old);
     let Some(found) = find_similar_window(&lines, old_lines, policy.fuzzy_replace_threshold) else {

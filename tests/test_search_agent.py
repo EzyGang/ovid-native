@@ -2,7 +2,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from ovid_core.testing import ScriptedModel
-from shell_support import build_shell_agent, get_tool_returns, run_in_workspace
+from shell_support import build_shell_agent, get_tool_returns
 
 from ovid_native.ast import AstCapability
 from ovid_native.fff import FffCapability
@@ -10,7 +10,7 @@ from ovid_native.search import SearchCapability
 from ovid_native.workspace.service import NativeWorkspaceSession
 
 
-def test_search_capability_runs_through_real_agent_factory(tmp_path: Path) -> None:
+async def test_search_capability_runs_through_real_agent_factory(tmp_path: Path) -> None:
     (tmp_path / 'a.txt').write_text('needle\nneedle\n')
     (tmp_path / 'b.txt').write_text('needle b\n')
     (tmp_path / 'oversized.txt').write_text(f'needle {"x" * 50}\n')
@@ -38,7 +38,7 @@ def test_search_capability_runs_through_real_agent_factory(tmp_path: Path) -> No
     )
     capabilities = (SearchCapability[None](), AstCapability[None](), FffCapability[None](include_grep=False))
 
-    async def scenario(workspace: NativeWorkspaceSession) -> None:
+    async with NativeWorkspaceSession(root=tmp_path) as workspace:
         agent = await build_shell_agent(model, workspace, capabilities=capabilities)
         result = await agent.run('Discover files and search for needle.', deps=None)
 
@@ -46,8 +46,6 @@ def test_search_capability_runs_through_real_agent_factory(tmp_path: Path) -> No
         [service] = agent.diagnostics.services
         assert service.identity == workspace.id.root
         assert service.consumers == ('ovid_native.search', 'ovid_native.ast', 'ovid_native.fff')
-
-    run_in_workspace(tmp_path, scenario)
 
     assert model.visible_tools[0] == {'load_capability', 'glob', 'grep'}
     assert model.visible_tools[1] - {'load_capability'} == {

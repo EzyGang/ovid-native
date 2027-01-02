@@ -1,4 +1,3 @@
-import asyncio
 from datetime import timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -11,17 +10,9 @@ from ovid_core.services import AgentServices
 from ovid_core.tools.base import BaseTool
 from ovid_core.tools.models import ToolResult
 from shell_support import build_context
-from tool_support import create_source_toolset
+from tool_support import build_rewrite, create_source_toolset
 
-from ovid_native.ast import (
-    AstEditApplyTool,
-    AstEditPreviewTool,
-    AstRewriteApplyRequest,
-    AstRewriteOperation,
-    AstRewritePreviewRequest,
-    AstScanOptions,
-    AstSearchRequest,
-)
+from ovid_native.ast import AstEditApplyTool, AstEditPreviewTool, AstRewriteApplyRequest, AstSearchRequest
 from ovid_native.ast.tools import AstGrepTool, AstSourceToolset
 from ovid_native.fff import FffCapability, FffConstraints, FffFindRequest
 from ovid_native.fff.models import FffGrepToolRequest, FffMultiGrepToolRequest
@@ -53,30 +44,25 @@ async def call_script(tool: BaseTool[None, Any, Any], arguments: BaseModel) -> d
     return cast('dict[str, Any]', result.content)
 
 
-def test_search_script_calls_return_plain_lines_and_direct_calls_keep_hashline(tmp_path: Path) -> None:
-    async def run() -> None:
-        session = create_workspace(tmp_path)
+async def test_search_script_calls_return_plain_lines_and_direct_calls_keep_hashline(tmp_path: Path) -> None:
+    async with create_workspace(tmp_path) as session:
         glob, grep = await get_tools(SearchCapability[None](), session)
         request = GrepToolRequest(pattern='print', scan=SearchScanOptions(paths=('sample.py',)))
 
         direct = await grep.execute(build_context(), request)
         searched = await call_script(grep, request)
         listed = await call_script(glob, GlobRequest(patterns=('*.py',)))
-        await session.close()
 
-        assert cast(str, direct.content).startswith('[sample.py#')
-        file = searched['result']['files'][0]
-        assert file['path'] == 'sample.py'
-        assert file['matches'][0]['matched_lines'] == [{'line_number': 2, 'text': 'print(value)', 'truncated': False}]
-        assert listed['result']['matches'][0]['path'] == 'sample.py'
-
-    asyncio.run(run())
+    assert cast(str, direct.content).startswith('[sample.py#')
+    file = searched['result']['files'][0]
+    assert file['path'] == 'sample.py'
+    assert file['matches'][0]['matched_lines'] == [{'line_number': 2, 'text': 'print(value)', 'truncated': False}]
+    assert listed['result']['matches'][0]['path'] == 'sample.py'
 
 
-def test_fff_script_calls_return_structured_matches_for_workspace_and_artifacts(tmp_path: Path) -> None:
-    async def run() -> None:
-        store = FileArtifactStore(tmp_path / '.artifacts', keep_for=timedelta(days=7))
-        session = create_workspace(tmp_path)
+async def test_fff_script_calls_return_structured_matches_for_workspace_and_artifacts(tmp_path: Path) -> None:
+    store = FileArtifactStore(tmp_path / '.artifacts', keep_for=timedelta(days=7))
+    async with create_workspace(tmp_path) as session:
         await session.fff.start()
         await session.fff.wait_ready(timeout_seconds=10.0)
         glob, find, grep, multi = await get_tools(FffCapability[None](include_glob=True, artifacts=store), session)
@@ -93,25 +79,21 @@ def test_fff_script_calls_return_structured_matches_for_workspace_and_artifacts(
                 context, FffGrepToolRequest(query='needle', constraints=FffConstraints(include=(address,)))
             )
         ).content
-        await session.close()
 
-        assert listed['result']['matches'][0]['path'] == 'sample.py'
-        assert found['result']['matches'][0]['path'] == 'sample.py'
-        assert (searched['result']['matches'][0]['line_number'], searched['result']['matches'][0]['line']) == (
-            2,
-            'print(value)',
-        )
-        assert variants['result']['matches'][0]['line'] == 'value = 1'
-        assert grep.script_result_type is not None
-        grep.script_result_type.model_validate(saved)
-        assert cast('dict[str, Any]', saved)['result']['files'][0]['matches'][0]['line_text'] == 'needle'
-
-    asyncio.run(run())
+    assert listed['result']['matches'][0]['path'] == 'sample.py'
+    assert found['result']['matches'][0]['path'] == 'sample.py'
+    assert (searched['result']['matches'][0]['line_number'], searched['result']['matches'][0]['line']) == (
+        2,
+        'print(value)',
+    )
+    assert variants['result']['matches'][0]['line'] == 'value = 1'
+    assert grep.script_result_type is not None
+    grep.script_result_type.model_validate(saved)
+    assert cast('dict[str, Any]', saved)['result']['files'][0]['matches'][0]['line_text'] == 'needle'
 
 
-def test_ast_script_calls_return_structured_matches_previews_and_changed_paths(tmp_path: Path) -> None:
-    async def run() -> None:
-        session = create_workspace(tmp_path)
+async def test_ast_script_calls_return_structured_matches_previews_and_changed_paths(tmp_path: Path) -> None:
+    async with create_workspace(tmp_path) as session:
         toolset = create_source_toolset(AstSourceToolset, session, session.ast, AstGrepTool)
         [grep] = await toolset.get_tools(build_context().run)
         preview_tool = AstEditPreviewTool[None](provider=session.ast)
@@ -120,31 +102,23 @@ def test_ast_script_calls_return_structured_matches_previews_and_changed_paths(t
         searched = await call_script(grep, AstSearchRequest(pattern='print($A)'))
         preview = await call_script(
             preview_tool,
-            AstRewritePreviewRequest(
-                operations=(AstRewriteOperation(pattern='print($A)', replacement='log($A)'),),
-                scan=AstScanOptions(paths=('sample.py',)),
-                language='python',
-            ),
+            build_rewrite('print($A)', 'log($A)', 'sample.py', language='python'),
         )
         applied = await apply_tool.execute(
             build_context(script_call=True), AstRewriteApplyRequest(proposal_id=preview['preview']['proposal_id'])
         )
-        await session.close()
 
-        match = searched['result']['matches'][0]
-        assert (match['path'], match['range']['start']['line'], match['text']) == ('sample.py', 2, 'print(value)')
-        assert match['source_lines'] == [{'line_number': 2, 'text': 'print(value)'}]
-        assert preview['preview']['changes'][0]['after'] == 'log(value)'
-        assert apply_tool.script_result_type is not None
-        apply_tool.script_result_type.model_validate(applied.content)
-        assert applied.metadata == {'changed_paths': ['sample.py']}
-
-    asyncio.run(run())
+    match = searched['result']['matches'][0]
+    assert (match['path'], match['range']['start']['line'], match['text']) == ('sample.py', 2, 'print(value)')
+    assert match['source_lines'] == [{'line_number': 2, 'text': 'print(value)'}]
+    assert preview['preview']['changes'][0]['after'] == 'log(value)'
+    assert apply_tool.script_result_type is not None
+    apply_tool.script_result_type.model_validate(applied.content)
+    assert applied.metadata == {'changed_paths': ['sample.py']}
 
 
-def test_script_file_read_returns_plain_text_window_and_fails_clearly(tmp_path: Path) -> None:
-    async def run() -> None:
-        session = create_workspace(tmp_path)
+async def test_script_file_read_returns_plain_text_window_and_fails_clearly(tmp_path: Path) -> None:
+    async with create_workspace(tmp_path) as session:
         (tmp_path / 'empty.txt').write_text('')
         handler = WorkspaceFileSchemeHandler(provider=session.files, state=session.edit_mode)
         context = build_context(script_call=True)
@@ -157,11 +131,8 @@ def test_script_file_read_returns_plain_text_window_and_fails_clearly(tmp_path: 
             await handler.resolve('missing.py', ResourceRequest(), limits, context)
         with pytest.raises(ResourceReadError) as invalid:
             await handler.resolve('sample.py:2', ResourceRequest(offset=1), limits, context)
-        await session.close()
 
-        assert (first.text, first.offset, first.total, first.truncated) == ('value = 1', 1, 2, True)
-        assert (whole.text, whole.offset, whole.total, whole.truncated) == ('print(value)', 2, 2, False)
-        assert (empty.text, empty.offset, empty.total) == ('', 1, 0)
-        assert (missing.value.kind, invalid.value.kind) == ('not_found', 'unsupported')
-
-    asyncio.run(run())
+    assert (first.text, first.offset, first.total, first.truncated) == ('value = 1', 1, 2, True)
+    assert (whole.text, whole.offset, whole.total, whole.truncated) == ('print(value)', 2, 2, False)
+    assert (empty.text, empty.offset, empty.total) == ('', 1, 0)
+    assert (missing.value.kind, invalid.value.kind) == ('not_found', 'unsupported')

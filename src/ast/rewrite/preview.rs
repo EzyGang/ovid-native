@@ -1,14 +1,15 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::ops::Range as ByteRange;
 use std::path::Path;
 
-use ast_grep_core::Pattern;
+use ast_grep_core::{MatchStrictness, Pattern};
 use ast_grep_language::SupportLang;
 use ovid_native_core::{NormalizedText, WorkspaceEntry, compute_sha256};
 
 use crate::ast::AstError;
 use crate::ast::language::get_canonical_name;
-use crate::ast::source::{Selection, select};
+use crate::ast::source::{Selection, compile_pattern, select};
 use crate::ast::types::{
     Change, FileComputation, PreviewResult, RewriteComputation, RewriteRequest,
 };
@@ -17,7 +18,6 @@ use crate::line_index::LineIndex;
 struct Edit {
     range: ByteRange<usize>,
     replacement: String,
-    sequence: usize,
 }
 
 pub(crate) fn preview(root: &Path, request: &RewriteRequest) -> Result<PreviewResult, AstError> {
@@ -28,7 +28,7 @@ pub(crate) fn preview(root: &Path, request: &RewriteRequest) -> Result<PreviewRe
         mut reader,
         ..
     } = select(root, &request.scope)?;
-    let patterns = compile_patterns(&files, &request.operations, strictness)?;
+    let patterns = compile_patterns(&files, &request.operations, &strictness)?;
     let mut computation_files = Vec::new();
     let mut changes = Vec::new();
     let mut total_replacements = 0;
@@ -39,7 +39,7 @@ pub(crate) fn preview(root: &Path, request: &RewriteRequest) -> Result<PreviewRe
         };
         let source = tree.source();
         let mut edits = Vec::new();
-        for (sequence, (pattern, replacement)) in patterns[&language].iter().enumerate() {
+        for (pattern, replacement) in &patterns[&language] {
             for matched in tree.root().find_all(pattern) {
                 if request.scope.cancellation.is_cancelled() {
                     return Err(AstError::Cancelled);
@@ -51,7 +51,6 @@ pub(crate) fn preview(root: &Path, request: &RewriteRequest) -> Result<PreviewRe
                 edits.push(Edit {
                     range: edit.position..edit.position + edit.deleted_length,
                     replacement,
-                    sequence,
                 });
             }
         }
@@ -127,40 +126,27 @@ fn validate_operations(operations: &[(String, String)]) -> Result<(), AstError> 
 fn compile_patterns(
     files: &[(WorkspaceEntry, SupportLang)],
     operations: &[(String, String)],
-    strictness: ast_grep_core::MatchStrictness,
+    strictness: &MatchStrictness,
 ) -> Result<HashMap<SupportLang, Vec<(Pattern, String)>>, AstError> {
-    let mut languages = HashSet::new();
     let mut patterns = HashMap::new();
     for (_, language) in files {
-        if !languages.insert(*language) {
-            continue;
+        if let Entry::Vacant(entry) = patterns.entry(*language) {
+            let compiled = operations
+                .iter()
+                .map(|(pattern, replacement)| {
+                    let pattern = compile_pattern(pattern, *language, strictness)?;
+                    Ok((pattern, replacement.clone()))
+                })
+                .collect::<Result<Vec<_>, AstError>>()?;
+            entry.insert(compiled);
         }
-        let compiled = operations
-            .iter()
-            .map(|(pattern, replacement)| {
-                Pattern::try_new(pattern, *language)
-                    .map(|pattern| {
-                        (
-                            pattern.with_strictness(strictness.clone()),
-                            replacement.clone(),
-                        )
-                    })
-                    .map_err(|error| AstError::Pattern(error.to_string()))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        patterns.insert(*language, compiled);
     }
     Ok(patterns)
 }
 
 fn normalize_edits(path: &str, mut edits: Vec<Edit>) -> Result<Vec<Edit>, AstError> {
-    edits.sort_by(|left, right| {
-        left.range
-            .start
-            .cmp(&right.range.start)
-            .then(left.range.end.cmp(&right.range.end))
-            .then(left.sequence.cmp(&right.sequence))
-    });
+    // The stable sort keeps the edits of one range in the order of their operations.
+    edits.sort_by_key(|edit| (edit.range.start, edit.range.end));
     edits
         .dedup_by(|right, left| left.range == right.range && left.replacement == right.replacement);
     for pair in edits.windows(2) {

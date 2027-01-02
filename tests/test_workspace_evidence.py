@@ -1,4 +1,3 @@
-import asyncio
 from pathlib import Path
 
 import pytest
@@ -33,13 +32,12 @@ def test_crlf_terminal_span_uses_the_preceding_serialized_line_end() -> None:
     )
 
 
-def test_evidence_ranges_and_stale_revisions_render_uneditable_source(tmp_path: Path) -> None:
+async def test_evidence_ranges_and_stale_revisions_render_uneditable_source(tmp_path: Path) -> None:
     with pytest.raises(ValidationError, match='must not precede'):
         WorkspaceSourceSpanClaim(start_line=2, start_byte=2, end_line=1, end_byte=1)
 
-    async def run() -> None:
-        (tmp_path / 'source.txt').write_text('one\n')
-        workspace = NativeWorkspaceSession(root=tmp_path, edit_mode='hashline')
+    (tmp_path / 'source.txt').write_text('one\n')
+    async with NativeWorkspaceSession(root=tmp_path, edit_mode='hashline') as workspace:
         evidence = WorkspaceEvidence(
             path='source.txt',
             revision='old',
@@ -79,18 +77,14 @@ def test_evidence_ranges_and_stale_revisions_render_uneditable_source(tmp_path: 
             )
         )
         assert invalid.uneditable_reason == 'source evidence has an invalid UTF-8 span: source.txt:1'
-        await workspace.close()
-
-    asyncio.run(run())
 
 
-def test_trusted_source_receipts_validate_every_identity_dimension(
+async def test_trusted_source_receipts_validate_every_identity_dimension(
     tmp_path: Path,
     mocker: MockerFixture,
 ) -> None:
-    async def run() -> None:
-        (tmp_path / 'source.txt').write_text('one\n')
-        workspace = NativeWorkspaceSession(root=tmp_path, edit_mode='hashline')
+    (tmp_path / 'source.txt').write_text('one\n')
+    async with NativeWorkspaceSession(root=tmp_path, edit_mode='hashline') as workspace:
         current = await workspace.files.read_file(WorkspaceFileReadRequest(path='source.txt'))
         assert current.observation is not None
         evidence = WorkspaceEvidence(
@@ -158,17 +152,18 @@ def test_trusted_source_receipts_validate_every_identity_dimension(
         assert accepted.observation is not None
         assert accepted.render(capture_source_presentation('apply_patch', 1)) == '[source.txt]\n1:one'
 
-        no_receipt = mocker.Mock()
-        no_receipt.session_id = workspace.id
-        no_receipt.observe_claims = mocker.AsyncMock(
-            return_value=ObservedWorkspaceFile(
-                path='source.txt',
-                observation=None,
-                lines=(),
-                total_lines=1,
-                complete_presentation=False,
-                editable=False,
-            )
+        no_receipt = mocker.Mock(
+            session_id=workspace.id,
+            observe_claims=mocker.AsyncMock(
+                return_value=ObservedWorkspaceFile(
+                    path='source.txt',
+                    observation=None,
+                    lines=(),
+                    total_lines=1,
+                    complete_presentation=False,
+                    editable=False,
+                )
+            ),
         )
         missing_presenter = WorkspaceSourcePresenter(
             observations=no_receipt,
@@ -183,6 +178,3 @@ def test_trusted_source_receipts_validate_every_identity_dimension(
             )
         )
         assert missing.uneditable_reason == 'trusted source receipt content changed: source.txt'
-        await workspace.close()
-
-    asyncio.run(run())

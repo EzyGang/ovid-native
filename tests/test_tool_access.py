@@ -1,4 +1,3 @@
-import asyncio
 from pathlib import Path
 from typing import Literal
 
@@ -12,7 +11,7 @@ from ovid_core.testing.models import ToolCallStep
 from ovid_core.tools.access import CallAccess, PathAccess
 from pydantic import JsonValue
 from pytest_mock import MockerFixture
-from shell_support import build_shell_agent, get_tool_returns, run_in_workspace
+from shell_support import build_shell_agent, get_tool_returns
 
 from ovid_native.ast import AstCapability
 from ovid_native.fff import FffCapability
@@ -35,7 +34,7 @@ def build_access(kind: Kind, *paths: str) -> CallAccess:
     return CallAccess(complete=True, paths=tuple(PathAccess(path=path, kind=kind) for path in paths))
 
 
-def record_accesses(
+async def record_accesses(
     folder: Path,
     mocker: MockerFixture,
     model: ScriptedModel,
@@ -52,14 +51,10 @@ def record_accesses(
         refusal=refusal,
     )
 
-    async def run() -> list[str]:
-        workspace = NativeWorkspaceSession(root=folder, edit_mode=edit_mode)
+    async with NativeWorkspaceSession(root=folder, edit_mode=edit_mode) as workspace:
         agent = await build_shell_agent(model, workspace, capabilities=capabilities, permissions=policy)
         result = await agent.run('Go.', deps=None)
-        await workspace.close()
-        return [part.outcome for part in get_tool_returns(result.messages)]
-
-    outcomes = asyncio.run(run())
+    outcomes = [part.outcome for part in get_tool_returns(result.messages)]
     requests: list[PermissionRequest] = [call.args[1] for call in check.await_args_list]
     return [request.access for request in requests], outcomes
 
@@ -75,12 +70,12 @@ def record_accesses(
         ('a.py;b.py:0', ('a.py;b.py:0', 'a.py', 'b.py:0')),
     ),
 )
-def test_a_read_names_each_path_that_it_can_open(
+async def test_a_read_names_each_path_that_it_can_open(
     tmp_path: Path, mocker: MockerFixture, path: str, opened: tuple[str, ...]
 ) -> None:
     model = ScriptedModel(('read', {'path': path}), 'Done.')
 
-    accesses, outcomes = record_accesses(
+    accesses, outcomes = await record_accesses(
         tmp_path, mocker, model, WorkspaceFilesCapability[None](), ReadCapability[None]()
     )
 
@@ -97,26 +92,28 @@ def test_a_read_names_each_path_that_it_can_open(
         ('apply_patch', {'input': '*** Begin Patch\n*** Delete File: a.txt\n*** End Patch'}, ('a.txt',)),
     ),
 )
-def test_a_change_names_each_path_that_it_writes(
+async def test_a_change_names_each_path_that_it_writes(
     tmp_path: Path, mocker: MockerFixture, mode: EditMode, arguments: dict[str, JsonValue], written: tuple[str, ...]
 ) -> None:
     model = ScriptedModel([('edit', arguments), ('write', {'path': 'new.txt', 'content': 'x'})], 'Done.')
 
-    accesses, outcomes = record_accesses(tmp_path, mocker, model, WorkspaceFilesCapability[None](), edit_mode=mode)
+    accesses, outcomes = await record_accesses(
+        tmp_path, mocker, model, WorkspaceFilesCapability[None](), edit_mode=mode
+    )
 
     assert accesses == [build_access('write', *written), build_access('write', 'new.txt')]
     assert outcomes == ['denied', 'denied']
 
 
-def test_an_edit_that_shows_no_path_is_unknown(tmp_path: Path, mocker: MockerFixture) -> None:
+async def test_an_edit_that_shows_no_path_is_unknown(tmp_path: Path, mocker: MockerFixture) -> None:
     model = ScriptedModel(('edit', {'input': 'not a patch'}), 'Done.')
 
-    accesses, _ = record_accesses(tmp_path, mocker, model, WorkspaceFilesCapability[None]())
+    accesses, _ = await record_accesses(tmp_path, mocker, model, WorkspaceFilesCapability[None]())
 
     assert accesses == [CallAccess()]
 
 
-def test_a_search_names_the_folder_before_its_first_wildcard(tmp_path: Path, mocker: MockerFixture) -> None:
+async def test_a_search_names_the_folder_before_its_first_wildcard(tmp_path: Path, mocker: MockerFixture) -> None:
     calls: list[tuple[ToolCallStep, tuple[str, ...]]] = [
         (('glob', {'patterns': ['src\\*.py', 'docs', '**/key.txt']}), ('src/', 'docs', '.')),
         (('glob', {}), ('.',)),
@@ -128,7 +125,7 @@ def test_a_search_names_the_folder_before_its_first_wildcard(tmp_path: Path, moc
     ]
     model = ScriptedModel([call for call, _ in calls], 'Done.')
 
-    accesses, outcomes = record_accesses(
+    accesses, outcomes = await record_accesses(
         tmp_path,
         mocker,
         model,
@@ -140,15 +137,15 @@ def test_a_search_names_the_folder_before_its_first_wildcard(tmp_path: Path, moc
     assert outcomes == ['denied'] * len(calls)
 
 
-def test_a_ripgrep_search_names_the_folders_of_its_scan(tmp_path: Path, mocker: MockerFixture) -> None:
+async def test_a_ripgrep_search_names_the_folders_of_its_scan(tmp_path: Path, mocker: MockerFixture) -> None:
     model = ScriptedModel(('grep', {'pattern': 'key', 'scan': {'paths': ['src', 'docs/*.md']}}), 'Done.')
 
-    accesses, _ = record_accesses(tmp_path, mocker, model, SearchCapability[None]())
+    accesses, _ = await record_accesses(tmp_path, mocker, model, SearchCapability[None]())
 
     assert accesses == [build_access('search', 'src', 'docs/')]
 
 
-def test_a_rewrite_names_the_files_of_its_proposal(tmp_path: Path, mocker: MockerFixture) -> None:
+async def test_a_rewrite_names_the_files_of_its_proposal(tmp_path: Path, mocker: MockerFixture) -> None:
     (tmp_path / 'a.py').write_text('old\n')
 
     def apply_proposal(messages: tuple[AgentMessage, ...]) -> ToolCallStep:
@@ -160,7 +157,7 @@ def test_a_rewrite_names_the_files_of_its_proposal(tmp_path: Path, mocker: Mocke
         ('ast_edit_preview', REWRITE), apply_proposal, ('ast_edit_apply', {'proposal_id': 'missing'}), 'Done.'
     )
 
-    (_, applied, unknown), outcomes = record_accesses(
+    (_, applied, unknown), outcomes = await record_accesses(
         tmp_path, mocker, model, AstCapability[None](defer_loading=False), refusal=None
     )
 
@@ -169,10 +166,10 @@ def test_a_rewrite_names_the_files_of_its_proposal(tmp_path: Path, mocker: Mocke
     assert outcomes == ['success', 'success', 'failed']
 
 
-def test_the_image_tool_names_its_image(tmp_path: Path, mocker: MockerFixture) -> None:
+async def test_the_image_tool_names_its_image(tmp_path: Path, mocker: MockerFixture) -> None:
     model = ScriptedModel(('view_image', {'path': 'secret\\ui.png', 'question': 'What?'}), 'Done.')
 
-    accesses, outcomes = record_accesses(
+    accesses, outcomes = await record_accesses(
         tmp_path, mocker, model, ViewImageCapability[None](agent=mocker.Mock(), model='vision-model')
     )
 
@@ -180,17 +177,17 @@ def test_the_image_tool_names_its_image(tmp_path: Path, mocker: MockerFixture) -
     assert outcomes == ['denied']
 
 
-def run_policy_scenario(folder: Path, model: ScriptedModel, policy: PermissionPolicy) -> list[tuple[str, JsonValue]]:
-    async def scenario(workspace: NativeWorkspaceSession) -> list[tuple[str, JsonValue]]:
+async def run_policy_scenario(
+    folder: Path, model: ScriptedModel, policy: PermissionPolicy
+) -> list[tuple[str, JsonValue]]:
+    async with NativeWorkspaceSession(root=folder) as workspace:
         capabilities = (WorkspaceFilesCapability[None](), ReadCapability[None]())
         agent = await build_shell_agent(model, workspace, capabilities=capabilities, permissions=policy)
         result = await agent.run('Go.', deps=None)
         return [(part.outcome, part.content) for part in get_tool_returns(result.messages)]
 
-    return run_in_workspace(folder, scenario)
 
-
-def test_a_restricted_folder_also_covers_a_symbolic_link_into_it(tmp_path: Path) -> None:
+async def test_a_restricted_folder_also_covers_a_symbolic_link_into_it(tmp_path: Path) -> None:
     (tmp_path / 'secret').mkdir()
     (tmp_path / 'secret/key.txt').write_text('token\n')
     (tmp_path / 'open').symlink_to(tmp_path / 'secret', target_is_directory=True)
@@ -198,7 +195,7 @@ def test_a_restricted_folder_also_covers_a_symbolic_link_into_it(tmp_path: Path)
     model = ScriptedModel([('read', {'path': 'open/key.txt'}), ('read', {'path': 'a.txt'})], 'Done.')
     policy = PermissionPolicy(workspace=tmp_path, restricted_folders=('secret',), refusal='No user.')
 
-    denied, allowed = run_policy_scenario(tmp_path, model, policy)
+    denied, allowed = await run_policy_scenario(tmp_path, model, policy)
 
     assert denied[0] == 'denied'
     assert str(denied[1]).startswith(f'Call denied: {(tmp_path / "secret").resolve()} is a restricted folder')

@@ -12,7 +12,7 @@ mod blocked;
 mod detached;
 mod parse;
 mod recursion;
-mod scope;
+pub(super) mod scope;
 
 fn create_workspace() -> (TempDir, Workspace) {
     let temporary = TempDir::new().expect("temporary directory should exist");

@@ -1,7 +1,6 @@
 import os
 from collections.abc import Sequence
 from dataclasses import dataclass
-from hashlib import sha256
 from pathlib import Path
 
 from ovid_native.files.models import ReadLineRange, WorkspaceFileReadRequest, WorkspaceReadFileResult
@@ -31,7 +30,12 @@ from ovid_native.workspace.rehydration import (
     WorkspaceRehydrationStatus,
     rehydrate_newest_first,
 )
-from ovid_native.workspace.source_validation import validate_complete_source, validate_serialized_spans, validate_spans
+from ovid_native.workspace.source_validation import (
+    compute_text_digest,
+    validate_complete_source,
+    validate_serialized_spans,
+    validate_spans,
+)
 
 
 @dataclass(slots=True)
@@ -121,7 +125,7 @@ class ProviderWorkspaceObservationService:
                 raise WorkspaceUnseenLineError(f'Workspace line was not observed: {request.path}:{line_number}')
 
             line = current.get(line_number)
-            if line is None or _compute_digest(line.text) != retained_digest:
+            if line is None or compute_text_digest(line.text) != retained_digest:
                 raise WorkspaceObservedLineChangedError(
                     f'Observed workspace line changed: {request.path}:{line_number}'
                 )
@@ -177,21 +181,17 @@ class ProviderWorkspaceObservationService:
 
         scoped = receipt.model_copy(update={'session_id': self._session_id, 'tag': receipt.tag.upper()})
         key = (scoped.path, scoped.tag)
+        entry = self._entries.get(key)
+        if entry is not None and entry.receipt.content_sha256 != scoped.content_sha256:
+            self._entries.pop(key)
+            self._collisions.add(key)
         if key in self._collisions:
             raise WorkspaceObservationCollisionError(
                 f'Workspace observation tag is ambiguous: {scoped.path}#{scoped.tag}'
             )
 
-        entry = self._entries.get(key)
-        if entry is not None and entry.receipt.content_sha256 != scoped.content_sha256:
-            self._entries.pop(key)
-            self._collisions.add(key)
-            raise WorkspaceObservationCollisionError(
-                f'Workspace observation tag is ambiguous: {scoped.path}#{scoped.tag}'
-            )
-
         digests = {} if entry is None else entry.line_digests
-        digests.update((line.line_number, _compute_digest(line.text)) for line in lines)
+        digests.update((line.line_number, compute_text_digest(line.text)) for line in lines)
         self._entries[key] = _ProviderObservation(scoped, digests)
         if len(self._entries) > 256:
             self._entries.pop(next(iter(self._entries)))
@@ -243,7 +243,3 @@ def _normalize_path(path: str, root: Path | None) -> str:
     if not parts:
         raise WorkspacePathError(f'Workspace paths must identify a file: {path}')
     return '/'.join(parts)
-
-
-def _compute_digest(text: str) -> str:
-    return sha256(text.encode()).hexdigest()

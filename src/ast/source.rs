@@ -1,7 +1,7 @@
 use std::path::Path;
 
-use ast_grep_core::{AstGrep, MatchStrictness, tree_sitter::StrDoc};
-use ast_grep_language::{LanguageExt, SupportLang};
+use ast_grep_core::{AstGrep, MatchStrictness, Pattern, tree_sitter::StrDoc};
+use ast_grep_language::{Language, LanguageExt, SupportLang};
 use ovid_native_core::{
     Cancellation, MetadataLevel, ScanFileKind, ScanOrder, ScanRequest, WorkCompletion, WorkControl,
     Workspace, WorkspaceEntry,
@@ -9,7 +9,7 @@ use ovid_native_core::{
 
 use crate::ast::{
     AstError,
-    language::{get_canonical_name, infer_language, parse_strictness, resolve_language},
+    language::{get_canonical_name, parse_strictness, resolve_language},
     types::{Issue, ScanOptions, SourceScope},
 };
 use crate::workspace::read_content;
@@ -55,6 +55,16 @@ pub(crate) fn select<'a>(root: &Path, scope: &'a SourceScope) -> Result<Selectio
     })
 }
 
+pub(crate) fn compile_pattern(
+    pattern: &str,
+    language: SupportLang,
+    strictness: &MatchStrictness,
+) -> Result<Pattern, AstError> {
+    Pattern::try_new(pattern, language)
+        .map(|pattern| pattern.with_strictness(strictness.clone()))
+        .map_err(|error| AstError::Pattern(error.to_string()))
+}
+
 fn discover_files(
     root: &Path,
     options: &ScanOptions,
@@ -92,7 +102,7 @@ fn classify_files(
     let mut files = Vec::new();
     let mut unsupported = 0;
     for candidate in selected {
-        match explicit.or_else(|| infer_language(&candidate.path)) {
+        match explicit.or_else(|| SupportLang::from_path(&candidate.path)) {
             Some(language) => files.push((candidate, language)),
             None => unsupported += 1,
         }
@@ -125,7 +135,14 @@ impl TreeReader<'_> {
             .dfs()
             .any(|node| node.is_error() || node.is_missing())
         {
-            self.issues.push(build_parse_issue(candidate, language));
+            self.issues.push(Issue {
+                language: Some(get_canonical_name(language)),
+                ..build_issue(
+                    candidate,
+                    "parse_error",
+                    "source contains syntax-tree error nodes".to_owned(),
+                )
+            });
             return Ok(None);
         }
         self.files_searched += 1;
@@ -133,19 +150,14 @@ impl TreeReader<'_> {
     }
 }
 
-pub(crate) fn read_source(
+fn read_source(
     candidate: &WorkspaceEntry,
     max_bytes: usize,
     cancellation: &Cancellation,
 ) -> Result<String, Issue> {
     let control = WorkControl::new(cancellation.clone(), None);
-    let content = read_content(&candidate.path, max_bytes as u64, &control).map_err(|error| {
-        build_issue(
-            candidate,
-            "read_error",
-            format_workspace_read_message(error),
-        )
-    })?;
+    let content = read_content(&candidate.path, max_bytes as u64, &control)
+        .map_err(|error| build_issue(candidate, "read_error", error.into_message()))?;
     if !content.complete {
         return Err(build_issue(
             candidate,
@@ -169,31 +181,11 @@ pub(crate) fn read_source(
     })
 }
 
-pub(crate) fn build_parse_issue(candidate: &WorkspaceEntry, language: SupportLang) -> Issue {
-    Issue {
-        path: Some(candidate.relative.clone()),
-        language: Some(get_canonical_name(language)),
-        kind: "parse_error",
-        message: "source contains syntax-tree error nodes".to_owned(),
-    }
-}
-
 fn build_issue(candidate: &WorkspaceEntry, kind: &'static str, message: String) -> Issue {
     Issue {
         path: Some(candidate.relative.clone()),
         language: None,
         kind,
         message,
-    }
-}
-
-fn format_workspace_read_message(error: crate::workspace::WorkspaceError) -> String {
-    match error {
-        crate::workspace::WorkspaceError::Read(message) => message,
-        crate::workspace::WorkspaceError::Cancelled => "AST operation cancelled".to_owned(),
-        crate::workspace::WorkspaceError::Deadline => {
-            "AST operation reached its deadline".to_owned()
-        }
-        other => format!("{other:?}"),
     }
 }

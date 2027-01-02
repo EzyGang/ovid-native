@@ -1,6 +1,6 @@
 use fff_search::{
     FFFMode, FFFQuery, FilePicker, FilePickerOptions, FuzzySearchOptions, GitRecencyConfig,
-    MixedItemRef, PaginationArgs, Score,
+    MixedItemRef, PaginationArgs,
 };
 
 use crate::fff::FffError;
@@ -99,27 +99,32 @@ fn search_picker(
     kind: &str,
     options: FuzzySearchOptions<'_>,
 ) -> Result<(Vec<FffPathMatch>, usize), FffError> {
-    match kind {
+    let (items, scores, total): (Vec<_>, _, _) = match kind {
         "file" => {
             let result = picker.fuzzy_search(query, None, options);
-            let values =
-                collect_path_matches(picker, result.items, result.scores, build_file_match);
-            Ok((values, result.total_matched))
+            let items = result.items.into_iter().map(MixedItemRef::File).collect();
+            (items, result.scores, result.total_matched)
         }
         "directory" => {
             let result = picker.fuzzy_search_directories(query, options);
-            let values =
-                collect_path_matches(picker, result.items, result.scores, build_directory_match);
-            Ok((values, result.total_matched))
+            let items = result.items.into_iter().map(MixedItemRef::Dir).collect();
+            (items, result.scores, result.total_matched)
         }
         "any" => {
             let result = picker.fuzzy_search_mixed(query, None, options);
-            let values =
-                collect_path_matches(picker, result.items, result.scores, build_mixed_match);
-            Ok((values, result.total_matched))
+            (result.items, result.scores, result.total_matched)
         }
-        _ => Err(FffError::Configuration("unknown FFF find kind".to_owned())),
-    }
+        _ => return Err(FffError::Configuration("unknown FFF find kind".to_owned())),
+    };
+    let matches = items
+        .into_iter()
+        .zip(scores)
+        .map(|(item, score)| match item {
+            MixedItemRef::File(item) => build_file_match(picker, item, score.exact_match),
+            MixedItemRef::Dir(item) => build_directory_match(picker, item, score.exact_match),
+        })
+        .collect();
+    Ok((matches, total))
 }
 
 fn find_outside(
@@ -157,22 +162,6 @@ fn find_outside(
     page.add(&picker, &query, &request.kind, Some(&target.label))
 }
 
-fn collect_path_matches<I, F>(
-    picker: &FilePicker,
-    items: Vec<I>,
-    scores: Vec<Score>,
-    build_match: F,
-) -> Vec<FffPathMatch>
-where
-    F: Fn(&FilePicker, I, bool) -> FffPathMatch,
-{
-    items
-        .into_iter()
-        .zip(scores)
-        .map(|(item, score)| build_match(picker, item, score.exact_match))
-        .collect()
-}
-
 fn build_file_match(
     picker: &FilePicker,
     item: &fff_search::FileItem,
@@ -205,17 +194,6 @@ fn build_directory_match(
         size: None,
         modified_at: None,
         git_status: "unknown",
-    }
-}
-
-fn build_mixed_match(
-    picker: &FilePicker,
-    item: MixedItemRef<'_>,
-    exact_match: bool,
-) -> FffPathMatch {
-    match item {
-        MixedItemRef::File(item) => build_file_match(picker, item, exact_match),
-        MixedItemRef::Dir(item) => build_directory_match(picker, item, exact_match),
     }
 }
 

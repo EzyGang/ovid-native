@@ -6,10 +6,10 @@ from ovid_core.models import BaseModel
 from ovid_core.read import ReadCapability
 from ovid_core.testing import ScriptedModel
 from ovid_core.tools import ToolApproval
-from shell_support import SECRET, build_context, build_shell_agent, get_tool_returns, run_in_workspace
-from tool_support import create_edit_toolset
+from shell_support import REDACTED_TEXT, build_context, build_shell_agent, get_tool_returns
+from tool_support import build_rewrite, create_edit_toolset
 
-from ovid_native.ast import AstEditPreviewTool, AstRewriteOperation, AstRewritePreviewRequest, AstScanOptions
+from ovid_native.ast import AstEditPreviewTool
 from ovid_native.files import (
     ApplyPatchEditRequest,
     EditMode,
@@ -28,7 +28,7 @@ from ovid_native.workspace.service import NativeWorkspaceSession
 
 
 LABEL = '[secret: key]'
-SOURCE = f'key = {SECRET}\r\nport = 1\nend\r\n'.encode()
+SOURCE = f'key = {REDACTED_TEXT}\r\nport = 1\nend\r\n'.encode()
 
 
 def build_edit(mode: EditMode, tag: str, old: int, text: str) -> BaseModel:
@@ -59,13 +59,13 @@ async def edit(workspace: NativeWorkspaceSession, mode: EditMode, old: int, text
 
 
 @pytest.mark.parametrize('mode', EditMode)
-def test_an_edit_refuses_the_label_of_a_secret_and_an_edit_of_another_line_keeps_the_secret(
+async def test_an_edit_refuses_the_label_of_a_secret_and_an_edit_of_another_line_keeps_the_secret(
     tmp_path: Path, mode: EditMode
 ) -> None:
     config = tmp_path / 'config.txt'
     config.write_bytes(SOURCE)
 
-    async def scenario(workspace: NativeWorkspaceSession) -> None:
+    async with NativeWorkspaceSession(root=tmp_path) as workspace:
         workspace.edit_mode.set(mode)
         with pytest.raises(WorkspaceWriteError, match=r'config.txt: the new text contains `\[secret: key\]`'):
             await edit(workspace, mode, 1, f'key = {LABEL} # new')
@@ -74,20 +74,18 @@ def test_an_edit_refuses_the_label_of_a_secret_and_an_edit_of_another_line_keeps
 
         await edit(workspace, mode, 2, 'port = 2 # [secret: other]')
 
-    run_in_workspace(tmp_path, scenario)
-
     assert config.read_bytes() == SOURCE.replace(b'port = 1', b'port = 2 # [secret: other]')
 
 
 @pytest.mark.parametrize('script_call', (False, True))
-def test_a_write_refuses_a_new_label_and_accepts_a_label_that_the_file_contains(
+async def test_a_write_refuses_a_new_label_and_accepts_a_label_that_the_file_contains(
     tmp_path: Path, script_call: bool
 ) -> None:
     config, notes = tmp_path / 'config.txt', tmp_path / 'notes.txt'
     config.write_bytes(SOURCE)
     notes.write_text(f'The label is {LABEL}.\n')
 
-    async def scenario(workspace: NativeWorkspaceSession) -> None:
+    async with NativeWorkspaceSession(root=tmp_path) as workspace:
         write = WriteTool[None](provider=workspace.files, state=workspace.edit_mode)
         context = build_context(script_call=script_call)
         for path in ('config.txt', 'missing/new.txt'):
@@ -97,13 +95,11 @@ def test_a_write_refuses_a_new_label_and_accepts_a_label_that_the_file_contains(
         listing = await workspace.files.list_directory(WorkspaceDirectoryReadRequest(path='.'))
         assert sorted(entry.path for entry in listing.entries) == ['config.txt', 'notes.txt']
 
-    run_in_workspace(tmp_path, scenario)
-
     assert config.read_bytes() == SOURCE
     assert notes.read_text() == f'{LABEL} is the label.\n'
 
 
-def test_a_script_that_writes_back_what_it_read_does_not_damage_the_file(tmp_path: Path) -> None:
+async def test_a_script_that_writes_back_what_it_read_does_not_damage_the_file(tmp_path: Path) -> None:
     config = tmp_path / 'config.txt'
     config.write_bytes(SOURCE)
     script = (
@@ -113,7 +109,7 @@ def test_a_script_that_writes_back_what_it_read_does_not_damage_the_file(tmp_pat
     )
     model = ScriptedModel(('run_code', {'code': script}), 'Done.')
 
-    async def scenario(workspace: NativeWorkspaceSession) -> str:
+    async with NativeWorkspaceSession(root=tmp_path) as workspace:
         code_mode = ProviderCapability[None](
             id='code-mode', description='Scripts.', config=CodeModeCapabilityConfig(tools='no_approval')
         )
@@ -124,31 +120,23 @@ def test_a_script_that_writes_back_what_it_read_does_not_damage_the_file(tmp_pat
             tool_approval=ToolApproval(required=False),
         )
         [returned] = get_tool_returns((await agent.run('Go.', deps=None)).messages)
-        return str(returned.content)
-
-    content = run_in_workspace(tmp_path, scenario)
+        content = str(returned.content)
 
     assert 'the new text contains `[secret: key]`' in content
     assert config.read_bytes() == SOURCE
 
 
-def test_a_rewrite_refuses_a_label_that_its_pattern_does_not_have(tmp_path: Path) -> None:
+async def test_a_rewrite_refuses_a_label_that_its_pattern_does_not_have(tmp_path: Path) -> None:
     source = tmp_path / 'sample.py'
-    source.write_text(f"connect('{SECRET}')\nprint('{LABEL}')\n")
+    source.write_text(f"connect('{REDACTED_TEXT}')\nprint('{LABEL}')\n")
 
     async def preview(workspace: NativeWorkspaceSession, pattern: str, replacement: str) -> str:
         tool = AstEditPreviewTool[None](provider=workspace.ast)
-        request = AstRewritePreviewRequest(
-            operations=(AstRewriteOperation(pattern=pattern, replacement=replacement),),
-            scan=AstScanOptions(paths=('sample.py',)),
-            language='python',
-        )
+        request = build_rewrite(pattern, replacement, 'sample.py', language='python')
         return str((await tool.execute(build_context(), request)).content)
 
-    async def scenario(workspace: NativeWorkspaceSession) -> None:
+    async with NativeWorkspaceSession(root=tmp_path) as workspace:
         with pytest.raises(WorkspaceWriteError, match=r'contains `\[secret: key\]`'):
             await preview(workspace, 'connect($KEY)', f"open('{LABEL}')")
-        assert f"open('{SECRET}')" in await preview(workspace, 'connect($KEY)', 'open($KEY)')
+        assert f"open('{REDACTED_TEXT}')" in await preview(workspace, 'connect($KEY)', 'open($KEY)')
         assert f"log('{LABEL}')" in await preview(workspace, f"print('{LABEL}')", f"log('{LABEL}')")
-
-    run_in_workspace(tmp_path, scenario)

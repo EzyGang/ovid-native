@@ -1,4 +1,3 @@
-import asyncio
 from hashlib import sha256
 from pathlib import Path
 from typing import cast
@@ -26,20 +25,17 @@ async def read_tool_result(
     policy: WorkspacePolicy | None = None,
 ) -> tuple[str, dict[str, JsonValue]]:
     """Return the complete tool output and the complete metadata of an Ovid Core `read` result."""
-    workspace = NativeWorkspaceSession(root=root, edit_mode='hashline', policy=policy)
-    result = await create_core_read(workspace).execute_read(path)
-    await workspace.close()
+    async with NativeWorkspaceSession(root=root, edit_mode='hashline', policy=policy) as workspace:
+        result = await create_core_read(workspace).execute_read(path)
     return str(result.content), result.metadata
 
 
-def test_rehydrated_read_authorizes_the_old_anchor_after_restart(tmp_path: Path) -> None:
-    async def run() -> None:
-        source = tmp_path / 'source.txt'
-        source.write_text('one\ntwo\nthree\n')
-        content, metadata = await read_tool_result(tmp_path, 'source.txt')
-        header, _, second, _ = content.splitlines()
-        workspace = NativeWorkspaceSession(root=tmp_path, edit_mode='hashline')
-
+async def test_rehydrated_read_authorizes_the_old_anchor_after_restart(tmp_path: Path) -> None:
+    source = tmp_path / 'source.txt'
+    source.write_text('one\ntwo\nthree\n')
+    content, metadata = await read_tool_result(tmp_path, 'source.txt')
+    header, _, second, _ = content.splitlines()
+    async with NativeWorkspaceSession(root=tmp_path, edit_mode='hashline') as workspace:
         with pytest.raises(WorkspaceObservationNotFoundError, match='did not issue'):
             await workspace.observations.resolve_observation('source.txt', header[-5:-1])
         report = await workspace.observations.rehydrate(collect_receipts_from_tool_results([metadata]))
@@ -49,20 +45,15 @@ def test_rehydrated_read_authorizes_the_old_anchor_after_restart(tmp_path: Path)
 
         assert report == WorkspaceRehydrationReport(restored=1, stale=0, skipped=0)
         assert source.read_text() == 'one\nchanged\nthree\n'
-        await workspace.close()
-
-    asyncio.run(run())
 
 
-def test_changed_file_reports_stale_and_the_edit_fails_closed(tmp_path: Path) -> None:
-    async def run() -> None:
-        source = tmp_path / 'source.txt'
-        source.write_text('one\ntwo\n')
-        content, metadata = await read_tool_result(tmp_path, 'source.txt')
-        header, first, _ = content.splitlines()
-        source.write_text('one\ntwo\nexternal\n')
-        workspace = NativeWorkspaceSession(root=tmp_path, edit_mode='hashline')
-
+async def test_changed_file_reports_stale_and_the_edit_fails_closed(tmp_path: Path) -> None:
+    source = tmp_path / 'source.txt'
+    source.write_text('one\ntwo\n')
+    content, metadata = await read_tool_result(tmp_path, 'source.txt')
+    header, first, _ = content.splitlines()
+    source.write_text('one\ntwo\nexternal\n')
+    async with NativeWorkspaceSession(root=tmp_path, edit_mode='hashline') as workspace:
         report = await workspace.observations.rehydrate(collect_receipts_from_tool_results([metadata]))
 
         assert report == WorkspaceRehydrationReport(restored=0, stale=1, skipped=0)
@@ -71,21 +62,16 @@ def test_changed_file_reports_stale_and_the_edit_fails_closed(tmp_path: Path) ->
                 HashlineEditRequest(input=build_line_replacement(header, first, 'rejected'))
             )
         assert source.read_text() == 'one\ntwo\nexternal\n'
-        await workspace.close()
-
-    asyncio.run(run())
 
 
-def test_rehydration_authorizes_only_rendered_lines(tmp_path: Path) -> None:
-    async def run() -> None:
-        source = tmp_path / 'source.txt'
-        source.write_text('one\ntwo\nthree\n')
-        partial, metadata = await read_tool_result(tmp_path, 'source.txt:1-2')
-        complete, _ = await read_tool_result(tmp_path, 'source.txt')
-        header = partial.splitlines()[0]
-        third = complete.splitlines()[3]
-        workspace = NativeWorkspaceSession(root=tmp_path, edit_mode='hashline')
-
+async def test_rehydration_authorizes_only_rendered_lines(tmp_path: Path) -> None:
+    source = tmp_path / 'source.txt'
+    source.write_text('one\ntwo\nthree\n')
+    partial, metadata = await read_tool_result(tmp_path, 'source.txt:1-2')
+    complete, _ = await read_tool_result(tmp_path, 'source.txt')
+    header = partial.splitlines()[0]
+    third = complete.splitlines()[3]
+    async with NativeWorkspaceSession(root=tmp_path, edit_mode='hashline') as workspace:
         await workspace.observations.rehydrate(collect_receipts_from_tool_results([metadata]))
 
         with pytest.raises(WorkspaceHashlineRejectedError, match='source.txt:3'):
@@ -93,19 +79,14 @@ def test_rehydration_authorizes_only_rendered_lines(tmp_path: Path) -> None:
                 HashlineEditRequest(input=build_line_replacement(header, third, 'rejected'))
             )
         assert source.read_text() == 'one\ntwo\nthree\n'
-        await workspace.close()
-
-    asyncio.run(run())
 
 
-def test_rehydration_keeps_the_newest_receipts_within_retention(tmp_path: Path) -> None:
-    async def run() -> None:
-        metadata = []
-        for name in ('a.txt', 'b.txt', 'c.txt'):
-            (tmp_path / name).write_text(f'{name}\n')
-            metadata.append((await read_tool_result(tmp_path, name))[1])
-        workspace = NativeWorkspaceSession(root=tmp_path, policy=WorkspacePolicy(max_observation_entries=1))
-
+async def test_rehydration_keeps_the_newest_receipts_within_retention(tmp_path: Path) -> None:
+    metadata = []
+    for name in ('a.txt', 'b.txt', 'c.txt'):
+        (tmp_path / name).write_text(f'{name}\n')
+        metadata.append((await read_tool_result(tmp_path, name))[1])
+    async with NativeWorkspaceSession(root=tmp_path, policy=WorkspacePolicy(max_observation_entries=1)) as workspace:
         report = await workspace.observations.rehydrate(collect_receipts_from_tool_results(metadata))
 
         assert report == WorkspaceRehydrationReport(restored=1, stale=0, skipped=2)
@@ -113,15 +94,12 @@ def test_rehydration_keeps_the_newest_receipts_within_retention(tmp_path: Path) 
         assert (await workspace.observations.resolve_observation('c.txt', tag)).path == 'c.txt'
         with pytest.raises(WorkspaceObservationNotFoundError):
             await workspace.observations.resolve_observation('b.txt', sha256(b'b.txt\n').hexdigest()[:4])
-        await workspace.close()
-
-    asyncio.run(run())
 
 
-def test_unobserved_reads_persist_no_receipt(tmp_path: Path) -> None:
+async def test_unobserved_reads_persist_no_receipt(tmp_path: Path) -> None:
     (tmp_path / 'large.txt').write_text('large\n')
 
-    _, metadata = asyncio.run(read_tool_result(tmp_path, 'large.txt', WorkspacePolicy(max_observation_file_bytes=2)))
+    _, metadata = await read_tool_result(tmp_path, 'large.txt', WorkspacePolicy(max_observation_file_bytes=2))
 
     assert cast('dict[str, JsonValue]', metadata['resource'])['observations'] == []
     assert collect_receipts_from_tool_results([metadata]) == ()

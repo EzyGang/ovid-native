@@ -34,40 +34,26 @@ pub(crate) fn compute_file_diff(before: &str, after: &str) -> FileDiff {
     let old: Vec<_> = before.lines().take(span.old_end).skip(kept).collect();
     let new: Vec<_> = after.lines().take(span.new_end).skip(kept).collect();
     let mut free_bytes = Some(16_384_usize);
-    for (kind, index) in list_changes(&old, &new) {
-        let text = match kind {
-            DiffRowKind::Removed => {
-                diff.removed += 1;
-                old[index]
+    for (removed, added) in list_replaced_rows(&old, &new) {
+        diff.removed += removed.len();
+        diff.added += added.len();
+        let removed = removed.map(|index| (DiffRowKind::Removed, index, old[index]));
+        let added = added.map(|index| (DiffRowKind::Added, index, new[index]));
+        for (kind, index, text) in removed.chain(added) {
+            // The first row above a limit ends the list, so the rows have no hidden gap.
+            free_bytes = free_bytes
+                .filter(|_| diff.rows.len() < 200)
+                .and_then(|free| free.checked_sub(text.len()));
+            if free_bytes.is_some() {
+                diff.rows.push(DiffRow {
+                    kind,
+                    line: kept + index + 1,
+                    text: text.to_owned(),
+                });
             }
-            DiffRowKind::Added => {
-                diff.added += 1;
-                new[index]
-            }
-        };
-        // The first row above a limit ends the list, so the rows have no hidden gap.
-        free_bytes = free_bytes
-            .filter(|_| diff.rows.len() < 200)
-            .and_then(|free| free.checked_sub(text.len()));
-        if free_bytes.is_some() {
-            diff.rows.push(DiffRow {
-                kind,
-                line: kept + index + 1,
-                text: text.to_owned(),
-            });
         }
     }
     diff
-}
-
-/// Lists the changed rows from top to bottom. The removed rows of one place come before its added rows.
-fn list_changes(old: &[&str], new: &[&str]) -> Vec<(DiffRowKind, usize)> {
-    let mut changes = Vec::new();
-    for (removed, added) in list_replaced_rows(old, new) {
-        changes.extend(removed.map(|index| (DiffRowKind::Removed, index)));
-        changes.extend(added.map(|index| (DiffRowKind::Added, index)));
-    }
-    changes
 }
 
 /// Lists each range of old rows with the range of new rows that takes its place, from top to bottom.

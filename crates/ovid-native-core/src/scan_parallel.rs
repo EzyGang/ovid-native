@@ -46,9 +46,7 @@ pub(crate) fn scan(
         kept: AtomicUsize::new(0),
         results: Mutex::new(Vec::new()),
     };
-    builder
-        .build_parallel()
-        .visit(&mut Visitors { shared: &shared });
+    builder.build_parallel().visit(&mut &shared);
     let found = shared
         .results
         .into_inner()
@@ -74,20 +72,16 @@ struct Shared<'s> {
     results: Mutex<Vec<Found>>,
 }
 
-struct Visitors<'s> {
-    shared: &'s Shared<'s>,
-}
-
 struct Worker<'s> {
     shared: &'s Shared<'s>,
     walked: usize,
     found: Found,
 }
 
-impl<'s> ParallelVisitorBuilder<'s> for Visitors<'s> {
+impl<'s> ParallelVisitorBuilder<'s> for &'s Shared<'s> {
     fn build(&mut self) -> Box<dyn ParallelVisitor + 's> {
         Box::new(Worker {
-            shared: self.shared,
+            shared: self,
             walked: 0,
             found: Found::default(),
         })

@@ -1,6 +1,5 @@
 """The permission rules and the command blocklist of Ovid Core on the commands that this package reads."""
 
-import asyncio
 from pathlib import Path
 
 import pytest
@@ -35,9 +34,9 @@ EXPANSION_RULES = tuple(
 LAUNCHER_RULES = (PermissionRule(match='git push*', verdict='deny'), PermissionRule(match='*', verdict='allow'))
 
 
-def decide(folder: Path, rules: tuple[PermissionRule, ...], command: str, **fields: JsonValue) -> Verdict | None:
+async def decide(folder: Path, rules: tuple[PermissionRule, ...], command: str, **fields: JsonValue) -> Verdict | None:
     arguments = ShellStartArguments.model_validate({'command': command, 'wait_seconds': 0, **fields})
-    access = asyncio.run(describe_shell_call(arguments, platform_shell=arguments.pty))
+    access = await describe_shell_call(arguments, platform_shell=arguments.pty)
     blocklist = CommandBlocklist(patterns=('terraform destroy*',))
     found = PermissionRules(rules, workspace=folder.resolve(), blocklist=blocklist).decide('shell', access, GRANTS)
     return None if found is None else found[0]
@@ -85,10 +84,10 @@ def decide(folder: Path, rules: tuple[PermissionRule, ...], command: str, **fiel
         (f'{"( " * 9}curl x{" )" * 9}', {}, 'ask'),
     ),
 )
-def test_a_rule_allows_only_a_text_whose_commands_are_certain(
+async def test_a_rule_allows_only_a_text_whose_commands_are_certain(
     tmp_path: Path, command: str, fields: dict[str, JsonValue], verdict: Verdict | None
 ) -> None:
-    assert decide(tmp_path, RULES, command, **fields) == verdict
+    assert await decide(tmp_path, RULES, command, **fields) == verdict
 
 
 @pytest.mark.parametrize(
@@ -124,10 +123,10 @@ def test_a_rule_allows_only_a_text_whose_commands_are_certain(
         ('bash $X', None),
     ),
 )
-def test_only_a_wildcard_of_an_allow_rule_covers_an_expansion(
+async def test_only_a_wildcard_of_an_allow_rule_covers_an_expansion(
     tmp_path: Path, command: str, verdict: Verdict | None
 ) -> None:
-    assert decide(tmp_path, EXPANSION_RULES, command) == verdict
+    assert await decide(tmp_path, EXPANSION_RULES, command) == verdict
 
 
 @pytest.mark.parametrize(
@@ -152,10 +151,10 @@ def test_only_a_wildcard_of_an_allow_rule_covers_an_expansion(
         ('fish', None),
     ),
 )
-def test_a_launcher_is_never_allowed_and_a_deny_rule_sees_its_command(
+async def test_a_launcher_is_never_allowed_and_a_deny_rule_sees_its_command(
     tmp_path: Path, command: str, verdict: Verdict | None
 ) -> None:
-    assert decide(tmp_path, LAUNCHER_RULES, command) == verdict
+    assert await decide(tmp_path, LAUNCHER_RULES, command) == verdict
 
 
 @pytest.mark.parametrize(

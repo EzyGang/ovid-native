@@ -37,12 +37,9 @@ fn commit_operation(
             LandedChange {
                 path,
                 operation: "create",
-                destination: None,
-                before_sha256: None,
-                shown: None,
-                carried: None,
                 diff: Some(compute_file_diff("", &text.source)),
                 text: Some(text),
+                ..LandedChange::default()
             }
         }
         PreparedOperation::Update {
@@ -86,12 +83,9 @@ fn commit_operation(
             LandedChange {
                 path,
                 operation: "delete",
-                destination: None,
                 before_sha256: Some(before),
-                text: None,
-                shown: None,
-                carried: None,
                 diff: Some(diff),
+                ..LandedChange::default()
             }
         }
     })

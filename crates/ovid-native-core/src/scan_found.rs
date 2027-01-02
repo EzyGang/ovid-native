@@ -86,7 +86,9 @@ impl Found {
         if self.kept.len() < capacity.saturating_mul(2) {
             return;
         }
-        let (_, last, _) = self.kept.select_nth_unstable(capacity - 1);
+        let (_, last, _) = self
+            .kept
+            .select_nth_unstable_by(capacity - 1, Kept::compare);
         let cutoff = last.entry.path.clone();
         self.kept.truncate(capacity);
         self.skipped
@@ -140,7 +142,7 @@ fn collect_distinct(
         kept.retain(|value| compare_path_order(&value.entry.path, pending) == Ordering::Less);
     }
     if kept.len() > capacity {
-        kept.select_nth_unstable(capacity);
+        kept.select_nth_unstable_by(capacity, Kept::compare);
         kept.truncate(capacity);
     }
     let links = kept
@@ -148,7 +150,7 @@ fn collect_distinct(
         .filter_map(|value| value.link.clone())
         .collect::<HashSet<_>>();
     if kept.len() > max_files || !links.is_empty() {
-        kept.sort_unstable();
+        kept.sort_unstable_by(Kept::compare);
     }
     let mut identities = HashSet::new();
 
@@ -183,22 +185,8 @@ fn compare_path_order(left: &Path, right: &Path) -> Ordering {
     left.get(common).map(key).cmp(&right.get(common).map(key))
 }
 
-impl PartialEq for Kept {
-    fn eq(&self, other: &Self) -> bool {
-        self.cmp(other) == Ordering::Equal
-    }
-}
-
-impl Eq for Kept {}
-
-impl PartialOrd for Kept {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for Kept {
-    fn cmp(&self, other: &Self) -> Ordering {
+impl Kept {
+    fn compare(&self, other: &Self) -> Ordering {
         compare_path_order(&self.entry.path, &other.entry.path)
     }
 }

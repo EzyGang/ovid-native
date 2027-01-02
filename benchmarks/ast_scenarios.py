@@ -64,42 +64,20 @@ def build_ast_benchmark_cases(
             total += perf_counter() - started_apply
         return total
 
-    ast_cases = (
-        (
-            'ast.search_miss.2k',
-            'Parse and traversal with no structural matches',
-            2_000,
-            AstSearchRequest(
-                pattern='await $A',
-                scan=AstScanOptions(paths=('src/**/*.py',)),
-                language='python',
-                limit=10_000,
-            ),
-        ),
-        (
-            'ast.search_sparse.2k',
-            'Structural match construction',
-            2_000,
-            AstSearchRequest(
-                pattern='print($A)',
-                scan=AstScanOptions(paths=('src/**/*.py',)),
-                language='python',
-                limit=10_000,
-                include_captures=False,
-            ),
-        ),
-        (
-            'ast.search_captures.2k',
-            'Capture extraction and mapping',
-            2_000,
-            AstSearchRequest(
-                pattern='print($A)',
-                scan=AstScanOptions(paths=('src/**/*.py',)),
-                language='python',
-                limit=10_000,
-                include_captures=True,
-            ),
-        ),
+    search_cases = (
+        ('ast.search_miss.2k', 'Parse and traversal with no structural matches', 'await $A', True),
+        ('ast.search_sparse.2k', 'Structural match construction', 'print($A)', False),
+        ('ast.search_captures.2k', 'Capture extraction and mapping', 'print($A)', True),
+    )
+    search_requests = tuple(
+        AstSearchRequest(
+            pattern=pattern,
+            scan=AstScanOptions(paths=('src/**/*.py',)),
+            language='python',
+            limit=10_000,
+            include_captures=include_captures,
+        )
+        for _, _, pattern, include_captures in search_cases
     )
     preview_request = AstRewritePreviewRequest(
         operations=(AstRewriteOperation(pattern='print($A)', replacement='log($A)'),),
@@ -108,8 +86,8 @@ def build_ast_benchmark_cases(
     )
     return (
         *(
-            Scenario(name, 'ast', purpose, measure(lambda request=request: ast_engine.search(request)), count, 'files')
-            for name, purpose, count, request in ast_cases
+            Scenario(name, 'ast', purpose, measure(lambda request=request: ast_engine.search(request)), 2_000, 'files')
+            for (name, purpose, _, _), request in zip(search_cases, search_requests, strict=True)
         ),
         Scenario(
             'ast.preview_sparse.2k',

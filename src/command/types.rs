@@ -166,8 +166,8 @@ pub(crate) enum CommandError {
     ParseLimit(String),
 }
 
-impl CommandError {
-    pub(crate) fn from_workspace(error: WorkspaceError) -> Self {
+impl From<WorkspaceError> for CommandError {
+    fn from(error: WorkspaceError) -> Self {
         match error {
             WorkspaceError::Closed => Self::Closed,
             error => {

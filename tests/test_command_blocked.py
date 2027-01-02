@@ -15,22 +15,16 @@ from ovid_native.command.models import WorkspaceCommandRequest
 _BLOCKED = ': > started; coproc { read -r a; read -r b; }; read -r c <&"${COPROC[0]}"'
 
 
-def test_here_document_can_be_larger_than_a_pipe(tmp_path: Path) -> None:
+async def test_here_document_can_be_larger_than_a_pipe(tmp_path: Path) -> None:
     text = ('x' * 99 + '\n') * 2_000
     count = shlex.join((sys.executable, '-c', 'import sys; print(len(sys.stdin.read()))'))
 
-    async def run() -> None:
-        session = create_command_session(tmp_path)
-        try:
-            result = await session.command.execute(
-                WorkspaceCommandRequest(command=f"{count} <<'E'\n{text}E", timeout_seconds=30)
-            )
-        finally:
-            await session.close()
+    async with create_command_session(tmp_path) as session:
+        result = await session.command.execute(
+            WorkspaceCommandRequest(command=f"{count} <<'E'\n{text}E", timeout_seconds=30)
+        )
 
-        assert (result.exit_code, result.tail.strip()) == (0, '200000')
-
-    asyncio.run(run())
+    assert (result.exit_code, result.tail.strip()) == (0, '200000')
 
 
 @pytest.mark.parametrize(
@@ -42,44 +36,32 @@ def test_here_document_can_be_larger_than_a_pipe(tmp_path: Path) -> None:
     ),
     ids=('system-call', 'loop', 'subshell-loop'),
 )
-def test_timeout_returns_the_output_of_a_shell_that_does_not_end(tmp_path: Path, command: str) -> None:
-    async def run() -> None:
-        session = create_command_session(tmp_path)
+async def test_timeout_returns_the_output_of_a_shell_that_does_not_end(tmp_path: Path, command: str) -> None:
+    async with create_command_session(tmp_path) as session:
         started = time.monotonic()
-        try:
-            result = await session.command.execute(
-                WorkspaceCommandRequest(command=f'echo before; {command}', timeout_seconds=1, max_head_bytes=7)
-            )
-        finally:
-            await session.close()
+        result = await session.command.execute(
+            WorkspaceCommandRequest(command=f'echo before; {command}', timeout_seconds=1, max_head_bytes=7)
+        )
 
-        assert time.monotonic() - started < 2.5
-        assert (result.timed_out, result.exit_code, result.head) == (True, None, 'before\n')
-
-    asyncio.run(run())
+    assert time.monotonic() - started < 2.5
+    assert (result.timed_out, result.exit_code, result.head) == (True, None, 'before\n')
 
 
-def test_cancel_returns_while_the_shell_stays_blocked(tmp_path: Path) -> None:
-    async def run() -> None:
-        session = create_command_session(tmp_path)
-        try:
-            task = asyncio.create_task(session.command.execute(WorkspaceCommandRequest(command=_BLOCKED)))
-            while not (tmp_path / 'started').exists():
-                await asyncio.sleep(0.01)
-            await asyncio.sleep(0.2)
-            cancelled = time.monotonic()
-            task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await task
-            latency = time.monotonic() - cancelled
-            following = await session.command.execute(WorkspaceCommandRequest(command='echo next'))
-        finally:
-            await session.close()
+async def test_cancel_returns_while_the_shell_stays_blocked(tmp_path: Path) -> None:
+    async with create_command_session(tmp_path) as session:
+        task = asyncio.create_task(session.command.execute(WorkspaceCommandRequest(command=_BLOCKED)))
+        while not (tmp_path / 'started').exists():
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.2)
+        cancelled = time.monotonic()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        latency = time.monotonic() - cancelled
+        following = await session.command.execute(WorkspaceCommandRequest(command='echo next'))
 
-        assert latency < 1
-        assert following.tail == 'next\n'
-
-    asyncio.run(run())
+    assert latency < 1
+    assert following.tail == 'next\n'
 
 
 def test_host_exits_while_a_shell_stays_blocked(tmp_path: Path) -> None:
@@ -104,36 +86,28 @@ asyncio.run(run())
     assert (completed.returncode, completed.stdout) == (0, 'True\n'), completed.stderr
 
 
-def test_recursion_stops_at_the_task_limit_while_another_command_runs(tmp_path: Path) -> None:
+async def test_recursion_stops_at_the_task_limit_while_another_command_runs(tmp_path: Path) -> None:
     # Each level of the prompt expands two more prompts, so the recursion never ends below the limit.
     recursion = "PS4='$(echo x; echo y)'; set -x; echo after"
 
-    async def run() -> None:
-        session = create_command_session(tmp_path)
-        try:
-            runaway = asyncio.create_task(
-                session.command.execute(
-                    WorkspaceCommandRequest(command=recursion, timeout_seconds=3, max_head_bytes=1_024)
-                )
+    async with create_command_session(tmp_path) as session:
+        runaway = asyncio.create_task(
+            session.command.execute(WorkspaceCommandRequest(command=recursion, timeout_seconds=3, max_head_bytes=1_024))
+        )
+        await asyncio.sleep(1)
+        following = await session.command.execute(
+            WorkspaceCommandRequest(
+                command='for i in {1..50}; do echo $i | (read -r a; echo $a); done | '
+                '(while read -r b; do last=$b; done; echo $last)',
+                timeout_seconds=30,
             )
-            await asyncio.sleep(1)
-            following = await session.command.execute(
-                WorkspaceCommandRequest(
-                    command='for i in {1..50}; do echo $i | (read -r a; echo $a); done | '
-                    '(while read -r b; do last=$b; done; echo $last)',
-                    timeout_seconds=30,
-                )
-            )
-            assert not runaway.done()
-            stopped = await runaway
-        finally:
-            await session.close()
+        )
+        assert not runaway.done()
+        stopped = await runaway
 
-        assert (following.exit_code, following.tail) == (0, '50\n')
-        assert stopped.timed_out
-        assert stopped.head.startswith('ovid-native: a command can run at most 256 shell tasks at the same time\n')
-
-    asyncio.run(run())
+    assert (following.exit_code, following.tail) == (0, '50\n')
+    assert stopped.timed_out
+    assert stopped.head.startswith('ovid-native: a command can run at most 256 shell tasks at the same time\n')
 
 
 @pytest.mark.skipif(sys.platform != 'darwin', reason='only macOS has a small fixed limit of threads for each process')

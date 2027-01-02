@@ -5,7 +5,6 @@ use ovid_native_core::{
     Cancellation, LineRange, NormalizedText, WorkControl, Workspace, resolve_contained_file,
 };
 
-use crate::workspace::line_hash::render_line;
 use crate::workspace::read_ranges::{ReadBudget, read_selected_text, render_bounded};
 use crate::workspace::workflows::record_lines;
 use crate::workspace::{
@@ -122,11 +121,7 @@ fn read_unobserved_file(
     Ok(WorkspaceFileRead {
         path,
         observation: None,
-        lines: selected
-            .lines
-            .into_iter()
-            .map(|(number, text)| render_line(number, text))
-            .collect(),
+        lines: selected.lines,
         total_lines: selected.total_lines,
         complete_presentation: false,
         editable: false,
@@ -141,14 +136,10 @@ fn normalize_read_ranges(
     total_lines: usize,
 ) -> Result<Vec<LineRange>, WorkspaceError> {
     if ranges.is_empty() {
-        return Ok(if total_lines == 0 {
-            Vec::new()
-        } else {
-            vec![LineRange {
-                start: 1,
-                end: total_lines,
-            }]
-        });
+        return Ok(vec![LineRange {
+            start: 1,
+            end: total_lines,
+        }]);
     }
 
     let mut normalized = ranges

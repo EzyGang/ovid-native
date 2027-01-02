@@ -1,11 +1,10 @@
 import re
-import shlex
-import sys
 from functools import partial
 from pathlib import Path
 from typing import cast
 
 import pytest
+from command_support import build_python_command
 from ovid_core.capabilities.integrations import CodeModeCapabilityConfig, ProviderCapability
 from ovid_core.child_runs import ChildProfile, ChildRunCapability
 from ovid_core.messages import AgentMessage, UserPromptPart
@@ -24,7 +23,7 @@ from ovid_core.testing import ScriptedModel, StdioRequestError, open_stdio_clien
 from ovid_core.testing.models import ToolCallStep
 from ovid_core.tools import ToolApproval
 from pydantic import JsonValue
-from shell_support import build_shell_agent, get_tool_returns, run_in_workspace
+from shell_support import build_shell_agent, get_tool_returns
 
 from ovid_native.shell.capability import ShellCapability
 from ovid_native.shell.job_commands import build_shell_job_commands
@@ -49,7 +48,7 @@ def fill_job_id(name: str, arguments: dict[str, JsonValue], messages: tuple[Agen
 
 
 @pytest.mark.parametrize('command', (BLOCKED, f"sudo -n bash -c '{BLOCKED}'", f'eval eval eval eval "{BLOCKED}"'))
-def test_a_blocked_command_stays_blocked_in_each_place_that_can_run_it(tmp_path: Path, command: str) -> None:
+async def test_a_blocked_command_stays_blocked_in_each_place_that_can_run_it(tmp_path: Path, command: str) -> None:
     calls = (f'shell(command={command!r})', f'shell_start(command={command!r}, wait_seconds=0)')
     attempts = (f'try:\n    {call}\nexcept Exception as error:\n    errors.append(str(error))' for call in calls)
     script = '\n'.join(('errors = []', *attempts, 'errors'))
@@ -65,7 +64,7 @@ def test_a_blocked_command_stays_blocked_in_each_place_that_can_run_it(tmp_path:
     )
     policy = PermissionPolicy(workspace=tmp_path, mode='yolo', blocklist=CommandBlocklist(entries={'marker': MARKER}))
 
-    async def scenario(workspace: NativeWorkspaceSession) -> list[str]:
+    async with NativeWorkspaceSession(root=tmp_path) as workspace:
         jobs = ShellJobs(workspace=workspace)
         shell = ShellCapability[None](approval=NEVER)
         child = await build_shell_agent(
@@ -84,9 +83,9 @@ def test_a_blocked_command_stays_blocked_in_each_place_that_can_run_it(tmp_path:
         result = await agent.run('Go.', deps=None)
         await jobs.aclose()
         assert jobs.list_jobs(result.conversation_id) == ()
-        return [f'{part.outcome} {part.content}' for part in get_tool_returns(result.messages)]
-
-    foreground, background, task, code, allowed = run_in_workspace(tmp_path, scenario)
+        foreground, background, task, code, allowed = [
+            f'{part.outcome} {part.content}' for part in get_tool_returns(result.messages)
+        ]
 
     [child_result] = get_tool_returns(child_model.requests[-1])
     blocked = 'Command blocked by the command blocklist entry'
@@ -99,7 +98,7 @@ def test_a_blocked_command_stays_blocked_in_each_place_that_can_run_it(tmp_path:
     assert not (tmp_path / 'marker').exists()
 
 
-def test_an_agent_starts_reads_lists_and_cancels_a_background_command(tmp_path: Path) -> None:
+async def test_an_agent_starts_reads_lists_and_cancels_a_background_command(tmp_path: Path) -> None:
     names = ShellJobNames(start='run', status='jobs', output='read_job', cancel='stop', limit='two')
     wait = {'wait_seconds': 10}
     model = ScriptedModel(
@@ -112,7 +111,7 @@ def test_an_agent_starts_reads_lists_and_cancels_a_background_command(tmp_path: 
         'Done.',
     )
 
-    async def scenario(workspace: NativeWorkspaceSession) -> list[tuple[str, str, JsonValue]]:
+    async with NativeWorkspaceSession(root=tmp_path) as workspace:
         jobs = ShellJobs(workspace=workspace, names=names)
         capability = ShellJobsCapability[None](
             jobs=jobs, approval=NEVER, limit=OutputLimit(head_bytes=4, tail_bytes=4), max_wait_seconds=20
@@ -120,9 +119,9 @@ def test_an_agent_starts_reads_lists_and_cancels_a_background_command(tmp_path: 
         agent = await build_shell_agent(model, workspace, capabilities=(capability,))
         result = await agent.run('Go.', deps=None)
         await jobs.aclose()
-        return [(part.tool_name, part.outcome, part.content) for part in get_tool_returns(result.messages)]
-
-    empty, started, read, listed, stopped, unknown = run_in_workspace(tmp_path, scenario)
+        empty, started, read, listed, stopped, unknown = [
+            (part.tool_name, part.outcome, part.content) for part in get_tool_returns(result.messages)
+        ]
 
     [job_id] = re.findall(r'command (\S+?)\.', str(started[2]))[:1]
     assert model.visible_tools[0] == {'run', 'jobs', 'read_job', 'stop'}
@@ -139,19 +138,16 @@ def test_an_agent_starts_reads_lists_and_cancels_a_background_command(tmp_path: 
     )
 
 
-def test_the_names_of_the_job_tools_come_from_the_service(tmp_path: Path) -> None:
-    async def scenario(workspace: NativeWorkspaceSession) -> None:
+async def test_the_names_of_the_job_tools_come_from_the_service(tmp_path: Path) -> None:
+    async with NativeWorkspaceSession(root=tmp_path) as workspace:
         jobs = ShellJobs(workspace=workspace, names=ShellJobNames(status='shell_start'))
         with pytest.raises(WorkspaceConfigurationError, match='share a wire name'):
             ShellJobsCapability[None](jobs=jobs)
 
-    run_in_workspace(tmp_path, scenario)
 
-
-def test_a_client_lists_waits_for_and_cancels_the_background_commands(tmp_path: Path) -> None:
+async def test_a_client_lists_waits_for_and_cancels_the_background_commands(tmp_path: Path) -> None:
     def build_command(seconds: float) -> str:
-        script = f'import time; print("up", flush=True); time.sleep({seconds}); print("built")'
-        return shlex.join((sys.executable, '-c', script))
+        return build_python_command(f'import time; print("up", flush=True); time.sleep({seconds}); print("built")')
 
     model = ScriptedModel(
         [
@@ -164,7 +160,7 @@ def test_a_client_lists_waits_for_and_cancels_the_background_commands(tmp_path: 
         'Seen.',
     )
 
-    async def scenario(workspace: NativeWorkspaceSession) -> None:
+    async with NativeWorkspaceSession(root=tmp_path) as workspace:
         events = ServerEventHub()
         jobs = ShellJobs(workspace=workspace, publish=events.publish, max_jobs=3)
         agent = await build_shell_agent(
@@ -207,19 +203,16 @@ def test_a_client_lists_waits_for_and_cancels_the_background_commands(tmp_path: 
         assert names.count('shell_job.report_queued') == 1
         await jobs.aclose()
 
-    run_in_workspace(tmp_path, scenario)
-
     prompts = [part for message in model.requests[-1] for part in message.parts if isinstance(part, UserPromptPart)]
     assert 'ended: exited, exit code 0' in str(prompts)
     assert 'built' in str(prompts)
 
 
-def test_a_wait_is_longer_than_the_request_limit_of_the_server(tmp_path: Path) -> None:
-    script = 'import time; print("up", flush=True); time.sleep(1.5)'
-    command = shlex.join((sys.executable, '-c', script))
+async def test_a_wait_is_longer_than_the_request_limit_of_the_server(tmp_path: Path) -> None:
+    command = build_python_command('import time; print("up", flush=True); time.sleep(1.5)')
     model = ScriptedModel(('shell_start', {'command': command, 'wait_seconds': 10}), 'Started.')
 
-    async def scenario(workspace: NativeWorkspaceSession) -> JsonValue:
+    async with NativeWorkspaceSession(root=tmp_path) as workspace:
         jobs = ShellJobs(workspace=workspace)
         capability = ShellJobsCapability[None](jobs=jobs, approval=NEVER)
         agent = await build_shell_agent(model, workspace, capabilities=(capability,))
@@ -234,13 +227,12 @@ def test_a_wait_is_longer_than_the_request_limit_of_the_server(tmp_path: Path) -
             arguments: dict[str, JsonValue] = {'conversation_id': str(run.conversation_id), 'timeout_seconds': 10}
             waited = await client.run_command('shell-jobs-wait', arguments)
         await jobs.aclose()
-        return waited
 
-    assert run_in_workspace(tmp_path, scenario) == {'ended': 1, 'running': 0, 'queued_reports': 0}
+    assert waited == {'ended': 1, 'running': 0, 'queued_reports': 0}
 
 
-def test_a_server_without_background_commands_answers_the_same_commands(tmp_path: Path) -> None:
-    async def scenario(workspace: NativeWorkspaceSession) -> None:
+async def test_a_server_without_background_commands_answers_the_same_commands(tmp_path: Path) -> None:
+    async with NativeWorkspaceSession(root=tmp_path) as workspace:
         agent = await build_shell_agent(ScriptedModel('Done.'), workspace)
         server = create_stdio_server(
             agents=(AgentRegistration(id='main', description='Main', agent=agent),),
@@ -257,5 +249,3 @@ def test_a_server_without_background_commands_answers_the_same_commands(tmp_path
             ]
 
         assert answers == [{'jobs': []}, {'cancelled': 0}, {'ended': 0, 'running': 0, 'queued_reports': 0}]
-
-    run_in_workspace(tmp_path, scenario)

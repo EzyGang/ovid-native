@@ -32,19 +32,5 @@ class WorkspaceOperation(StrEnum):
 
     @classmethod
     def get_native_defaults(cls, *, has_view: bool) -> frozenset[WorkspaceOperation]:
-        operations = frozenset(
-            (
-                cls.FILES,
-                cls.COMMAND,
-                cls.COMMAND_JOBS,
-                cls.SEARCH,
-                cls.AST,
-                cls.FFF,
-                cls.OBSERVATIONS,
-                cls.CHANGE_EVENTS,
-            )
-        )
-        if has_view:
-            return operations | {cls.VIEW}
-
-        return operations
+        operations = frozenset(cls)
+        return operations if has_view else operations - {cls.VIEW}

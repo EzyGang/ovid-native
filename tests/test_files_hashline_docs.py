@@ -1,4 +1,3 @@
-import asyncio
 import re
 from pathlib import Path
 
@@ -25,34 +24,23 @@ async def bind_example(workspace: NativeWorkspaceSession, example: str) -> str:
     return re.sub(r'\b(\d+):[0-9A-F]{2}\b', lambda match: f'{match[1]}:{hashes[int(match[1])]}', tagged)
 
 
-def test_hashline_examples_parse() -> None:
-    paths = [parse_hashline(example)[0][0] for example in HASHLINE_EXAMPLES]
-
-    assert paths == ['src/app.py', 'src/util.py']
-
-
-def test_hashline_examples_apply_through_installed_extension(tmp_path: Path) -> None:
-    async def run() -> None:
-        (tmp_path / 'src').mkdir()
-        app = tmp_path / 'src' / 'app.py'
-        util = tmp_path / 'src' / 'util.py'
-        app.write_text(build_numbered_lines(20))
-        util.write_text(build_numbered_lines(30))
-        workspace = NativeWorkspaceSession(root=tmp_path, edit_mode='hashline')
-
+async def test_hashline_examples_apply_through_installed_extension(tmp_path: Path) -> None:
+    (tmp_path / 'src').mkdir()
+    app = tmp_path / 'src' / 'app.py'
+    util = tmp_path / 'src' / 'util.py'
+    app.write_text(build_numbered_lines(20))
+    util.write_text(build_numbered_lines(30))
+    async with NativeWorkspaceSession(root=tmp_path, edit_mode='hashline') as workspace:
         for example in HASHLINE_EXAMPLES:
             await workspace.files.apply_hashline(HashlineEditRequest(input=await bind_example(workspace, example)))
-        await workspace.close()
 
-        app_lines = build_numbered_lines(20).splitlines(keepends=True)
-        util_lines = build_numbered_lines(30).splitlines(keepends=True)
-        expected_app = [*app_lines[:11], '    return compute(value)\n', *app_lines[13:], "    log.debug('done')\n"]
-        expected_util = [*util_lines[:4], *util_lines[8:29], *util_lines[4:8], util_lines[29]]
-        assert app.read_text() == ''.join(expected_app)
-        assert not util.exists()
-        assert (tmp_path / 'src' / 'helpers.py').read_text() == ''.join(expected_util)
-
-    asyncio.run(run())
+    app_lines = build_numbered_lines(20).splitlines(keepends=True)
+    util_lines = build_numbered_lines(30).splitlines(keepends=True)
+    expected_app = [*app_lines[:11], '    return compute(value)\n', *app_lines[13:], "    log.debug('done')\n"]
+    expected_util = [*util_lines[:4], *util_lines[8:29], *util_lines[4:8], util_lines[29]]
+    assert app.read_text() == ''.join(expected_app)
+    assert not util.exists()
+    assert (tmp_path / 'src' / 'helpers.py').read_text() == ''.join(expected_util)
 
 
 def test_hashline_description_names_every_statement_and_locator() -> None:

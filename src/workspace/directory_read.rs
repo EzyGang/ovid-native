@@ -26,16 +26,7 @@ pub(crate) fn list_directory(
         (workspace.root(), String::new())
     };
     let mut entries = Vec::new();
-    let mut truncated = false;
-    collect_directory_entries(
-        base,
-        &prefix,
-        &target,
-        depth,
-        4096,
-        &mut entries,
-        &mut truncated,
-    )?;
+    let truncated = collect_directory_entries(base, &prefix, &target, depth, &mut entries)?;
     entries.sort_by(|left, right| left.path.cmp(&right.path));
 
     Ok(WorkspaceDirectoryRead {
@@ -60,15 +51,14 @@ pub(crate) fn read_directory_tree(
     Ok(directory_tree::build_directory_tree(listing, child_limit))
 }
 
+/// Returns `true` when the entry limit leaves entries out.
 fn collect_directory_entries(
     base: &Path,
     prefix: &str,
     directory: &Path,
     depth: usize,
-    limit: usize,
     entries: &mut Vec<WorkspaceDirectoryEntry>,
-    truncated: &mut bool,
-) -> Result<(), WorkspaceError> {
+) -> Result<bool, WorkspaceError> {
     let reader = fs::read_dir(directory).map_err(|error| {
         WorkspaceError::Read(format!("cannot list workspace directory: {error}"))
     })?;
@@ -77,9 +67,8 @@ fn collect_directory_entries(
     })?;
     children.sort_by_key(std::fs::DirEntry::file_name);
     for child in children {
-        if entries.len() == limit {
-            *truncated = true;
-            return Ok(());
+        if entries.len() == 4096 {
+            return Ok(true);
         }
         let target = child.path();
         let metadata = fs::symlink_metadata(&target).map_err(|error| {
@@ -95,20 +84,16 @@ fn collect_directory_entries(
             "file"
         };
         entries.push(WorkspaceDirectoryEntry {
-            path: if prefix.is_empty() {
-                relative
-            } else {
-                format!("{prefix}{relative}")
-            },
-            kind: kind.to_owned(),
+            path: format!("{prefix}{relative}"),
+            kind,
             size: metadata.is_file().then_some(metadata.len()),
         });
-        if depth > 1 && metadata.is_dir() {
-            collect_directory_entries(base, prefix, &target, depth - 1, limit, entries, truncated)?;
-            if *truncated {
-                return Ok(());
-            }
+        if depth > 1
+            && metadata.is_dir()
+            && collect_directory_entries(base, prefix, &target, depth - 1, entries)?
+        {
+            return Ok(true);
         }
     }
-    Ok(())
+    Ok(false)
 }

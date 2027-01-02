@@ -1,4 +1,3 @@
-import asyncio
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -40,12 +39,11 @@ def _read_disk(root: Path) -> dict[str, str]:
     return {path.relative_to(root).as_posix(): path.read_text() for path in files}
 
 
-def test_new_and_moved_files_work_and_never_replace_a_file(disk: Path) -> None:
+async def test_new_and_moved_files_work_and_never_replace_a_file(disk: Path) -> None:
     root = disk / 'files'
     root.mkdir()
 
-    async def run() -> None:
-        workspace = NativeWorkspaceSession(root=root)
+    async with NativeWorkspaceSession(root=root) as workspace:
         await workspace.files.write_file(WorkspaceWriteRequest(path='new/a.txt', content='one\n'))
         await workspace.files.write_file(WorkspaceWriteRequest(path='kept.txt', content='mine\n'))
         with pytest.raises(WorkspaceError):
@@ -56,21 +54,17 @@ def test_new_and_moved_files_work_and_never_replace_a_file(disk: Path) -> None:
             '*** Update File: b.txt\n*** Move to: c.txt\n@@\n-one\n+two\n*** End Patch\n'
         )
         await workspace.files.apply_patch(ApplyPatchEditRequest(input=patch))
-        await workspace.close()
-
-    asyncio.run(run())
 
     assert _read_disk(root) == {'kept.txt': 'mine\n', 'added.txt': 'new', 'c.txt': 'two\n'}
 
 
-def test_hashline_moves_and_deletes_files(disk: Path) -> None:
+async def test_hashline_moves_and_deletes_files(disk: Path) -> None:
     root = disk / 'hashline'
     root.mkdir()
     for name, content in (('plain.txt', 'one\n'), ('edited.txt', 'one\n'), ('empty.txt', ''), ('old.txt', 'x\n')):
         (root / name).write_text(content)
 
-    async def run() -> None:
-        workspace = NativeWorkspaceSession(root=root, edit_mode='hashline')
+    async with NativeWorkspaceSession(root=root, edit_mode='hashline') as workspace:
         for name, change in (
             ('plain.txt', 'MV moved.txt'),
             ('edited.txt', 'PUT {line}.={line}:\n+two\nMV changed.txt'),
@@ -82,9 +76,6 @@ def test_hashline_moves_and_deletes_files(disk: Path) -> None:
             line = ''.join(f'{row.line_number}:{row.short_hash}' for row in read.lines)
             text = f'*** Begin Patch\n[{name}#{read.observation.tag}]\n{change.format(line=line)}\n*** End Patch\n'
             await workspace.files.apply_hashline(HashlineEditRequest(input=text))
-        await workspace.close()
-
-    asyncio.run(run())
 
     assert _read_disk(root) == {'moved.txt': 'one\n', 'changed.txt': 'two\n'}
     assert not [path for path in root.iterdir() if path.name.startswith('.ovid')]

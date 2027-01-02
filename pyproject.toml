@@ -50,6 +50,7 @@ dev = [
     "maturin>=1.9.4,<2.0.0",
     "pillow>=13.0.0,<14.0.0",
     "pytest>=9.1.1",
+    "pytest-asyncio>=1.4.0",
     "pytest-cov>=7.1.0",
     "pytest-mock>=3.15.1",
     "ruff>=0.16.1",
@@ -148,6 +149,7 @@ addopts = [
     "--cov-report=term-missing",
     "--cov-fail-under=100",
 ]
+asyncio_mode = "auto"
 testpaths = ["tests"]
 # A test that hangs ends the run with the stack of each thread. Otherwise the CI job ends without a log.
 faulthandler_timeout = 180

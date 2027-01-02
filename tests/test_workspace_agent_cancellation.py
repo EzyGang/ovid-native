@@ -69,39 +69,36 @@ async def cancel_run_during_tool(
     tool_error.assert_not_called()
 
 
-def test_cancelled_run_stops_native_command_without_tool_result(tmp_path: Path, mocker: MockerFixture) -> None:
-    async def run() -> None:
-        loop = asyncio.get_running_loop()
-        workspace = NativeWorkspaceSession(root=tmp_path, enabled_operations=frozenset((WorkspaceOperation.COMMAND,)))
-        with socket.create_server(('127.0.0.1', 0)) as listener:
-            listener.setblocking(False)
-            script = (
-                'import socket, time; '
-                f'peer = socket.create_connection(("127.0.0.1", {listener.getsockname()[1]})); '
-                'time.sleep(30); peer.sendall(b"survived")'
+async def test_cancelled_run_stops_native_command_without_tool_result(tmp_path: Path, mocker: MockerFixture) -> None:
+    loop = asyncio.get_running_loop()
+    workspace = NativeWorkspaceSession(root=tmp_path, enabled_operations=frozenset((WorkspaceOperation.COMMAND,)))
+    with socket.create_server(('127.0.0.1', 0)) as listener:
+        listener.setblocking(False)
+        script = (
+            'import socket, time; '
+            f'peer = socket.create_connection(("127.0.0.1", {listener.getsockname()[1]})); '
+            'time.sleep(30); peer.sendall(b"survived")'
+        )
+        process = asyncio.ensure_future(loop.sock_accept(listener))
+        try:
+            await cancel_run_during_tool(
+                process.done,
+                call=('command', {'command': build_python_command(script)}),
+                capability=BaseCapability[None](
+                    id='command',
+                    contributions=CapabilityContributions(tools=(CommandTool(provider=workspace.command),)),
+                ),
+                workspace=workspace,
+                mocker=mocker,
             )
-            process = asyncio.ensure_future(loop.sock_accept(listener))
-            try:
-                await cancel_run_during_tool(
-                    process.done,
-                    call=('command', {'command': build_python_command(script)}),
-                    capability=BaseCapability[None](
-                        id='command',
-                        contributions=CapabilityContributions(tools=(CommandTool(provider=workspace.command),)),
-                    ),
-                    workspace=workspace,
-                    mocker=mocker,
-                )
-                connection, _ = process.result()
-                with connection, suppress(ConnectionResetError):
-                    assert await loop.sock_recv(connection, 1) == b''
-            finally:
-                await workspace.close()
-
-    asyncio.run(run())
+            connection, _ = process.result()
+            with connection, suppress(ConnectionResetError):
+                assert await loop.sock_recv(connection, 1) == b''
+        finally:
+            await workspace.close()
 
 
-def test_cancelled_run_cancels_native_grep_without_tool_result(tmp_path: Path, mocker: MockerFixture) -> None:
+async def test_cancelled_run_cancels_native_grep_without_tool_result(tmp_path: Path, mocker: MockerFixture) -> None:
     (tmp_path / 'source.txt').write_text('needle\n')
     started = Event()
     native_grep = mocker.spy(_native, 'search_grep')
@@ -118,18 +115,12 @@ def test_cancelled_run_cancels_native_grep_without_tool_result(tmp_path: Path, m
 
     mocker.patch('ovid_native.search.engine._native.search_grep', side_effect=grep_until_stopped)
 
-    async def run() -> None:
-        workspace = NativeWorkspaceSession(root=tmp_path)
-        try:
-            await cancel_run_during_tool(
-                started.is_set,
-                call=('grep', {'pattern': 'needle'}),
-                capability=SearchCapability[None](),
-                workspace=workspace,
-                mocker=mocker,
-            )
-        finally:
-            await workspace.close()
-
-    asyncio.run(run())
+    async with NativeWorkspaceSession(root=tmp_path) as workspace:
+        await cancel_run_during_tool(
+            started.is_set,
+            call=('grep', {'pattern': 'needle'}),
+            capability=SearchCapability[None](),
+            workspace=workspace,
+            mocker=mocker,
+        )
     assert isinstance(native_grep.spy_exception, _native.NativeSearchCancelledError)

@@ -1,111 +1,66 @@
-import asyncio
-import shlex
-import subprocess
-import sys
 from pathlib import Path
 
-from command_support import read_until
+from command_support import build_python_command, read_until
 
 from ovid_native.command.models import WorkspaceCommandJobRequest, WorkspaceCommandJobSnapshot
 from ovid_native.workspace.operations import WorkspaceOperation
 from ovid_native.workspace.service import NativeWorkspaceSession
 
 
-# PTY jobs run through cmd.exe on Windows and /bin/sh on Unix, so each platform quotes differently.
-def _build_shell_command(*arguments: str) -> str:
-    if sys.platform == 'win32':
-        return subprocess.list2cmdline(arguments)
-    return shlex.join(arguments)
-
-
-def _build_python_command(script: str) -> str:
-    return _build_shell_command(sys.executable, '-c', script)
-
-
-def test_pty_job_sees_a_terminal(tmp_path: Path) -> None:
-    async def run() -> WorkspaceCommandJobSnapshot:
-        return await _run_to_end(
-            tmp_path, _build_python_command('import sys; print(sys.stdin.isatty(), sys.stdout.isatty())')
-        )
-
-    finished = asyncio.run(run())
+async def test_pty_job_sees_a_terminal(tmp_path: Path) -> None:
+    finished = await _run_to_end(tmp_path, 'import sys; print(sys.stdin.isatty(), sys.stdout.isatty())')
 
     assert 'True True' in finished.head + finished.tail
     assert (finished.status, finished.exit_code) == ('exited', 0)
 
 
-def test_pty_write_answers_input(tmp_path: Path) -> None:
-    async def run() -> str:
-        session = _create_session(tmp_path)
-        try:
-            jobs = session.command_jobs
-            started = await jobs.start(
-                _build_request(_build_python_command('print("ready", flush=True); print(input().upper())'))
-            )
-            await read_until(jobs, started.job_id, 'ready', strip_ansi=True)
-            await jobs.write(started.job_id, 'ovid\r')
-            finished = await jobs.wait(started.job_id, timeout_seconds=15, strip_ansi=True)
-        finally:
-            await session.close()
-        return finished.head + finished.tail
+async def test_pty_write_answers_input(tmp_path: Path) -> None:
+    async with _create_session(tmp_path) as session:
+        jobs = session.command_jobs
+        started = await jobs.start(_build_request('print("ready", flush=True); print(input().upper())'))
+        await read_until(jobs, started.job_id, 'ready', strip_ansi=True)
+        await jobs.write(started.job_id, 'ovid\r')
+        finished = await jobs.wait(started.job_id, timeout_seconds=15, strip_ansi=True)
 
-    assert 'OVID' in asyncio.run(run())
+    assert 'OVID' in finished.head + finished.tail
 
 
-def test_pty_resize_changes_terminal_size(tmp_path: Path) -> None:
+async def test_pty_resize_changes_terminal_size(tmp_path: Path) -> None:
     script = (
         'import os; size = os.get_terminal_size(); print(f"size {size.columns}x{size.lines}", flush=True); input(); '
         'size = os.get_terminal_size(); print(f"size {size.columns}x{size.lines}")'
     )
 
-    async def run() -> tuple[str, str]:
-        session = _create_session(tmp_path)
-        try:
-            jobs = session.command_jobs
-            started = await jobs.start(_build_request(_build_python_command(script), cols=100, rows=30))
-            before = await read_until(jobs, started.job_id, 'size 100x30', strip_ansi=True)
-            await jobs.resize(started.job_id, cols=132, rows=43)
-            await jobs.write(started.job_id, '\r')
-            finished = await jobs.wait(started.job_id, timeout_seconds=15, strip_ansi=True)
-        finally:
-            await session.close()
-        return before, finished.head + finished.tail
-
-    before, after = asyncio.run(run())
+    async with _create_session(tmp_path) as session:
+        jobs = session.command_jobs
+        started = await jobs.start(_build_request(script, cols=100, rows=30))
+        before = await read_until(jobs, started.job_id, 'size 100x30', strip_ansi=True)
+        await jobs.resize(started.job_id, cols=132, rows=43)
+        await jobs.write(started.job_id, '\r')
+        finished = await jobs.wait(started.job_id, timeout_seconds=15, strip_ansi=True)
 
     assert 'size 100x30' in before
-    assert 'size 132x43' in after
+    assert 'size 132x43' in finished.head + finished.tail
 
 
-def test_pty_job_keeps_quotes_cwd_env_and_native_exit_code(tmp_path: Path) -> None:
+async def test_pty_job_keeps_quotes_cwd_env_and_native_exit_code(tmp_path: Path) -> None:
     nested = tmp_path / 'nested'
     nested.mkdir()
     script = 'import os, sys; print("quoted", os.getcwd(), os.environ["CUSTOM"]); sys.exit(7)'
 
-    async def run() -> WorkspaceCommandJobSnapshot:
-        return await _run_to_end(tmp_path, _build_python_command(script), cwd='nested', env={'CUSTOM': 'value'})
-
-    finished = asyncio.run(run())
+    finished = await _run_to_end(tmp_path, script, cwd='nested', env={'CUSTOM': 'value'})
 
     assert f'quoted {nested.resolve()} value' in finished.head + finished.tail
     assert (finished.status, finished.exit_code) == ('exited', 7)
 
 
-def test_pty_interrupt_stops_the_foreground_program(tmp_path: Path) -> None:
-    async def run() -> WorkspaceCommandJobSnapshot:
-        session = _create_session(tmp_path)
-        try:
-            jobs = session.command_jobs
-            started = await jobs.start(
-                _build_request(_build_python_command('import time; print("ready", flush=True); time.sleep(60)'))
-            )
-            await read_until(jobs, started.job_id, 'ready', strip_ansi=True)
-            await jobs.signal(started.job_id, 'interrupt')
-            return await jobs.wait(started.job_id, timeout_seconds=15)
-        finally:
-            await session.close()
-
-    finished = asyncio.run(run())
+async def test_pty_interrupt_stops_the_foreground_program(tmp_path: Path) -> None:
+    async with _create_session(tmp_path) as session:
+        jobs = session.command_jobs
+        started = await jobs.start(_build_request('import time; print("ready", flush=True); time.sleep(60)'))
+        await read_until(jobs, started.job_id, 'ready', strip_ansi=True)
+        await jobs.signal(started.job_id, 'interrupt')
+        finished = await jobs.wait(started.job_id, timeout_seconds=15)
 
     assert finished.status == 'exited'
     assert finished.exit_code != 0
@@ -116,18 +71,15 @@ def _create_session(root: Path) -> NativeWorkspaceSession:
 
 
 def _build_request(
-    command: str, *, cols: int = 400, rows: int = 40, **fields: str | dict[str, str]
+    script: str, *, cols: int = 400, rows: int = 40, **fields: str | dict[str, str]
 ) -> WorkspaceCommandJobRequest:
     return WorkspaceCommandJobRequest.model_validate(
-        {'command': command, 'pty': True, 'cols': cols, 'rows': rows, **fields}
+        {'command': build_python_command(script, pty=True), 'pty': True, 'cols': cols, 'rows': rows, **fields}
     )
 
 
-async def _run_to_end(root: Path, command: str, **fields: str | dict[str, str]) -> WorkspaceCommandJobSnapshot:
-    session = _create_session(root)
-    try:
+async def _run_to_end(root: Path, script: str, **fields: str | dict[str, str]) -> WorkspaceCommandJobSnapshot:
+    async with _create_session(root) as session:
         jobs = session.command_jobs
-        started = await jobs.start(_build_request(command, **fields))
+        started = await jobs.start(_build_request(script, **fields))
         return await jobs.wait(started.job_id, timeout_seconds=15, strip_ansi=True)
-    finally:
-        await session.close()

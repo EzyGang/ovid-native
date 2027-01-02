@@ -1,11 +1,11 @@
-import asyncio
 from pathlib import Path
 
 import pytest
 from pytest_mock import MockerFixture
+from tool_support import build_rewrite
 
 from ovid_native import _native
-from ovid_native.ast.models import AstRewriteApplyRequest, AstRewriteOperation, AstRewritePreviewRequest, AstScanOptions
+from ovid_native.ast.models import AstRewriteApplyRequest
 from ovid_native.command.engine import CommandEngine
 from ovid_native.command.models import WorkspaceCommandRequest
 from ovid_native.fff import FffConfig, FffEngine, FffFindRequest, FffGrepRequest
@@ -24,121 +24,97 @@ from ovid_native.workspace.models import WorkspaceFffProvider, WorkspaceSessionI
 from ovid_native.workspace.service import NativeWorkspaceSession
 
 
-def test_watch_mode_applies_native_edits_before_each_grep_without_rescan(tmp_path: Path, mocker: MockerFixture) -> None:
+async def test_watch_mode_applies_native_edits_before_each_grep_without_rescan(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
     for index in range(20):
         (tmp_path / f'file{index}.txt').write_text(f'old_{index}\n')
     rescan = mocker.spy(_native, 'rescan_fff_index')
 
-    async def run() -> list[list[str]]:
-        session = NativeWorkspaceSession(root=tmp_path)
-        found: list[list[str]] = []
-        try:
-            await session.fff.wait_ready(timeout_seconds=10.0)
-            for index in range(20):
-                path = f'file{index}.txt'
-                await session.files.read(WorkspaceReadRequest(path=path))
-                await session.files.replace(
-                    ReplaceEditRequest(path=path, old_string=f'old_{index}', new_string=f'new_{index}')
-                )
-                result = await session.fff.grep(FffGrepRequest(query=f'new_{index}', mode='plain'))
-                found.append([match.path for match in result.matches])
-        finally:
-            await session.close()
-        return found
+    async with NativeWorkspaceSession(root=tmp_path) as session:
+        await session.fff.wait_ready(timeout_seconds=10.0)
+        for index in range(20):
+            path = f'file{index}.txt'
+            await session.files.read(WorkspaceReadRequest(path=path))
+            await session.files.replace(
+                ReplaceEditRequest(path=path, old_string=f'old_{index}', new_string=f'new_{index}')
+            )
+            result = await session.fff.grep(FffGrepRequest(query=f'new_{index}', mode='plain'))
+            assert [match.path for match in result.matches] == [path]
 
-    assert asyncio.run(run()) == [[f'file{index}.txt'] for index in range(20)]
     assert rescan.call_count == 0
 
 
-def test_watch_mode_applies_created_moved_and_deleted_files(tmp_path: Path, mocker: MockerFixture) -> None:
+async def test_watch_mode_applies_created_moved_and_deleted_files(tmp_path: Path, mocker: MockerFixture) -> None:
     rescan = mocker.spy(_native, 'rescan_fff_index')
 
-    async def run() -> tuple[list[str], list[str], list[str]]:
-        session = NativeWorkspaceSession(root=tmp_path)
-        try:
-            await session.fff.wait_ready(timeout_seconds=10.0)
-            await session.files.write_file(WorkspaceWriteRequest(path='created.txt', content='token\n'))
-            created = await _find(session.fff, 'txt')
-            await session.files.move_file(WorkspaceMoveRequest(path='created.txt', destination='moved.txt'))
-            moved = await _find(session.fff, 'txt')
-            await session.files.delete_file(WorkspaceDeleteRequest(path='moved.txt'))
-            deleted = await _find(session.fff, 'txt')
-        finally:
-            await session.close()
-        return created, moved, deleted
+    async with NativeWorkspaceSession(root=tmp_path) as session:
+        await session.fff.wait_ready(timeout_seconds=10.0)
+        await session.files.write_file(WorkspaceWriteRequest(path='created.txt', content='token\n'))
+        created = await _find(session.fff, 'txt')
+        await session.files.move_file(WorkspaceMoveRequest(path='created.txt', destination='moved.txt'))
+        moved = await _find(session.fff, 'txt')
+        await session.files.delete_file(WorkspaceDeleteRequest(path='moved.txt'))
+        deleted = await _find(session.fff, 'txt')
 
-    assert asyncio.run(run()) == (['created.txt'], ['moved.txt'], [])
+    assert (created, moved, deleted) == (['created.txt'], ['moved.txt'], [])
     assert rescan.call_count == 0
 
 
-def test_rejected_index_update_falls_back_to_one_rescan(tmp_path: Path, mocker: MockerFixture) -> None:
+async def test_rejected_index_update_falls_back_to_one_rescan(tmp_path: Path, mocker: MockerFixture) -> None:
     (tmp_path / 'notes.txt').write_text('before\n')
     mocker.patch.object(_native, 'update_fff_paths', return_value=False)
     rescan = mocker.spy(_native, 'rescan_fff_index')
 
-    async def run() -> list[str]:
-        session = NativeWorkspaceSession(root=tmp_path)
-        try:
-            await session.fff.wait_ready(timeout_seconds=10.0)
-            await session.files.read(WorkspaceReadRequest(path='notes.txt'))
-            await session.files.replace(ReplaceEditRequest(path='notes.txt', old_string='before', new_string='after'))
-            result = await session.fff.grep(FffGrepRequest(query='after', mode='plain'))
-        finally:
-            await session.close()
-        return [match.path for match in result.matches]
+    async with NativeWorkspaceSession(root=tmp_path) as session:
+        await session.fff.wait_ready(timeout_seconds=10.0)
+        await session.files.read(WorkspaceReadRequest(path='notes.txt'))
+        await session.files.replace(ReplaceEditRequest(path='notes.txt', old_string='before', new_string='after'))
+        result = await session.fff.grep(FffGrepRequest(query='after', mode='plain'))
 
-    assert asyncio.run(run()) == ['notes.txt']
+    assert [match.path for match in result.matches] == ['notes.txt']
     assert rescan.call_count == 1
 
 
-def test_unreported_revision_change_settles_without_rescan(tmp_path: Path, mocker: MockerFixture) -> None:
+async def test_unreported_revision_change_settles_without_rescan(tmp_path: Path, mocker: MockerFixture) -> None:
     (tmp_path / 'sample.py').write_text("print('x')\n")
     rescan = mocker.spy(_native, 'rescan_fff_index')
-    preview = AstRewritePreviewRequest(
-        operations=(AstRewriteOperation(pattern='print($A)', replacement='logger.info($A)'),),
-        scan=AstScanOptions(paths=('sample.py',)),
-        language='python',
-    )
+    preview = build_rewrite('print($A)', 'logger.info($A)', 'sample.py', language='python')
 
-    async def run() -> list[str]:
-        session = NativeWorkspaceSession(root=tmp_path)
-        try:
-            await session.fff.wait_ready(timeout_seconds=10.0)
-            proposal = await session.ast.preview_rewrite(preview)
-            await session.ast.apply_rewrite(AstRewriteApplyRequest(proposal_id=proposal.proposal_id))
-            result = await session.fff.grep(FffGrepRequest(query='logger.info', mode='plain'))
-        finally:
-            await session.close()
-        return [match.path for match in result.matches]
+    async with NativeWorkspaceSession(root=tmp_path) as session:
+        await session.fff.wait_ready(timeout_seconds=10.0)
+        proposal = await session.ast.preview_rewrite(preview)
+        await session.ast.apply_rewrite(AstRewriteApplyRequest(proposal_id=proposal.proposal_id))
+        result = await session.fff.grep(FffGrepRequest(query='logger.info', mode='plain'))
 
-    assert asyncio.run(run()) == ['sample.py']
+    assert [match.path for match in result.matches] == ['sample.py']
     assert rescan.call_count == 0
 
 
 @pytest.mark.parametrize('config', (FffConfig(watch=False), FffConfig(refresh='rescan')))
-def test_rescan_mode_rescans_once_per_revision_change(tmp_path: Path, mocker: MockerFixture, config: FffConfig) -> None:
+async def test_rescan_mode_rescans_once_per_revision_change(
+    tmp_path: Path, mocker: MockerFixture, config: FffConfig
+) -> None:
     rescan = mocker.spy(_native, 'rescan_fff_index')
 
-    async def run() -> tuple[list[str], list[str]]:
-        native = create_native_workspace(tmp_path, error=WorkspaceConfigurationError)
-        events = NativeWorkspaceChangeEvents(session_id=WorkspaceSessionId('rescan'))
-        engine = FffEngine._create_from_workspace(native, config=config, change_events=events)
-        commands = CommandEngine(native, root=tmp_path, change_events=events)
-        try:
-            await engine.wait_ready(timeout_seconds=10.0)
-            await _find(engine, 'txt')
-            await commands.execute(WorkspaceCommandRequest(command='echo one > first.txt'))
-            first = await _find(engine, 'txt')
-            await commands.execute(WorkspaceCommandRequest(command='echo two > second.txt'))
-            await commands.execute(WorkspaceCommandRequest(command='echo three > third.txt'))
-            second = await _find(engine, 'txt')
-            await _find(engine, 'txt')
-        finally:
-            await commands.close()
-            await engine.close()
-        return first, second
+    native = create_native_workspace(tmp_path, error=WorkspaceConfigurationError)
+    events = NativeWorkspaceChangeEvents(session_id=WorkspaceSessionId('rescan'))
+    engine = FffEngine._create_from_workspace(native, config=config, change_events=events)
+    commands = CommandEngine(native, root=tmp_path, change_events=events)
+    try:
+        await engine.wait_ready(timeout_seconds=10.0)
+        await _find(engine, 'txt')
+        await commands.execute(WorkspaceCommandRequest(command='echo one > first.txt'))
+        first = await _find(engine, 'txt')
+        await commands.execute(WorkspaceCommandRequest(command='echo two > second.txt'))
+        await commands.execute(WorkspaceCommandRequest(command='echo three > third.txt'))
+        second = await _find(engine, 'txt')
+        await _find(engine, 'txt')
+    finally:
+        await commands.close()
+        await engine.close()
 
-    assert asyncio.run(run()) == (['first.txt'], ['first.txt', 'second.txt', 'third.txt'])
+    assert (first, second) == (['first.txt'], ['first.txt', 'second.txt', 'third.txt'])
     assert rescan.call_count == 2
 
 

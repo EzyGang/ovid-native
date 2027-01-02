@@ -118,12 +118,7 @@ where
 
 pub(crate) fn compile_pattern(request: &GrepRequest) -> Result<CompiledPattern, SearchError> {
     let literal = request.mode == "literal";
-    let rust_error = match build_rust_matcher(
-        &request.pattern,
-        request.case_sensitive,
-        request.multiline,
-        literal,
-    ) {
+    let rust_error = match build_rust_matcher(request, literal) {
         Ok(matcher) => {
             return Ok(CompiledPattern {
                 matcher: CompiledMatcher::Rust(matcher),
@@ -134,10 +129,7 @@ pub(crate) fn compile_pattern(request: &GrepRequest) -> Result<CompiledPattern, 
         Err(error) => error,
     };
 
-    if request.mode != "literal"
-        && let Ok(matcher) =
-            build_pcre2_matcher(&request.pattern, request.case_sensitive, request.multiline)
-    {
+    if !literal && let Ok(matcher) = build_pcre2_matcher(request) {
         return Ok(CompiledPattern {
             matcher: CompiledMatcher::Pcre2(matcher),
             engine: "pcre2",
@@ -145,13 +137,8 @@ pub(crate) fn compile_pattern(request: &GrepRequest) -> Result<CompiledPattern, 
         });
     }
     if request.mode == "auto" {
-        let matcher = build_rust_matcher(
-            &request.pattern,
-            request.case_sensitive,
-            request.multiline,
-            true,
-        )
-        .map_err(|error| SearchError::Pattern(error.to_string()))?;
+        let matcher = build_rust_matcher(request, true)
+            .map_err(|error| SearchError::Pattern(error.to_string()))?;
         return Ok(CompiledPattern {
             matcher: CompiledMatcher::Rust(matcher),
             engine: "rust",
@@ -163,34 +150,29 @@ pub(crate) fn compile_pattern(request: &GrepRequest) -> Result<CompiledPattern, 
 }
 
 fn build_rust_matcher(
-    pattern: &str,
-    case_sensitive: bool,
-    multiline: bool,
+    request: &GrepRequest,
     literal: bool,
 ) -> Result<grep_regex::RegexMatcher, grep_regex::Error> {
     let mut builder = grep_regex::RegexMatcherBuilder::new();
     builder
-        .case_insensitive(!case_sensitive)
+        .case_insensitive(!request.case_sensitive)
         .multi_line(true)
-        .dot_matches_new_line(multiline)
+        .dot_matches_new_line(request.multiline)
         .fixed_strings(literal);
-    if !multiline {
+    if !request.multiline {
         builder.line_terminator(Some(b'\n'));
     }
-    builder.build(pattern)
+    builder.build(&request.pattern)
 }
 
 fn build_pcre2_matcher(
-    pattern: &str,
-    case_sensitive: bool,
-    multiline: bool,
+    request: &GrepRequest,
 ) -> Result<grep_pcre2::RegexMatcher, grep_pcre2::Error> {
-    let mut builder = grep_pcre2::RegexMatcherBuilder::new();
-    builder
-        .caseless(!case_sensitive)
+    grep_pcre2::RegexMatcherBuilder::new()
+        .caseless(!request.case_sensitive)
         .multi_line(true)
-        .dotall(multiline)
+        .dotall(request.multiline)
         .utf(true)
-        .ucp(true);
-    builder.build(pattern)
+        .ucp(true)
+        .build(&request.pattern)
 }

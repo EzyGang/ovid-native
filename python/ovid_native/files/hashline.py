@@ -1,5 +1,4 @@
 import json
-from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any, cast
 
@@ -59,15 +58,6 @@ HASHLINE_EXAMPLES: tuple[str, ...] = (
 _PARSER = Lark(HASHLINE_GRAMMAR, parser='lalr', lexer='contextual')
 _MAX_INPUT_BYTES = 1024 * 1024
 _MAX_OPERATIONS = 1024
-
-
-@dataclass(frozen=True, slots=True)
-class _Locator:
-    kind: str
-    start: int | None = None
-    start_hash: str | None = None
-    end: int | None = None
-    end_hash: str | None = None
 
 
 # One edit is parsed for its access check and again to apply it, so the cache keeps the last input. The result has only
@@ -131,85 +121,54 @@ def _build_parse_error(value: str, error: UnexpectedToken | UnexpectedCharacters
 
 def _parse_section(tree: Tree[Any]) -> _native.NativeHashlineSection:
     header = cast(Tree[Any], tree.children[0])
-    path, tag = _parse_header(cast(Token, header.children[0]))
+    escaped_path, tag = str(cast(Token, header.children[0]))[1:-1].rsplit('#', 1)
+    path = _unescape(escaped_path, kind='header path')
     operations = tuple(_parse_operation(cast(Tree[Any], child)) for child in tree.children[1:])
-    return path, tag, operations
-
-
-def _parse_header(token: Token) -> tuple[str, str]:
-    inner = str(token)[1:-1]
-    path_value, tag = inner.rsplit('#', 1)
-    path = _unescape(path_value, kind='header path')
-    return path, tag.upper()
+    return path, tag.upper(), operations
 
 
 def _parse_operation(tree: Tree[Any]) -> _native.NativeHashlineOperation:
     kind = str(tree.data)
     if kind == 'remove':
-        return _build_native_operation('remove')
+        return 'remove', None, None, None, None, (), None, None
     if kind == 'move':
         destination = _parse_destination(cast(Tree[Any], tree.children[0]))
-        return _build_native_operation('move', destination=destination)
+        return 'move', None, None, None, None, (), None, destination
 
-    locator = _parse_locator(cast(Tree[Any], tree.children[0]))
+    locator, start, start_hash, end, end_hash = _parse_locator(cast(Tree[Any], tree.children[0]))
     if kind == 'put_body':
         body = tuple(str(cast(Tree[Any], child).children[0])[1:] for child in tree.children[1:])
-        return _build_native_operation(locator.kind, locator=locator, body=body)
-    register = _parse_register(cast(Token, tree.children[1])) if len(tree.children) > 1 else None
-    operation_kind = f'cut_{locator.kind.removeprefix("put_")}' if kind == 'cut' else locator.kind
-    return _build_native_operation(operation_kind, locator=locator, register=register)
+        return locator, start, start_hash, end, end_hash, body, None, None
+    register = str(tree.children[1])[1:] if len(tree.children) > 1 else None
+    operation = f'cut_{locator.removeprefix("put_")}' if kind == 'cut' else locator
+    return operation, start, start_hash, end, end_hash, (), register, None
 
 
-def _parse_locator(tree: Tree[Any]) -> _Locator:
+def _parse_locator(tree: Tree[Any]) -> tuple[str, int | None, str | None, int | None, str | None]:
     kind = str(tree.data)
     if kind == 'beginning':
-        return _Locator(kind='put_begin')
+        return 'put_begin', None, None, None, None
     if kind == 'ending':
-        return _Locator(kind='put_end')
+        return 'put_end', None, None, None, None
 
     start, start_hash = _parse_line_hash(cast(Token, tree.children[0]))
     if kind == 'single_line':
-        return _Locator('put_range', start, start_hash, start, start_hash)
+        return 'put_range', start, start_hash, start, start_hash
     if kind == 'inclusive_range':
         end, end_hash = _parse_line_hash(cast(Token, tree.children[1]))
-        return _Locator('put_range', start, start_hash, end, end_hash)
+        return 'put_range', start, start_hash, end, end_hash
     kinds = {
         'syntax_block': 'put_block',
         'before_line': 'put_before',
         'after_line': 'put_after',
         'after_syntax_block': 'put_after_block',
     }
-    return _Locator(kinds[kind], start, start_hash)
-
-
-def _build_native_operation(
-    kind: str,
-    *,
-    locator: _Locator | None = None,
-    body: tuple[str, ...] = (),
-    register: str | None = None,
-    destination: str | None = None,
-) -> _native.NativeHashlineOperation:
-    locator = locator or _Locator(kind)
-    return (
-        kind,
-        locator.start,
-        locator.start_hash,
-        locator.end,
-        locator.end_hash,
-        body,
-        register,
-        destination,
-    )
+    return kinds[kind], start, start_hash, None, None
 
 
 def _parse_line_hash(token: Token) -> tuple[int, str | None]:
     line, _, short_hash = str(token).partition(':')
     return int(line), short_hash.upper() or None
-
-
-def _parse_register(value: Token) -> str:
-    return str(value)[1:]
 
 
 def _parse_destination(tree: Tree[Any]) -> str:

@@ -29,9 +29,7 @@ pub(super) fn apply_unified_diff(
     threshold: f64,
 ) -> Result<AppliedDiff, WorkspaceError> {
     let diff = normalize_line_endings(diff.into());
-    let mut lines = (1..=current.count_lines())
-        .filter_map(|number| current.get_line(number))
-        .collect::<Vec<_>>();
+    let mut lines = current.source.lines().collect::<Vec<_>>();
     let mut required = HashSet::new();
     let mut matches = Vec::new();
     for hunk in parse_hunks(&diff)? {

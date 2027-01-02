@@ -1,4 +1,3 @@
-import asyncio
 from pathlib import Path
 from typing import cast
 
@@ -28,11 +27,10 @@ def build_patch_from_source(content: str, text: str) -> str:
     return f'*** Begin Patch\n{header}\nPUT {locator}.={locator}:\n+{text}\n*** End Patch\n'
 
 
-def test_read_hashline_edit_returns_fresh_follow_up_locators(tmp_path: Path) -> None:
-    async def run() -> None:
-        source = tmp_path / 'source.txt'
-        source.write_text('one\ntwo\nthree\n')
-        workspace = NativeWorkspaceSession(root=tmp_path, edit_mode='hashline')
+async def test_read_hashline_edit_returns_fresh_follow_up_locators(tmp_path: Path) -> None:
+    source = tmp_path / 'source.txt'
+    source.write_text('one\ntwo\nthree\n')
+    async with NativeWorkspaceSession(root=tmp_path, edit_mode='hashline') as workspace:
         observed = await workspace.files.read_file(WorkspaceFileReadRequest(path='source.txt'))
         receipt = observed.observation
         assert receipt is not None
@@ -54,16 +52,12 @@ def test_read_hashline_edit_returns_fresh_follow_up_locators(tmp_path: Path) -> 
         assert source.read_text() == 'one\nchanged again\nthree\n'
         assert second.preflight_complete is True
         assert second.commit_complete is True
-        await workspace.close()
-
-    asyncio.run(run())
 
 
-def test_grep_lines_authorize_hashline_without_reread(tmp_path: Path) -> None:
-    async def run() -> None:
-        source = tmp_path / 'source.txt'
-        source.write_text('alpha\nbeta\ngamma\n')
-        workspace = NativeWorkspaceSession(root=tmp_path, edit_mode='hashline')
+async def test_grep_lines_authorize_hashline_without_reread(tmp_path: Path) -> None:
+    source = tmp_path / 'source.txt'
+    source.write_text('alpha\nbeta\ngamma\n')
+    async with NativeWorkspaceSession(root=tmp_path, edit_mode='hashline') as workspace:
         presenter = create_presenter(workspace)
         result = await GrepTool[None](provider=workspace.search, presenter=presenter).execute(
             build_context(),
@@ -76,16 +70,12 @@ def test_grep_lines_authorize_hashline_without_reread(tmp_path: Path) -> None:
 
         await workspace.files.apply_hashline(HashlineEditRequest(input=patch))
         assert source.read_text() == 'alpha\ndelta\ngamma\n'
-        await workspace.close()
-
-    asyncio.run(run())
 
 
-def test_newline_terminated_grep_match_supplies_hashline_evidence(tmp_path: Path) -> None:
-    async def run() -> None:
-        source = tmp_path / 'source.txt'
-        source.write_bytes(b'alpha\nbeta\n')
-        workspace = NativeWorkspaceSession(root=tmp_path, edit_mode='hashline')
+async def test_newline_terminated_grep_match_supplies_hashline_evidence(tmp_path: Path) -> None:
+    source = tmp_path / 'source.txt'
+    source.write_bytes(b'alpha\nbeta\n')
+    async with NativeWorkspaceSession(root=tmp_path, edit_mode='hashline') as workspace:
         presenter = create_presenter(workspace)
         result = await GrepTool[None](provider=workspace.search, presenter=presenter).execute(
             build_context(),
@@ -93,16 +83,12 @@ def test_newline_terminated_grep_match_supplies_hashline_evidence(tmp_path: Path
         )
 
         assert cast(str, result.content).splitlines()[0].startswith('[source.txt#')
-        await workspace.close()
-
-    asyncio.run(run())
 
 
-def test_ast_lines_authorize_hashline_without_reread(tmp_path: Path) -> None:
-    async def run() -> None:
-        source = tmp_path / 'source.py'
-        source.write_text('value = (\n    1 +\n    2\n)\n')
-        workspace = NativeWorkspaceSession(root=tmp_path, edit_mode='hashline')
+async def test_ast_lines_authorize_hashline_without_reread(tmp_path: Path) -> None:
+    source = tmp_path / 'source.py'
+    source.write_text('value = (\n    1 +\n    2\n)\n')
+    async with NativeWorkspaceSession(root=tmp_path, edit_mode='hashline') as workspace:
         presenter = create_presenter(workspace)
         result = await AstGrepTool[None](provider=workspace.ast, presenter=presenter).execute(
             build_context(),
@@ -115,16 +101,12 @@ def test_ast_lines_authorize_hashline_without_reread(tmp_path: Path) -> None:
         patch = f'*** Begin Patch\n{header}\nPUT {locator}.={locator}:\n+    3 +\n*** End Patch\n'
         await workspace.files.apply_hashline(HashlineEditRequest(input=patch))
         assert source.read_text() == 'value = (\n    3 +\n    2\n)\n'
-        await workspace.close()
-
-    asyncio.run(run())
 
 
-def test_fff_exact_lines_authorize_hashline_and_stale_lines_fail(tmp_path: Path) -> None:
-    async def run() -> None:
-        source = tmp_path / 'source.txt'
-        source.write_text('alpha\n')
-        workspace = NativeWorkspaceSession(root=tmp_path, edit_mode='hashline')
+async def test_fff_exact_lines_authorize_hashline_and_stale_lines_fail(tmp_path: Path) -> None:
+    source = tmp_path / 'source.txt'
+    source.write_text('alpha\n')
+    async with NativeWorkspaceSession(root=tmp_path, edit_mode='hashline') as workspace:
         presenter = create_presenter(workspace)
         await workspace.fff.start()
         await workspace.fff.wait_ready(timeout_seconds=10.0)
@@ -157,16 +139,12 @@ def test_fff_exact_lines_authorize_hashline_and_stale_lines_fail(tmp_path: Path)
             )
 
         assert source.read_text() == 'external\n'
-        await workspace.close()
-
-    asyncio.run(run())
 
 
-def test_hashline_allows_an_unrelated_current_change(tmp_path: Path) -> None:
-    async def run() -> None:
-        source = tmp_path / 'source.txt'
-        source.write_text('one\ntwo\nthree\nfour\n')
-        workspace = NativeWorkspaceSession(root=tmp_path, edit_mode='hashline')
+async def test_hashline_allows_an_unrelated_current_change(tmp_path: Path) -> None:
+    source = tmp_path / 'source.txt'
+    source.write_text('one\ntwo\nthree\nfour\n')
+    async with NativeWorkspaceSession(root=tmp_path, edit_mode='hashline') as workspace:
         observed = await workspace.files.read_file(WorkspaceFileReadRequest(path='source.txt'))
         receipt = observed.observation
         assert receipt is not None
@@ -178,9 +156,6 @@ def test_hashline_allows_an_unrelated_current_change(tmp_path: Path) -> None:
             )
         )
         assert source.read_text() == 'one\nchanged\nthree\nexternal\n'
-        await workspace.close()
-
-    asyncio.run(run())
 
 
 def test_hashline_parser_supports_registers_moves_and_rejects_invalid_escapes() -> None:

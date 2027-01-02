@@ -34,24 +34,21 @@ impl ScanCandidate {
         if is_symlink && !is_explicitly_selected_file(&relative, selections) {
             return Ok(None);
         }
-        let followed_metadata = if is_symlink {
-            Some(fs::metadata(entry.path()).map_err(|error| {
+        let followed_metadata = is_symlink
+            .then(|| fs::metadata(entry.path()))
+            .transpose()
+            .map_err(|error| {
                 WorkspaceError::Path(format!("cannot inspect workspace path {relative}: {error}"))
-            })?)
+            })?;
+        let followed_type = followed_metadata
+            .as_ref()
+            .map_or(native_file_type, fs::Metadata::file_type);
+        let file_type = if followed_type.is_file() && requested_kind != ScanFileKind::Directories {
+            WorkspaceFileType::File
+        } else if followed_type.is_dir() && requested_kind != ScanFileKind::Files {
+            WorkspaceFileType::Directory
         } else {
-            None
-        };
-        let file_type = match (
-            followed_metadata
-                .as_ref()
-                .is_some_and(fs::Metadata::is_file)
-                || native_file_type.is_file(),
-            followed_metadata.as_ref().is_some_and(fs::Metadata::is_dir)
-                || native_file_type.is_dir(),
-        ) {
-            (true, false) if requested_kind != ScanFileKind::Directories => WorkspaceFileType::File,
-            (false, true) if requested_kind != ScanFileKind::Files => WorkspaceFileType::Directory,
-            _ => return Ok(None),
+            return Ok(None);
         };
         Ok(Some(Self {
             entry,
@@ -81,41 +78,34 @@ impl ScanCandidate {
     }
 
     pub(super) fn into_entry(self, level: MetadataLevel) -> Result<WorkspaceEntry, WorkspaceError> {
-        let needs_metadata = match (level, self.file_type) {
-            (MetadataLevel::Minimal, _) | (MetadataLevel::Size, WorkspaceFileType::Directory) => {
-                false
-            }
-            (MetadataLevel::Size | MetadataLevel::Full, WorkspaceFileType::File)
-            | (MetadataLevel::Full, WorkspaceFileType::Directory) => true,
-        };
         let inspect = |error: &dyn fmt::Display| {
             WorkspaceError::Path(format!(
                 "cannot inspect workspace path {}: {error}",
                 self.relative
             ))
         };
-        let metadata = match (self.followed_metadata, needs_metadata, self.file_type) {
+        let metadata = match (self.followed_metadata, self.file_type, level) {
             (Some(metadata), _, _) => Some(metadata),
-            (None, false, _) => None,
-            (None, true, WorkspaceFileType::File) => {
+            (None, _, MetadataLevel::Minimal)
+            | (None, WorkspaceFileType::Directory, MetadataLevel::Size) => None,
+            (None, WorkspaceFileType::File, _) => {
                 Some(self.entry.metadata().map_err(|error| inspect(&error))?)
             }
             // On Windows, a directory listing can keep older metadata for a directory whose
             // children changed. The scan thus reads directory metadata from the directory.
-            (None, true, WorkspaceFileType::Directory) => {
+            (None, WorkspaceFileType::Directory, MetadataLevel::Full) => {
                 Some(fs::symlink_metadata(self.entry.path()).map_err(|error| inspect(&error))?)
             }
         };
-        let size = if level != MetadataLevel::Minimal && self.file_type == WorkspaceFileType::File {
-            metadata.as_ref().map(fs::Metadata::len)
-        } else {
-            None
-        };
-        let modified = if level == MetadataLevel::Full {
-            metadata.as_ref().and_then(|value| value.modified().ok())
-        } else {
-            None
-        };
+        let size = metadata
+            .as_ref()
+            .filter(|_| {
+                level != MetadataLevel::Minimal && self.file_type == WorkspaceFileType::File
+            })
+            .map(fs::Metadata::len);
+        let modified = metadata
+            .filter(|_| level == MetadataLevel::Full)
+            .and_then(|metadata| metadata.modified().ok());
         Ok(WorkspaceEntry {
             path: self.entry.into_path(),
             relative: self.relative,

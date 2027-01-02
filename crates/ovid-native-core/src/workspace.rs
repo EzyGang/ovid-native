@@ -4,8 +4,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
-use fs2::FileExt;
-
 use crate::{
     ObservationLedger, PolicyGeneration, WorkspaceError, WorkspacePolicy, compute_sha256, path,
 };
@@ -153,7 +151,7 @@ impl Workspace {
             .map_err(|error| {
                 WorkspaceError::Write(format!("cannot open workspace lock: {error}"))
             })?;
-        FileExt::lock_exclusive(&file)
+        file.lock()
             .map_err(|error| WorkspaceError::Write(format!("cannot lock workspace: {error}")))?;
 
         Ok(WorkspaceWriteGuard {

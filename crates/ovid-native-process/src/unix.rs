@@ -11,7 +11,7 @@ use crate::{TerminalProcess, TerminalSize, unix_orphans, unix_terminal};
 
 #[derive(Default)]
 pub(crate) struct Members {
-    group: Option<i32>,
+    pub(crate) group: Option<i32>,
 }
 
 pub(crate) fn spawn(
@@ -79,10 +79,6 @@ pub(crate) fn terminate(members: &mut Members, grace: Duration) -> io::Result<()
         thread::sleep(Duration::from_millis(5));
     }
     Ok(())
-}
-
-pub(crate) const fn group(members: &Members) -> Option<i32> {
-    members.group
 }
 
 pub(crate) fn stop_group(group: i32, grace: Duration) -> io::Result<()> {

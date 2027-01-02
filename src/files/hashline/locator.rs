@@ -130,9 +130,9 @@ impl AnchorScope<'_> {
 
     fn resolve_block(&self, operation: &HashlineOperation) -> Result<Range<usize>, WorkspaceError> {
         let anchor = self.resolve_anchor(operation)?;
-        let (start, end) = resolve_syntax_block(self.rows.path, &self.rows.text.source, anchor)?;
-        self.require_lines(start..=end)?;
-        Ok(start - 1..end)
+        let end = resolve_syntax_block(self.rows.path, &self.rows.text.source, anchor)?;
+        self.require_lines(anchor..=end)?;
+        Ok(anchor - 1..end)
     }
 
     fn resolve_anchor(&self, operation: &HashlineOperation) -> Result<usize, WorkspaceError> {

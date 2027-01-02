@@ -1,4 +1,3 @@
-import asyncio
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -28,18 +27,18 @@ class TestSqliteStore(ConversationStoreSuite, IsolatedAsyncioTestCase):
         """The store keeps no file open between two calls."""
 
 
-def test_damaged_record_and_missing_file_raise_a_persistence_error(tmp_path: Path) -> None:
+async def test_damaged_record_and_missing_file_raise_a_persistence_error(tmp_path: Path) -> None:
     path = tmp_path / 'conversations.db'
     store = SqliteStore(path)
     conversation_id = ConversationId.new()
     message = AgentMessage(role='request', parts=(UserPromptPart(content='one'),))
-    asyncio.run(store.append(conversation_id, (message,)))
+    await store.append(conversation_id, (message,))
 
     with closing(sqlite3.connect(path)) as connection, connection:
         connection.execute("UPDATE records SET value = '[{]'")
     with pytest.raises(PersistenceError, match='not valid'):
-        asyncio.run(store.load(conversation_id))
+        await store.load(conversation_id)
 
     path.unlink()
     with pytest.raises(PersistenceError, match='not accessible'):
-        asyncio.run(store.append(conversation_id, (message,)))
+        await store.append(conversation_id, (message,))

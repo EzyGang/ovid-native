@@ -108,15 +108,14 @@ fn find_target_lines(scope: &RowScope<'_>, operation: &HashlineOperation) -> Ran
         "put_end" => scope.text.count_lines(),
         _ => operation.start.unwrap_or(1),
     };
-    let (start, end) = match operation.kind.as_str() {
+    let end = match operation.kind.as_str() {
         "put_block" | "cut_block" | "put_after_block" => {
-            resolve_syntax_block(scope.path, &scope.text.source, anchor)
-                .map_or((anchor, anchor), |(start, end)| (start.min(anchor), end))
+            resolve_syntax_block(scope.path, &scope.text.source, anchor).unwrap_or(anchor)
         }
-        _ => (anchor, operation.end.unwrap_or(anchor)),
+        _ => operation.end.unwrap_or(anchor),
     };
 
-    start..=end
+    anchor..=end
 }
 
 fn is_failed_line(scope: &AnchorScope<'_>, operation: &HashlineOperation, line: usize) -> bool {

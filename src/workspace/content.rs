@@ -9,7 +9,6 @@ use crate::workspace::WorkspaceError;
 #[derive(Clone, Debug)]
 pub(crate) struct ContentRead {
     pub bytes: Vec<u8>,
-    pub searched_bytes: u64,
     pub total_bytes: u64,
     pub complete: bool,
     pub binary: bool,
@@ -45,7 +44,7 @@ pub(crate) struct WorkspaceBytesRead {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct WorkspaceDirectoryEntry {
     pub path: String,
-    pub kind: String,
+    pub kind: &'static str,
     pub size: Option<u64>,
 }
 
@@ -77,7 +76,6 @@ pub(crate) fn read_content(
     let complete = total_bytes <= max_bytes;
 
     Ok(ContentRead {
-        searched_bytes: bytes.len() as u64,
         binary: bytes.contains(&0),
         bytes,
         total_bytes,

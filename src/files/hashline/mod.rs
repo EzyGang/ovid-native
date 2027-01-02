@@ -58,14 +58,13 @@ fn build_journal_entry(plan: &HashlineFilePlan) -> (JournalEntry, Option<&Path>)
         .as_ref()
         .map(|text| compute_sha256(text.source.as_bytes()));
     let entry = JournalEntry {
+        operation: plan.effect.as_str().to_owned(),
+        path: plan.path.clone(),
+        destination,
+        before: Some(plan.before.clone()),
+        after,
+        blob: None,
         staged,
-        ..JournalEntry::new(
-            plan.effect.as_str(),
-            &plan.path,
-            destination,
-            Some(plan.before.clone()),
-            after,
-        )
     };
     let is_touched = staged || plan.bytes.is_some();
     (entry, is_touched.then_some(plan.target.as_path()))

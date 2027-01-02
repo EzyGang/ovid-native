@@ -1,4 +1,3 @@
-import asyncio
 from pathlib import Path
 from typing import cast
 
@@ -22,109 +21,82 @@ from ovid_native.workspace.errors import WorkspaceHashlineRejectedError
 from ovid_native.workspace.service import NativeWorkspaceSession
 
 
-def test_read_and_write_tools_return_their_results(tmp_path: Path) -> None:
-    workspace = NativeWorkspaceSession(root=tmp_path)
-    write_tool = WriteTool[None](provider=workspace.files, state=workspace.edit_mode)
-    assert write_tool.args_type.model_json_schema()['properties'].keys() == {'path', 'content'}
+async def test_read_and_write_tools_return_their_results(tmp_path: Path) -> None:
+    async with NativeWorkspaceSession(root=tmp_path) as workspace:
+        write_tool = WriteTool[None](provider=workspace.files, state=workspace.edit_mode)
+        assert write_tool.args_type.model_json_schema()['properties'].keys() == {'path', 'content'}
 
-    _, directory = asyncio.run(create_core_read(workspace)('.'))
-    assert directory == {
-        'status': 'ok',
-        'kind': 'directory',
-        'requested': '.',
-        'path': '.',
-        'scanned_entries': 0,
-        'tree_lines': 0,
-        'returned_lines': 0,
-        'per_directory_child_limit': 12,
-        'limited_directories': 0,
-        'omitted_entries': 0,
-        'scan_truncated': False,
-        'truncated': False,
-    }
+        _, directory = await create_core_read(workspace)('.')
+        assert directory == {
+            'status': 'ok',
+            'kind': 'directory',
+            'requested': '.',
+            'path': '.',
+            'scanned_entries': 0,
+            'tree_lines': 0,
+            'returned_lines': 0,
+            'per_directory_child_limit': 12,
+            'limited_directories': 0,
+            'omitted_entries': 0,
+            'scan_truncated': False,
+            'truncated': False,
+        }
 
-    created = asyncio.run(
-        write_tool.execute(
-            build_context(),
-            WorkspaceWriteRequest(path='source.txt', content='one\n'),
+        created = await write_tool.execute(build_context(), WorkspaceWriteRequest(path='source.txt', content='one\n'))
+        assert created.content == '[source.txt]\n1:one\n\nCreated source.txt.'
+        observed = await workspace.files.read_file(WorkspaceFileReadRequest(path='source.txt'))
+        assert observed.observation is not None
+        assert observed.render().startswith('[source.txt#')
+        replaced = await write_tool.execute(build_context(), WorkspaceWriteRequest(path='source.txt', content='two\n'))
+        assert replaced.metadata['mode'] == 'write'
+        assert replaced.content == '[source.txt]\n1:two\n\nOverwrote the existing file source.txt.'
+        workspace.policy.update(max_observation_file_bytes=2)
+        unrendered = await write_tool.execute(
+            build_context(), WorkspaceWriteRequest(path='source.txt', content='two\n')
         )
-    )
-    assert created.content == '[source.txt]\n1:one\n\nCreated source.txt.'
-    observed = asyncio.run(workspace.files.read_file(WorkspaceFileReadRequest(path='source.txt')))
-    assert observed.observation is not None
-    assert observed.render().startswith('[source.txt#')
-    replaced = asyncio.run(
-        write_tool.execute(
-            build_context(),
-            WorkspaceWriteRequest(path='source.txt', content='two\n'),
-        )
-    )
-    assert replaced.metadata['mode'] == 'write'
-    assert replaced.content == '[source.txt]\n1:two\n\nOverwrote the existing file source.txt.'
-    workspace.policy.update(max_observation_file_bytes=2)
-    unrendered = asyncio.run(
-        write_tool.execute(
-            build_context(),
-            WorkspaceWriteRequest(path='source.txt', content='two\n'),
-        )
-    )
-    assert unrendered.content == 'Overwrote the existing file source.txt.'
-    assert (tmp_path / 'source.txt').read_text() == 'two\n'
-    asyncio.run(workspace.close())
+        assert unrendered.content == 'Overwrote the existing file source.txt.'
+        assert (tmp_path / 'source.txt').read_text() == 'two\n'
 
 
-def test_edit_mode_toolset_executes_patch_and_recaptures_each_step(tmp_path: Path) -> None:
+async def test_edit_mode_toolset_executes_patch_and_recaptures_each_step(tmp_path: Path) -> None:
     (tmp_path / 'source.txt').write_text('one\n')
-    workspace = NativeWorkspaceSession(root=tmp_path, edit_mode=EditMode.PATCH)
-    asyncio.run(workspace.files.read_file(WorkspaceFileReadRequest(path='source.txt')))
-    toolset = create_edit_toolset(workspace)
-    tools = asyncio.run(toolset.get_tools(build_context().run))
-    assert [tool.id for tool in tools] == ['ovid_native.files.edit.patch']
+    async with NativeWorkspaceSession(root=tmp_path, edit_mode=EditMode.PATCH) as workspace:
+        await workspace.files.read_file(WorkspaceFileReadRequest(path='source.txt'))
+        toolset = create_edit_toolset(workspace)
+        tools = await toolset.get_tools(build_context().run)
+        assert [tool.id for tool in tools] == ['ovid_native.files.edit.patch']
 
-    result = asyncio.run(
-        tools[0].execute(
-            build_context(),
-            PatchEditRequest(
-                path='source.txt',
-                edits=(PatchEditEntry(operation='delete'),),
-            ),
+        result = await tools[0].execute(
+            build_context(), PatchEditRequest(path='source.txt', edits=(PatchEditEntry(operation='delete'),))
         )
-    )
-    assert result.content == 'delete: source.txt'
-    bound = asyncio.run(toolset.prepare_for_step(build_context().run))
-    workspace.edit_mode.set(EditMode.REPLACE)
-    rebound = asyncio.run(bound.prepare_for_step(build_context().run))
-    assert [tool.id for tool in asyncio.run(rebound.get_tools(build_context().run))] == [
-        'ovid_native.files.edit.replace'
-    ]
-    asyncio.run(workspace.close())
+        assert result.content == 'delete: source.txt'
+        bound = await toolset.prepare_for_step(build_context().run)
+        workspace.edit_mode.set(EditMode.REPLACE)
+        rebound = await bound.prepare_for_step(build_context().run)
+        assert [tool.id for tool in await rebound.get_tools(build_context().run)] == ['ovid_native.files.edit.replace']
 
 
-def test_direct_delete_and_move_use_shared_file_engine(tmp_path: Path) -> None:
-    workspace = NativeWorkspaceSession(root=tmp_path)
-    created = asyncio.run(workspace.files.write_file(WorkspaceWriteRequest(path='./source.txt', content='one\n')))
-    moved = asyncio.run(
-        workspace.files.move_file(WorkspaceMoveRequest(path=r'.\source.txt', destination='./moved.txt'))
-    )
-    assert created.changes[0].path == 'source.txt'
-    assert moved.changes[0].path == 'source.txt'
-    assert moved.changes[0].destination == 'moved.txt'
-    assert not (tmp_path / 'source.txt').exists()
-    assert (tmp_path / 'moved.txt').read_text() == 'one\n'
+async def test_direct_delete_and_move_use_shared_file_engine(tmp_path: Path) -> None:
+    async with NativeWorkspaceSession(root=tmp_path) as workspace:
+        created = await workspace.files.write_file(WorkspaceWriteRequest(path='./source.txt', content='one\n'))
+        moved = await workspace.files.move_file(WorkspaceMoveRequest(path=r'.\source.txt', destination='./moved.txt'))
+        assert created.changes[0].path == 'source.txt'
+        assert moved.changes[0].path == 'source.txt'
+        assert moved.changes[0].destination == 'moved.txt'
+        assert not (tmp_path / 'source.txt').exists()
+        assert (tmp_path / 'moved.txt').read_text() == 'one\n'
 
-    asyncio.run(workspace.files.read_file(WorkspaceFileReadRequest(path=r'.\moved.txt')))
-    deleted = asyncio.run(workspace.files.delete_file(WorkspaceDeleteRequest(path='./moved.txt')))
-    assert deleted.changes[0].path == 'moved.txt'
-    assert deleted.post_edit_sources == ()
-    assert not (tmp_path / 'moved.txt').exists()
-    asyncio.run(workspace.close())
+        await workspace.files.read_file(WorkspaceFileReadRequest(path=r'.\moved.txt'))
+        deleted = await workspace.files.delete_file(WorkspaceDeleteRequest(path='./moved.txt'))
+        assert deleted.changes[0].path == 'moved.txt'
+        assert deleted.post_edit_sources == ()
+        assert not (tmp_path / 'moved.txt').exists()
 
 
-def test_read_and_hashline_tools_render_captured_source_modes(tmp_path: Path) -> None:
-    async def run() -> None:
-        source = tmp_path / 'source.txt'
-        source.write_text('one\ntwo\nthree\n')
-        workspace = NativeWorkspaceSession(root=tmp_path, edit_mode=EditMode.HASHLINE)
+async def test_read_and_hashline_tools_render_captured_source_modes(tmp_path: Path) -> None:
+    source = tmp_path / 'source.txt'
+    source.write_text('one\ntwo\nthree\n')
+    async with NativeWorkspaceSession(root=tmp_path, edit_mode=EditMode.HASHLINE) as workspace:
         read = create_core_read(workspace)
         observed, _ = await read('source.txt:1-2')
         header, first, _ = observed.splitlines()
@@ -133,9 +105,8 @@ def test_read_and_hashline_tools_render_captured_source_modes(tmp_path: Path) ->
         [hashline] = await create_edit_toolset(workspace).get_tools(build_context().run)
         locator = first.split('|', maxsplit=1)[0]
         patch = f'*** Begin Patch\n{header}\nPUT {locator}.={locator}:\n+changed\n*** End Patch\n'
-        other = NativeWorkspaceSession(root=tmp_path)
-        third = (await other.files.read_file(WorkspaceFileReadRequest(path='source.txt'))).lines[2].short_hash
-        await other.close()
+        async with NativeWorkspaceSession(root=tmp_path) as other:
+            third = (await other.files.read_file(WorkspaceFileReadRequest(path='source.txt'))).lines[2].short_hash
         unseen = patch.replace(f'PUT {locator}.={locator}', f'PUT 3:{third}.=3:{third}')
         with pytest.raises(WorkspaceHashlineRejectedError, match='source.txt:3'):
             await hashline.execute(build_context(), HashlineEditRequest(input=unseen))
@@ -145,6 +116,3 @@ def test_read_and_hashline_tools_render_captured_source_modes(tmp_path: Path) ->
         workspace.edit_mode.set(EditMode.APPLY_PATCH)
         partial, _ = await read('source.txt', offset=1, limit=1)
         assert partial.splitlines() == ['[source.txt]', '1:changed']
-        await workspace.close()
-
-    asyncio.run(run())

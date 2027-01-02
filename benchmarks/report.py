@@ -12,7 +12,7 @@ def main() -> None:
     parser.add_argument('--output', type=Path, default=RESULTS_PATH)
     args = parser.parse_args()
 
-    records = sorted(path for path in DATA_ROOT.glob('v*/*/*.json'))
+    records = sorted(DATA_ROOT.glob('v*/*/*.json'))
     groups: dict[str, list[tuple[str, Path, pyperf.BenchmarkSuite]]] = defaultdict(list)
     for path in records:
         with path.open(encoding='utf-8') as record:

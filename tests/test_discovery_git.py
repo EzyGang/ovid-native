@@ -37,7 +37,7 @@ def repository(tmp_path: Path, mocker: MockerFixture) -> HostileRepository:
     ),
     ids=lambda value: next(iter(value)) if isinstance(value, dict) else '',
 )
-def test_a_folder_without_trust_starts_no_configured_program(
+async def test_a_folder_without_trust_starts_no_configured_program(
     repository: HostileRepository, settings: dict[str, str], started_by_git: bool, withheld: bool
 ) -> None:
     hooks = repository.folder.parent / 'hooks'
@@ -46,7 +46,7 @@ def test_a_folder_without_trust_starts_no_configured_program(
     paths = {PROGRAM: repository.program.as_posix(), HOOKS: hooks.as_posix()}
     repository.configure({name: paths.get(value, value) for name, value in settings.items()})
 
-    facts = asyncio.run(read_git_facts(repository.folder, trusted=False))
+    facts = await read_git_facts(repository.folder, trusted=False)
 
     assert not repository.marker.exists()
     assert facts.branch == 'main'
@@ -57,17 +57,17 @@ def test_a_folder_without_trust_starts_no_configured_program(
     assert repository.is_started_by_plain_git() is started_by_git
 
 
-def test_included_and_worktree_configuration_is_part_of_the_check(repository: HostileRepository) -> None:
+async def test_included_and_worktree_configuration_is_part_of_the_check(repository: HostileRepository) -> None:
     included = repository.folder / '.git' / 'included'
     included.write_text(f'[filter "evil"]\n\tclean = {repository.program.as_posix()}\n', encoding='utf-8')
     repository.configure({'include.path': 'included'})
-    from_include = asyncio.run(read_git_facts(repository.folder, trusted=False))
+    from_include = await read_git_facts(repository.folder, trusted=False)
     included.unlink()
-    without_include = asyncio.run(read_git_facts(repository.folder, trusted=False))
+    without_include = await read_git_facts(repository.folder, trusted=False)
     repository.configure({'extensions.worktreeConfig': 'true'})
     repository.run('config', '--worktree', 'filter.evil.clean', repository.program.as_posix())
 
-    from_worktree = asyncio.run(read_git_facts(repository.folder, trusted=False))
+    from_worktree = await read_git_facts(repository.folder, trusted=False)
 
     assert not repository.marker.exists()
     assert (from_include.status_withheld, without_include.status_withheld) == (True, False)
@@ -75,7 +75,9 @@ def test_included_and_worktree_configuration_is_part_of_the_check(repository: Ho
     assert repository.is_started_by_plain_git()
 
 
-def test_a_submodule_starts_no_program_and_a_new_commit_stays_visible(tmp_path: Path, mocker: MockerFixture) -> None:
+async def test_a_submodule_starts_no_program_and_a_new_commit_stays_visible(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
     isolate_git(mocker)
     source = HostileRepository(tmp_path / 'source' / 'library')
     parent = HostileRepository(tmp_path / 'work' / 'repository')
@@ -88,10 +90,10 @@ def test_a_submodule_starts_no_program_and_a_new_commit_stays_visible(tmp_path: 
     parent.run('-C', 'library', 'config', 'filter.evil.clean', program)
     parent.configure({'submodule.library.ignore': 'none'})
 
-    changed = asyncio.run(read_git_facts(parent.folder, trusted=False))
+    changed = await read_git_facts(parent.folder, trusted=False)
     parent.run('-C', 'library', 'commit', '-q', '--allow-empty', '-m', 'Second commit')
     parent.marker.unlink(missing_ok=True)
-    committed = asyncio.run(read_git_facts(parent.folder, trusted=False))
+    committed = await read_git_facts(parent.folder, trusted=False)
 
     assert not parent.marker.exists()
     assert ' M library' not in changed.status
@@ -99,10 +101,10 @@ def test_a_submodule_starts_no_program_and_a_new_commit_stays_visible(tmp_path: 
     assert parent.is_started_by_plain_git()
 
 
-def test_a_bare_repository_inside_a_clone_gives_no_facts(repository: HostileRepository) -> None:
+async def test_a_bare_repository_inside_a_clone_gives_no_facts(repository: HostileRepository) -> None:
     repository.enter_embedded_repository()
 
-    facts = asyncio.run(read_git_facts(repository.folder, trusted=False))
+    facts = await read_git_facts(repository.folder, trusted=False)
 
     assert facts == GitFacts()
     assert not repository.marker.exists()
@@ -110,7 +112,7 @@ def test_a_bare_repository_inside_a_clone_gives_no_facts(repository: HostileRepo
 
 
 @pytest.mark.parametrize('trusted', (False, True))
-def test_a_partial_clone_starts_no_fetch_program(repository: HostileRepository, trusted: bool) -> None:
+async def test_a_partial_clone_starts_no_fetch_program(repository: HostileRepository, trusted: bool) -> None:
     repository.configure(
         {
             'remote.origin.url': 'ssh://example.com/a.git',
@@ -125,14 +127,14 @@ def test_a_partial_clone_starts_no_fetch_program(repository: HostileRepository, 
         path.chmod(0o600)
         path.unlink()
 
-    facts = asyncio.run(read_git_facts(repository.folder, trusted=trusted))
+    facts = await read_git_facts(repository.folder, trusted=trusted)
 
     assert not repository.marker.exists()
     assert facts.recent_commits == ()
     assert repository.is_started_by_plain_git()
 
 
-def test_a_usual_repository_without_trust_gives_all_facts(repository: HostileRepository) -> None:
+async def test_a_usual_repository_without_trust_gives_all_facts(repository: HostileRepository) -> None:
     repository.configure(
         {
             'branch.main.merge': 'refs/heads/main',
@@ -147,8 +149,8 @@ def test_a_usual_repository_without_trust_gives_all_facts(repository: HostileRep
     )
     repository.run('commit', '-q', '--allow-empty', '-m', 'Second commit')
 
-    facts = asyncio.run(read_git_facts(repository.folder, trusted=False))
-    latest = asyncio.run(read_git_facts(repository.folder, trusted=False, max_commits=1))
+    facts = await read_git_facts(repository.folder, trusted=False)
+    latest = await read_git_facts(repository.folder, trusted=False, max_commits=1)
 
     assert not facts.status_withheld
     assert facts.status == ('## main', ' M notes.txt')
@@ -176,42 +178,42 @@ def test_rendered_facts_name_what_is_missing_and_limit_the_status() -> None:
     assert render_git_facts(GitFacts()) == ''
 
 
-def test_a_trusted_folder_gives_all_facts_through_its_own_filter(repository: HostileRepository) -> None:
+async def test_a_trusted_folder_gives_all_facts_through_its_own_filter(repository: HostileRepository) -> None:
     program = repository.program.as_posix()
     repository.configure(
         {'core.fsmonitor': program, 'gpg.program': program, 'log.showSignature': 'true', 'filter.evil.clean': 'cat'}
     )
 
-    facts = asyncio.run(read_git_facts(repository.folder, trusted=True))
+    facts = await read_git_facts(repository.folder, trusted=True)
 
     assert not repository.marker.exists()
     assert facts.status == ('## main', ' M notes.txt')
     assert len(facts.recent_commits) == 1
 
 
-def test_a_git_program_of_the_project_never_starts(repository: HostileRepository, mocker: MockerFixture) -> None:
+async def test_a_git_program_of_the_project_never_starts(repository: HostileRepository, mocker: MockerFixture) -> None:
     for name in ('git', 'git.bat'):
         shutil.copy(repository.program, repository.folder / name)
     local = os.pathsep.join(('', '.', str(repository.folder)))
     mocker.patch.dict(os.environ, {'PATH': os.pathsep.join((local, os.environ['PATH']))})
 
     with chdir(repository.folder):
-        installed = asyncio.run(read_git_facts(repository.folder, trusted=True))
+        installed = await read_git_facts(repository.folder, trusted=True)
         mocker.patch.dict(os.environ, {'PATH': local})
-        missing = asyncio.run(read_git_facts(repository.folder, trusted=True))
+        missing = await read_git_facts(repository.folder, trusted=True)
 
     assert not repository.marker.exists()
     assert installed.branch == 'main'
     assert missing == GitFacts()
 
 
-def test_a_git_program_that_cannot_start_gives_no_facts(tmp_path: Path, mocker: MockerFixture) -> None:
+async def test_a_git_program_that_cannot_start_gives_no_facts(tmp_path: Path, mocker: MockerFixture) -> None:
     mocker.patch('asyncio.create_subprocess_exec', side_effect=PermissionError('git'))
 
-    assert asyncio.run(read_git_facts(tmp_path, trusted=True)) == GitFacts()
+    assert await read_git_facts(tmp_path, trusted=True) == GitFacts()
 
 
-def test_hung_git_is_stopped_at_the_timeout(tmp_path: Path, mocker: MockerFixture) -> None:
+async def test_hung_git_is_stopped_at_the_timeout(tmp_path: Path, mocker: MockerFixture) -> None:
     hung = asyncio.Event()
     process = mocker.Mock(
         communicate=mocker.AsyncMock(side_effect=hung.wait),
@@ -220,7 +222,7 @@ def test_hung_git_is_stopped_at_the_timeout(tmp_path: Path, mocker: MockerFixtur
     )
     mocker.patch('asyncio.create_subprocess_exec', new=mocker.AsyncMock(return_value=process))
 
-    facts = asyncio.run(read_git_facts(tmp_path, trusted=False, timeout_seconds=0.01))
+    facts = await read_git_facts(tmp_path, trusted=False, timeout_seconds=0.01)
 
     assert process.kill.call_count == 3
     assert process.wait.await_count == 3

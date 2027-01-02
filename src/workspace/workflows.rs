@@ -8,14 +8,6 @@ use ovid_native_core::{
 
 use crate::workspace::WorkspaceError;
 
-pub(crate) fn resolve_observation(
-    workspace: &Workspace,
-    path: &str,
-    tag: &str,
-) -> Result<ObservationReceipt, WorkspaceError> {
-    validate_observed_lines(workspace, path, tag, &[])
-}
-
 pub(crate) fn validate_observed_lines(
     workspace: &Workspace,
     path: &str,

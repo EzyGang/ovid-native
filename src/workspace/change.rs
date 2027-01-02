@@ -6,7 +6,9 @@ use ovid_native_core::{
 };
 
 use crate::files::MutationContext;
-use crate::workspace::journal::{JournalEntry, begin_mutation, finish_mutation, mark_landed};
+use crate::workspace::journal::{
+    JournalEntry, begin_mutation, build_staging_name, finish_mutation, mark_landed,
+};
 use crate::workspace::read_ranges::{ReadBudget, render_bounded};
 use crate::workspace::workflows::get_retention;
 use crate::workspace::{FileDiff, WorkspaceError};
@@ -48,7 +50,7 @@ pub(crate) struct PostEditSource {
 }
 
 /// One file effect that is on the disk, before the workspace knows it.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct LandedChange {
     pub path: String,
     pub operation: &'static str,
@@ -90,7 +92,7 @@ where
         for (index, plan) in plans.into_iter().enumerate() {
             let staging = journal
                 .as_ref()
-                .map(|journal| journal.build_staging_name(index));
+                .map(|journal| build_staging_name(&journal.id, index));
             let recorded = context
                 .ensure_active()
                 .and_then(|()| commit(plan, staging.as_deref()))
@@ -127,6 +129,20 @@ where
     let committed = commit_plans();
     let (changes, posts) = finish_mutation(journal, committed)?;
     Ok(build_edit_result(context, changes, posts))
+}
+
+/// Records the one landed file of a mutation without a mutation record.
+pub(crate) fn build_single_change_result(
+    workspace: &Workspace,
+    context: &MutationContext,
+    landed: LandedChange,
+) -> Result<EditResult, WorkspaceError> {
+    let (change, post) = record_change(workspace, &context.policy, landed)?;
+    Ok(build_edit_result(
+        context,
+        vec![change],
+        post.into_iter().collect(),
+    ))
 }
 
 /// Marks the changed file and observes the lines that the result shows.
@@ -208,7 +224,7 @@ fn observe_new_text(
     })
 }
 
-pub(crate) fn build_edit_result(
+fn build_edit_result(
     context: &MutationContext,
     changes: Vec<FileChange>,
     post_edit_sources: Vec<PostEditSource>,

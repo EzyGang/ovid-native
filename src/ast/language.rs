@@ -1,7 +1,5 @@
-use std::path::Path;
-
 use ast_grep_core::MatchStrictness;
-use ast_grep_language::{Language, SupportLang};
+use ast_grep_language::SupportLang;
 
 use crate::ast::AstError;
 
@@ -10,9 +8,8 @@ pub type LanguageInfo = (String, Vec<String>, Vec<String>);
 pub fn list_supported_languages() -> Vec<LanguageInfo> {
     SupportLang::all_langs()
         .iter()
-        .copied()
         .map(|language| {
-            let (canonical, aliases, extensions) = METADATA[language as usize];
+            let (canonical, aliases, extensions) = METADATA[*language as usize];
             (
                 canonical.to_owned(),
                 aliases.iter().map(|value| (*value).to_owned()).collect(),
@@ -26,10 +23,6 @@ pub fn resolve_language(value: &str) -> Result<SupportLang, AstError> {
     value
         .parse()
         .map_err(|_| AstError::Language(format!("unsupported AST language: {value}")))
-}
-
-pub fn infer_language(path: &Path) -> Option<SupportLang> {
-    SupportLang::from_path(path)
 }
 
 pub fn get_canonical_name(language: SupportLang) -> &'static str {

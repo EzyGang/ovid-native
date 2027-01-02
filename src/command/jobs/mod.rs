@@ -62,9 +62,7 @@ impl CommandJobRegistry {
         request: CommandJobRequest,
     ) -> Result<CommandJobSnapshot, CommandError> {
         request.validate(&self.limits)?;
-        self.workspace
-            .ensure_open()
-            .map_err(CommandError::from_workspace)?;
+        self.workspace.ensure_open()?;
         let cwd = resolve_cwd(self.workspace.root(), request.cwd.as_deref())?;
         let mut state = self.lock_open_state()?;
         let running = state.jobs.values().filter(|job| job.is_running()).count();

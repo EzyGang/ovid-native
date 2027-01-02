@@ -4,8 +4,7 @@ use ovid_native_core::{Workspace, WorkspacePolicy, compute_sha256};
 
 use crate::workspace::tests::create_workspace;
 use crate::workspace::{
-    RehydrationStatus, WorkspaceError, rehydrate_observation, resolve_observation,
-    validate_observed_lines,
+    RehydrationStatus, WorkspaceError, rehydrate_observation, validate_observed_lines,
 };
 
 fn create_workspace_with(content: &str) -> (tempfile::TempDir, Workspace, String) {
@@ -35,8 +34,8 @@ fn complete_presentation_requires_every_line() {
 
     rehydrate_observation(&workspace, "source.txt", &digest, &[1, 2], true).expect("rehydrate");
 
-    let receipt =
-        resolve_observation(&workspace, "source.txt", &digest[..4]).expect("restored receipt");
+    let receipt = validate_observed_lines(&workspace, "source.txt", &digest[..4], &[])
+        .expect("restored receipt");
     assert!(receipt.complete_presentation);
 }
 
@@ -56,7 +55,7 @@ fn stale_receipts_record_nothing() {
         assert_eq!(status, RehydrationStatus::Stale, "{path} {lines:?}");
     }
 
-    let missing = resolve_observation(&workspace, "source.txt", &digest[..4]);
+    let missing = validate_observed_lines(&workspace, "source.txt", &digest[..4], &[]);
     assert!(matches!(
         missing,
         Err(WorkspaceError::ObservationNotFound(_))

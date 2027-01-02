@@ -1,7 +1,3 @@
-import asyncio
-from collections.abc import Awaitable, Callable
-from pathlib import Path
-
 from ovid_core.agents import AgentDefinition, AgentFactory, OvidAgent
 from ovid_core.config.models import ModelConfig, OvidConfig
 from ovid_core.messages import AgentMessage, ToolReturnPart
@@ -15,7 +11,7 @@ from ovid_core.tools import ToolExecutionContext
 from ovid_native.workspace.service import NativeWorkspaceSession, create_workspace_binding
 
 
-SECRET = 'q7Rz2LmX9vKc4TfB8nWd1HsY6gJp3EaU'
+REDACTED_TEXT = 'q7Rz2LmX9vKc4TfB8nWd1HsY6gJp3EaU'
 
 
 def build_context(
@@ -26,7 +22,7 @@ def build_context(
         run=run,
         tool_call_id=tool_call_id,
         script_call=script_call,
-        redactor=SecretRedactor((('key', SECRET),)),
+        redactor=SecretRedactor((('key', REDACTED_TEXT),)),
     )
 
 
@@ -35,7 +31,7 @@ async def build_shell_agent(
 ) -> OvidAgent[None, str]:
     """Build an agent for `workspace`. `fields` are fields of `AgentDefinition`."""
     config = OvidConfig(models={name: ModelConfig(provider='test', model='scripted') for name in ('main', 'child')})
-    values = {'model': ModelRef(name='main'), 'redactor': SecretRedactor((('key', SECRET),)), **fields}
+    values = {'model': ModelRef(name='main'), 'redactor': SecretRedactor((('key', REDACTED_TEXT),)), **fields}
     definition = AgentDefinition[None, str](
         deps_type=type(None), output_type=str, services=AgentServices((create_workspace_binding(workspace),)), **values
     )
@@ -44,11 +40,3 @@ async def build_shell_agent(
 
 def get_tool_returns(messages: tuple[AgentMessage, ...]) -> list[ToolReturnPart]:
     return [part for message in messages for part in message.parts if isinstance(part, ToolReturnPart)]
-
-
-def run_in_workspace[Result](folder: Path, scenario: Callable[[NativeWorkspaceSession], Awaitable[Result]]) -> Result:
-    async def run() -> Result:
-        async with NativeWorkspaceSession(root=folder) as workspace:
-            return await scenario(workspace)
-
-    return asyncio.run(run())

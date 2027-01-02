@@ -1,4 +1,3 @@
-import asyncio
 from pathlib import Path
 
 import pytest
@@ -18,7 +17,7 @@ _SOURCES = ('a.txt', 'b[1].txt', 'c d.txt', 'dir/e.txt')
 
 
 @pytest.mark.parametrize('tool', ['write', *EditMode])
-def test_written_paths_are_the_paths_that_a_call_changes_on_the_disk(tmp_path: Path, tool: str) -> None:
+async def test_written_paths_are_the_paths_that_a_call_changes_on_the_disk(tmp_path: Path, tool: str) -> None:
     root, outside = tmp_path / 'root', tmp_path / 'outside'
     (root / 'dir').mkdir(parents=True)
     outside.mkdir()
@@ -26,8 +25,7 @@ def test_written_paths_are_the_paths_that_a_call_changes_on_the_disk(tmp_path: P
     for path in _SOURCES:
         (root / path).write_text(f'{path}\n')
 
-    async def run() -> list[tuple[set[Path], set[Path]]]:
-        workspace = NativeWorkspaceSession(root=root, edit_mode='hashline' if tool == 'write' else tool)
+    async with NativeWorkspaceSession(root=root, edit_mode='hashline' if tool == 'write' else tool) as workspace:
         tags: dict[str, str] = {}
         for path in _SOURCES:
             read = await workspace.files.read_file(WorkspaceFileReadRequest(path=path))
@@ -41,10 +39,7 @@ def test_written_paths_are_the_paths_that_a_call_changes_on_the_disk(tmp_path: P
             paths = list_written_paths(arguments) or ()
             listed = {(root / path.replace('\\', '/')).resolve() for path in paths}
             results.append((listed, {path for path, _ in before ^ after}))
-        await workspace.close()
-        return results
-
-    for listed, changed in asyncio.run(run()):
+    for listed, changed in results:
         assert changed
         assert listed == changed
 

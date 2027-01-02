@@ -1,6 +1,5 @@
 """Several processes that keep snapshots of one workspace in one store."""
 
-import asyncio
 import ctypes
 import os
 import subprocess
@@ -38,13 +37,13 @@ def start_writer(state: Path, project: Path, name: str) -> subprocess.Popen[str]
     return subprocess.Popen(command, stdout=subprocess.PIPE, text=True)
 
 
-def test_two_processes_snapshot_one_folder_at_the_same_time(tmp_path: Path) -> None:
+async def test_two_processes_snapshot_one_folder_at_the_same_time(tmp_path: Path) -> None:
     project, state = tmp_path / 'project', tmp_path / 'store'
     write_files(project, {f'file-{number}': 'one\n' for number in range(100)})
 
     writers = [start_writer(state, project, name) for name in ('first', 'second')]
     snapshots = [writer.communicate(timeout=120)[0].split() for writer in writers]
-    last = asyncio.run(GitSnapshotStore(state).snapshot(project))
+    last = await GitSnapshotStore(state).snapshot(project)
 
     assert [(writer.returncode, len(ids)) for writer, ids in zip(writers, snapshots, strict=True)] == [(0, 5), (0, 5)]
     # Each snapshot is in the history of the ref, so no garbage collection removes it.
@@ -52,7 +51,7 @@ def test_two_processes_snapshot_one_folder_at_the_same_time(tmp_path: Path) -> N
     assert [folder.suffix for folder in (state / 'indexes').iterdir()] == [f'.{os.getpid()}']
 
 
-def test_a_process_takes_over_an_index_and_ignores_the_lock_of_a_killed_process(
+async def test_a_process_takes_over_an_index_and_ignores_the_lock_of_a_killed_process(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
     project, state = tmp_path / 'project', tmp_path / 'store'
@@ -60,25 +59,25 @@ def test_a_process_takes_over_an_index_and_ignores_the_lock_of_a_killed_process(
     pid = mocker.patch('ovid_native.snapshots.runner.os.getpid')
     alive = mocker.patch('ovid_native.snapshots.indexes.is_process_alive', return_value=True)
 
-    def take(process: int) -> list[str]:
+    async def take(process: int) -> list[str]:
         pid.return_value = process
-        snapshot_id = asyncio.run(GitSnapshotStore(state).snapshot(project))
+        snapshot_id = await GitSnapshotStore(state).snapshot(project)
         assert list_snapshot(state, snapshot_id) == ['a.txt']
         return sorted(folder.suffix for folder in (state / 'indexes').iterdir())
 
-    assert take(11) == ['.11']
+    assert await take(11) == ['.11']
     [folder] = (state / 'indexes').iterdir()
     inode = folder.stat().st_ino
-    assert take(12) == ['.11', '.12']
+    assert await take(12) == ['.11', '.12']
 
     (folder / 'index.lock').touch()
     (folder.with_suffix('.12') / 'index').unlink()
     alive.side_effect = lambda process: process == 13
-    assert take(13) == ['.13']
+    assert await take(13) == ['.13']
     assert folder.with_suffix('.13').stat().st_ino == inode
 
 
-def test_a_process_waits_until_another_one_created_the_repository(tmp_path: Path) -> None:
+async def test_a_process_waits_until_another_one_created_the_repository(tmp_path: Path) -> None:
     project, state = tmp_path / 'project', tmp_path / 'store'
     write_files(project, {'a.txt': 'one\n'})
     lock = state / 'store.git' / 'config.lock'
@@ -86,7 +85,7 @@ def test_a_process_waits_until_another_one_created_the_repository(tmp_path: Path
     lock.touch()
 
     with pytest.raises(SnapshotError, match='could not lock config file'):
-        asyncio.run(GitSnapshotStore(state).snapshot(project))
+        await GitSnapshotStore(state).snapshot(project)
 
     def finish_repository() -> None:
         lock.unlink()
@@ -94,14 +93,14 @@ def test_a_process_waits_until_another_one_created_the_repository(tmp_path: Path
 
     timer = threading.Timer(0.3, finish_repository)
     timer.start()
-    assert list_snapshot(state, asyncio.run(GitSnapshotStore(state).snapshot(project))) == ['a.txt']
+    assert list_snapshot(state, await GitSnapshotStore(state).snapshot(project)) == ['a.txt']
     timer.join()
 
 
-def test_a_snapshot_follows_the_ref_that_another_process_moved(tmp_path: Path, mocker: MockerFixture) -> None:
+async def test_a_snapshot_follows_the_ref_that_another_process_moved(tmp_path: Path, mocker: MockerFixture) -> None:
     project, state = tmp_path / 'project', tmp_path / 'store'
     write_files(project, {'a.txt': 'one\n'})
-    first = asyncio.run(GitSnapshotStore(state).snapshot(project))
+    first = await GitSnapshotStore(state).snapshot(project)
     run, moved = GitRunner.run, list[str]()
 
     def run_after_another_process(git: GitRunner, root: Path, *arguments: str, stdin: str = '') -> str:
@@ -113,25 +112,22 @@ def test_a_snapshot_follows_the_ref_that_another_process_moved(tmp_path: Path, m
 
     mocker.patch.object(GitRunner, 'run', run_after_another_process)
     write_files(project, {'a.txt': 'two\n'})
-    last = asyncio.run(GitSnapshotStore(state).snapshot(project))
+    last = await GitSnapshotStore(state).snapshot(project)
 
     assert run_git(state / 'store.git', 'rev-list', last).split() == [last, *moved, first]
 
 
-def test_a_ref_that_git_cannot_write_makes_the_snapshot_fail(tmp_path: Path) -> None:
+async def test_a_ref_that_git_cannot_write_makes_the_snapshot_fail(tmp_path: Path) -> None:
     project, state = tmp_path / 'project', tmp_path / 'store'
     write_files(project, {'a.txt': 'one\n'})
     store = GitSnapshotStore(state)
 
-    async def run() -> None:
+    await store.snapshot(project)
+    write_files(project, {'a.txt': 'two\n'})
+    (ref,) = (state / 'store.git' / 'refs' / 'snapshots').iterdir()
+    ref.with_name(f'{ref.name}.lock').touch()
+    with pytest.raises(SnapshotError, match='Git failed'):
         await store.snapshot(project)
-        write_files(project, {'a.txt': 'two\n'})
-        (ref,) = (state / 'store.git' / 'refs' / 'snapshots').iterdir()
-        ref.with_name(f'{ref.name}.lock').touch()
-        with pytest.raises(SnapshotError, match='Git failed'):
-            await store.snapshot(project)
-
-    asyncio.run(run())
 
 
 @pytest.mark.parametrize(('error', 'expected'), [(None, True), (ProcessLookupError, False), (PermissionError, True)])

@@ -18,7 +18,7 @@ pub(crate) struct ReadBudget {
 
 #[derive(Debug)]
 pub(crate) struct SelectedTextRead {
-    pub lines: Vec<(usize, String)>,
+    pub lines: Vec<RenderedLine>,
     pub total_lines: usize,
     pub total_bytes: u64,
 }
@@ -96,7 +96,9 @@ pub(crate) fn read_selected_text(
             "workspace file is not valid UTF-8".to_owned(),
         ));
     }
-    scanner.finish()?;
+    if !scanner.ends_with_break {
+        scanner.finish_line()?;
+    }
 
     Ok(SelectedTextRead {
         lines: scanner.lines,
@@ -109,11 +111,11 @@ struct SelectedTextScanner<'a> {
     ranges: &'a [LineRange],
     range_index: usize,
     line_number: usize,
-    lines: Vec<(usize, String)>,
+    lines: Vec<RenderedLine>,
     current: Vec<u8>,
     remaining: ReadBudget,
     output_full: bool,
-    saw_any: bool,
+    /// Is `true` also before the first byte.
     ends_with_break: bool,
     previous_cr: bool,
 }
@@ -128,29 +130,17 @@ impl<'a> SelectedTextScanner<'a> {
             current: Vec::new(),
             remaining,
             output_full: false,
-            saw_any: false,
-            ends_with_break: false,
+            ends_with_break: true,
             previous_cr: false,
         }
     }
 
     fn push(&mut self, chunk: &[u8]) -> Result<(), WorkspaceError> {
-        for byte in chunk {
-            self.saw_any = true;
-            if self.previous_cr {
-                self.previous_cr = false;
-                if *byte == b'\n' {
-                    self.ends_with_break = true;
-                    continue;
-                }
-            }
-            match *byte {
-                b'\r' => {
-                    self.finish_line()?;
-                    self.previous_cr = true;
-                    self.ends_with_break = true;
-                }
-                b'\n' => {
+        for &byte in chunk {
+            let follows_cr = std::mem::replace(&mut self.previous_cr, byte == b'\r');
+            match byte {
+                b'\n' if follows_cr => (),
+                b'\r' | b'\n' => {
                     self.finish_line()?;
                     self.ends_with_break = true;
                 }
@@ -159,13 +149,6 @@ impl<'a> SelectedTextScanner<'a> {
                     self.push_line_byte(value);
                 }
             }
-        }
-        Ok(())
-    }
-
-    fn finish(&mut self) -> Result<(), WorkspaceError> {
-        if self.saw_any && !self.ends_with_break {
-            self.finish_line()?;
         }
         Ok(())
     }
@@ -181,7 +164,8 @@ impl<'a> SelectedTextScanner<'a> {
                 source
             };
             if self.remaining.take(self.line_number, source.len() as u64) {
-                self.lines.push((self.line_number, source.to_owned()));
+                self.lines
+                    .push(render_line(self.line_number, source.to_owned()));
             } else {
                 self.output_full = true;
             }

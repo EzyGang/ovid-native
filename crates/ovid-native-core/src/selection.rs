@@ -105,7 +105,7 @@ fn build_selection(root: &Path, value: &str) -> Result<Selection, WorkspaceError
     if normalized == "." {
         return Ok(Selection::All);
     }
-    if value.chars().any(|character| "*?[]{}".contains(character)) {
+    if value.contains(GLOB_CHARACTERS) {
         let glob = GlobBuilder::new(&normalized)
             .literal_separator(true)
             .backslash_escape(false)
@@ -140,6 +140,8 @@ fn build_selection(root: &Path, value: &str) -> Result<Selection, WorkspaceError
     Ok(Selection::Exact(normalized))
 }
 
+const GLOB_CHARACTERS: [char; 6] = ['*', '?', '[', ']', '{', '}'];
+
 fn normalize(path: &str) -> String {
     let normalized = path.replace('\\', "/");
     let trimmed = normalized.trim_start_matches("./");
@@ -153,11 +155,7 @@ fn normalize(path: &str) -> String {
 fn extract_literal_prefix(pattern: &str) -> String {
     pattern
         .split('/')
-        .take_while(|component| {
-            !component
-                .chars()
-                .any(|character| "*?[]{}".contains(character))
-        })
+        .take_while(|component| !component.contains(GLOB_CHARACTERS))
         .collect::<Vec<_>>()
         .join("/")
 }

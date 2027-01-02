@@ -6,7 +6,7 @@ use ovid_native_core::{
 
 use crate::files::MutationContext;
 use crate::files::line_endings::LineEndings;
-use crate::workspace::change::{LandedChange, build_edit_result, record_change};
+use crate::workspace::change::{LandedChange, build_single_change_result};
 use crate::workspace::workflows::{load_complete_file, load_current};
 use crate::workspace::{
     EditResult, FileDiff, WorkspaceError, compute_file_diff, create_file, move_file_noclobber,
@@ -38,12 +38,10 @@ pub(crate) fn write_text_file(
         LandedChange {
             path,
             operation,
-            destination: None,
             before_sha256,
             text: Some(text),
-            shown: None,
-            carried: None,
             diff,
+            ..LandedChange::default()
         },
     )
 }
@@ -66,12 +64,9 @@ pub(crate) fn delete_text_file(
         LandedChange {
             path,
             operation: "delete",
-            destination: None,
             before_sha256: Some(before),
-            text: None,
-            shown: None,
-            carried: None,
             diff: Some(compute_file_diff(&current.source, "")),
+            ..LandedChange::default()
         },
     )
 }
@@ -98,9 +93,8 @@ pub(crate) fn move_text_file(
             destination: Some(destination),
             before_sha256: Some(before),
             text: Some(current),
-            shown: None,
-            carried: None,
             diff: Some(FileDiff::default()),
+            ..LandedChange::default()
         },
     )
 }
@@ -155,17 +149,4 @@ fn create_missing_file(
     }
     context.ensure_active()?;
     create_file(workspace.root(), path, &text.serialize(), create_parents)
-}
-
-fn build_single_change_result(
-    workspace: &Workspace,
-    context: &MutationContext,
-    landed: LandedChange,
-) -> Result<EditResult, WorkspaceError> {
-    let (change, post) = record_change(workspace, &context.policy, landed)?;
-    Ok(build_edit_result(
-        context,
-        vec![change],
-        post.into_iter().collect(),
-    ))
 }

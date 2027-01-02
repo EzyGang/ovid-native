@@ -1,4 +1,3 @@
-import asyncio
 import re
 from pathlib import Path
 
@@ -40,13 +39,12 @@ async def bind_section(workspace: NativeWorkspaceSession, path: str, header: str
         ('none with blank lines', ROUTE),
     ],
 )
-def test_baseline_envelopes_and_bracket_paths_apply(tmp_path: Path, envelope: str, route_header: str) -> None:
-    async def run() -> None:
-        sizes = {'lib/filter.ts': 20, 'app/inventory/page.tsx': 12, ROUTE: 20}
-        for path, count in sizes.items():
-            (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
-            (tmp_path / path).write_text(''.join(f'{line}\n' for line in build_lines(count)))
-        workspace = NativeWorkspaceSession(root=tmp_path, edit_mode='hashline')
+async def test_baseline_envelopes_and_bracket_paths_apply(tmp_path: Path, envelope: str, route_header: str) -> None:
+    sizes = {'lib/filter.ts': 20, 'app/inventory/page.tsx': 12, ROUTE: 20}
+    for path, count in sizes.items():
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(''.join(f'{line}\n' for line in build_lines(count)))
+    async with NativeWorkspaceSession(root=tmp_path, edit_mode='hashline') as workspace:
         headers = {**{path: path for path in sizes}, ROUTE: route_header}
         sections = [await bind_section(workspace, path, headers[path], statements) for path, statements in SECTIONS]
         patch = {
@@ -58,26 +56,23 @@ def test_baseline_envelopes_and_bracket_paths_apply(tmp_path: Path, envelope: st
         }[envelope]
 
         await workspace.files.apply_hashline(HashlineEditRequest(input=patch))
-        await workspace.close()
 
-        filter_lines, page_lines, route_lines = build_lines(20), build_lines(12), build_lines(20)
-        assert (tmp_path / 'lib/filter.ts').read_text().splitlines() == [
-            'import',
-            *filter_lines[:3],
-            'four',
-            *filter_lines[4:8],
-            'apply',
-            filter_lines[19],
-        ]
-        assert (tmp_path / 'app/inventory/page.tsx').read_text().splitlines() == [*page_lines[:7], 'holds', 'line 12']
-        assert (tmp_path / ROUTE).read_text().splitlines() == [
-            'import after',
-            *route_lines[1:13],
-            'after()',
-            route_lines[19],
-        ]
-
-    asyncio.run(run())
+    filter_lines, page_lines, route_lines = build_lines(20), build_lines(12), build_lines(20)
+    assert (tmp_path / 'lib/filter.ts').read_text().splitlines() == [
+        'import',
+        *filter_lines[:3],
+        'four',
+        *filter_lines[4:8],
+        'apply',
+        filter_lines[19],
+    ]
+    assert (tmp_path / 'app/inventory/page.tsx').read_text().splitlines() == [*page_lines[:7], 'holds', 'line 12']
+    assert (tmp_path / ROUTE).read_text().splitlines() == [
+        'import after',
+        *route_lines[1:13],
+        'after()',
+        route_lines[19],
+    ]
 
 
 def test_put_without_body_names_the_statement_and_the_fix() -> None:
@@ -101,11 +96,10 @@ def test_put_without_body_names_the_statement_and_the_fix() -> None:
     )
 
 
-def test_overlapping_put_and_cut_name_both_statements(tmp_path: Path) -> None:
-    async def run() -> None:
-        source = tmp_path / 'worker.py'
-        source.write_text(''.join(f'{line}\n' for line in build_lines(20)))
-        workspace = NativeWorkspaceSession(root=tmp_path, edit_mode='hashline')
+async def test_overlapping_put_and_cut_name_both_statements(tmp_path: Path) -> None:
+    source = tmp_path / 'worker.py'
+    source.write_text(''.join(f'{line}\n' for line in build_lines(20)))
+    async with NativeWorkspaceSession(root=tmp_path, edit_mode='hashline') as workspace:
         section = await bind_section(workspace, 'worker.py', 'worker.py', 'PUT 3:hh.=8:hh:\n+merged\nCUT 4:hh.=5:hh\n')
         put, cut = re.findall(r'^(?:PUT|CUT) [^\s:]+:[0-9A-F]{2}\.=\d+:[0-9A-F]{2}', section, flags=re.MULTILINE)
 
@@ -113,13 +107,10 @@ def test_overlapping_put_and_cut_name_both_statements(tmp_path: Path) -> None:
             await workspace.files.apply_hashline(
                 HashlineEditRequest(input=f'*** Begin Patch\n{section}*** End Patch\n')
             )
-        await workspace.close()
 
-        assert str(overlap.value) == (
-            f'Hashline statements overlap in worker.py: {put} covers lines 3-8, and {cut} covers lines 4-5. A line '
-            'can change in one statement only. Merge the two statements into one, or drop one of them. A PUT range '
-            'already deletes the lines that it replaces.'
-        )
-        assert source.read_text().splitlines() == build_lines(20)
-
-    asyncio.run(run())
+    assert str(overlap.value) == (
+        f'Hashline statements overlap in worker.py: {put} covers lines 3-8, and {cut} covers lines 4-5. A line '
+        'can change in one statement only. Merge the two statements into one, or drop one of them. A PUT range '
+        'already deletes the lines that it replaces.'
+    )
+    assert source.read_text().splitlines() == build_lines(20)
